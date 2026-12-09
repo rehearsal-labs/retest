@@ -18,7 +18,7 @@ describe('browser installs', () => {
     const env = { NO_COLOR: '1', PLAYWRIGHT_BROWSERS_PATH: browsers }
     const root = await writeProject(t, {
       'retest.config.ts': configSource("{ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:9' }) } }"),
-      'tests/one.retest.ts': "import { expect, test } from '@rehearsal-labs/retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n  await expect(page).toHaveTitle('x')\n})\n",
+      'tests/one.retest.ts': "import { expect, test } from 'retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n  await expect(page).toHaveTitle('x')\n})\n",
     })
     const doctor = await runCli(t, ['doctor'], { cwd: root, env })
     assert.equal(doctor.exit.code, 2, doctor.stdout)

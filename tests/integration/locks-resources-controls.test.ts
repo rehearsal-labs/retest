@@ -78,7 +78,7 @@ describe('locks', () => {
   }
 
   function holdingFile(tests: readonly string[]): string {
-    return `import { expect, test } from '@rehearsal-labs/retest'\n\n${tests.join('\n\n')}\n`
+    return `import { expect, test } from 'retest'\n\n${tests.join('\n\n')}\n`
   }
 
   async function project(t: TestContext, files: Readonly<Record<string, string>>): Promise<{ root: string; url: string }> {
@@ -162,14 +162,14 @@ describe('locks', () => {
   test('a test is not charged against its own budget for the time it waits for a lock', async (t) => {
     const budgetMs = 1500
     const app = await openApp(t)
-    const holding = `import { expect, test } from '@rehearsal-labs/retest'
+    const holding = `import { expect, test } from 'retest'
 
 test('holds the inbox until released', { locks: ['inbox'] }, async ({ page }) => {
   await page.goto('/holders/hold?name=inbox&release=1')
   await expect(page.getByTestId('overlap')).toHaveText('1')
 })
 `
-    const waiting = `import { expect, test } from '@rehearsal-labs/retest'
+    const waiting = `import { expect, test } from 'retest'
 
 const appUrl = ${JSON.stringify(app.url)}
 const held = async () => ((await (await fetch(new URL('/holders?name=inbox', appUrl))).json()) as { current: number }).current
@@ -251,8 +251,8 @@ describe('resources and leases', () => {
   type Printed = Record<string, unknown>
 
   function hostProgram(url: string, body: string): string {
-    return `import { chrome, defineConfig } from '@rehearsal-labs/retest'
-import { resolveSecrets, runFiles, SessionBudget, validateConfig } from '@rehearsal-labs/retest/runner'
+    return `import { chrome, defineConfig } from 'retest'
+import { resolveSecrets, runFiles, SessionBudget, validateConfig } from 'retest/runner'
 import { join } from 'node:path'
 
 const folder = process.argv.at(-1) ?? ''
@@ -296,7 +296,7 @@ ${body}
   }
 
   function file(...tests: string[]): string {
-    return `import { expect, test } from '@rehearsal-labs/retest'\n\n${tests.join('\n\n')}\n`
+    return `import { expect, test } from 'retest'\n\n${tests.join('\n\n')}\n`
   }
 
   async function inspect(t: TestContext, root: string, run: HostedRun, testId?: string): Promise<string> {
@@ -487,7 +487,7 @@ process.stdout.write(JSON.stringify({ stopped: stopped.exitCode, timing, waiting
 describe('test controls', () => {
   const notCi = { CI: '' }
 
-  const skipping = `import { expect, test } from '@rehearsal-labs/retest'
+  const skipping = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -510,7 +510,7 @@ test.describe.skip('archive', (test) => {
 `
 
   const focusing = {
-    'tests/a.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/a.retest.ts': `import { expect, test } from 'retest'
 
 test.only('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -524,7 +524,7 @@ test('left out', async ({ page }) => {
   await expect(page.getByTestId('saved-task')).toHaveText('never there')
 })
 `,
-    'tests/b.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/b.retest.ts': `import { expect, test } from 'retest'
 
 test('also left out', async ({ page }) => {
   await page.goto('/')
@@ -632,7 +632,7 @@ test.describe.only('headings', (test) => {
 
   test('per-call timeouts and page default timeout setters control call budgets and are recorded in events', async (t) => {
     const root = await project(t, {
-      'tests/timeouts.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+      'tests/timeouts.retest.ts': `import { expect, test } from 'retest'
 
 test('a click gives up at its own timeout', async ({ page }) => {
   await page.goto('/', { timeout: 4000 })
@@ -652,7 +652,7 @@ test('goto gives up at its own timeout', async ({ page }) => {
   await page.goto('/hang', { timeout: 400 })
 })
 `,
-      'tests/defaults.retest.ts': `import { test } from '@rehearsal-labs/retest'
+      'tests/defaults.retest.ts': `import { test } from 'retest'
 
 test('a click gives up at the page default', async ({ page }) => {
   await page.goto('/')
@@ -726,7 +726,7 @@ test('goto gives up at the page navigation default', async ({ page }) => {
 describe('command lanes', () => {
   const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
 
-  const forged = `import { expect, test } from '@rehearsal-labs/retest'
+  const forged = `import { expect, test } from 'retest'
 
 let scope
 const answers = new Map()
@@ -932,7 +932,7 @@ describe('run interrupt', () => {
 describe('file process ends', () => {
   const endedBadly = '(signal SIGKILL|exit code \\d+)'
 
-  const killsItselfAsItExits = `import { expect, test } from '@rehearsal-labs/retest'
+  const killsItselfAsItExits = `import { expect, test } from 'retest'
 
 process.on('exit', () => process.kill(process.pid, 'SIGKILL'))
 
@@ -942,7 +942,7 @@ test('passes before its process ends badly', async ({ page }) => {
 })
 `
 
-  const killsItselfOnClose = `import { expect, test } from '@rehearsal-labs/retest'
+  const killsItselfOnClose = `import { expect, test } from 'retest'
 
 process.on('message', (message) => {
   if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'close') process.kill(process.pid, 'SIGKILL')
@@ -956,7 +956,7 @@ test('passes before its process ends on the request to close', () => {
   const block = 'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)'
 
   const heldAsItExits = `import { writeSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 writeSync(1, \`pid \${process.pid}\\n\`)
 process.on('exit', () => ${block})
@@ -968,7 +968,7 @@ test('passes before its process is held as it exits', async ({ page }) => {
 `
 
   const heldOnClose = `import { writeSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 writeSync(1, \`pid \${process.pid}\\n\`)
 process.on('message', (message) => {
@@ -1044,7 +1044,7 @@ test('passes before its process is held on the request to close', () => {
 describe('record identity', () => {
   const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('names every record by its session', async ({ page }) => {
   await page.goto('/diagnostics')

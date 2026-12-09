@@ -1,5 +1,5 @@
-import type { Alert, NativeKeyboard, NativeLocatorStep, NativeStepPick, SwipeDirection } from '@rehearsal-labs/retest'
-import { expect, test } from '@rehearsal-labs/retest'
+import type { Alert, NativeKeyboard, NativeLocatorStep, NativeStepPick, SwipeDirection } from 'retest'
+import { expect, test } from 'retest'
 
 // Native helper types imported from the package root, so type-checking fails if any export is dropped.
 test('native helper types come from the package root', async ({ page }) => {

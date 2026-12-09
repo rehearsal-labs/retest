@@ -99,7 +99,7 @@ export default function makePixelJudge(setup) {
 `
 }
 
-const judgedTests = `import { expect, test } from '@rehearsal-labs/retest'
+const judgedTests = `import { expect, test } from 'retest'
 
 async function open(page, path) {
   await page.goto(path)
@@ -256,7 +256,7 @@ if (pinnedEngine === undefined) {
   recording: { record: true },
   evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { log: ${JSON.stringify(log)} }, accepts: ['images'] } } },
 }`),
-        'tests/mark.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+        'tests/mark.retest.ts': `import { expect, secret, test } from 'retest'
 for (const field of ['plain', 'password', 'focus', 'key']) {
   test(field, async ({ page }) => {
     await page.goto('/' + field)

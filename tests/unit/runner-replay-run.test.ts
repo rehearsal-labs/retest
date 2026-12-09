@@ -50,14 +50,14 @@ import { eventsOfType, newRunFolder, quickTimeouts, readEvents, readResult } fro
 // attempt, session reservations under workers, the execution record and the requirement. Real Chrome proves the same
 // in tests/integration/participants-*.test.ts.
 describe('replay lifecycle in a run', () => {
-  const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: { owner: chromium({ baseUrl: 'http://127.0.0.1:4173' }), member: chromium({ baseUrl: 'http://127.0.0.1:4173' }) },
   defaultApp: 'owner',
 })
 `
 
-  const twoApps = `import { expect, test } from '@rehearsal-labs/retest'
+  const twoApps = `import { expect, test } from 'retest'
 import { title } from './helpers/title.ts'
 
 test('shows nothing saved to either account', { apps: ['owner', 'member'] }, async ({ owner, member }) => {
@@ -252,7 +252,7 @@ test('fails its own check', async ({ page }) => {
     })
 
     test("a module imported while a test runs joins only that test's bundle, in events, result and rebuild, leaving later tests unchanged", async () => {
-      const two = `import { expect, test } from '@rehearsal-labs/retest'
+      const two = `import { expect, test } from 'retest'
 
 test('imports a helper late', async ({ page }) => {
   const { title } = await import('./helpers/title.ts')
@@ -307,7 +307,7 @@ test('imports nothing more', async ({ page }) => {
           limits: defaultEvaluationLimits,
         },
       }
-      const tests = `import { expect, test } from '@rehearsal-labs/retest'\ntest('runs', { locks: [${JSON.stringify(lock)}] }, () => expect(1).toBe(1))\n`
+      const tests = `import { expect, test } from 'retest'\ntest('runs', { locks: [${JSON.stringify(lock)}] }, () => expect(1).toBe(1))\n`
       const root = tempProject({ 'tests/a.retest.ts': tests })
       const result = await runFilesWith(
         {
@@ -366,7 +366,7 @@ test('imports nothing more', async ({ page }) => {
 
   describe('sessions and the contexts that hold them', () => {
     test('contexts that could not be closed keep their sessions until their browser closes, and the event says so', async () => {
-      const holding = (letter: string): string => `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('${letter} holds the only session', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('saved-task')).toHaveText('')\n})\n`
+      const holding = (letter: string): string => `import { expect, test } from 'retest'\n\ntest('${letter} holds the only session', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('saved-task')).toHaveText('')\n})\n`
       const root = tempProject({ [configFileName]: config, 'tests/a.retest.ts': holding('a'), 'tests/b.retest.ts': holding('b') })
       const budget = new SessionBudget({ perOwner: 1, host: 1 })
       const recorded = await run(root, ['tests/a.retest.ts', 'tests/b.retest.ts'], {
@@ -389,7 +389,7 @@ test('imports nothing more', async ({ page }) => {
     })
 
     test('a stopped run closes its contexts before another owner gets their sessions', async () => {
-      const holding = (letter: string): string => `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('${letter} holds the only session', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('saved-task')).toHaveText('')\n})\n`
+      const holding = (letter: string): string => `import { expect, test } from 'retest'\n\ntest('${letter} holds the only session', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('saved-task')).toHaveText('')\n})\n`
       const root = tempProject({ [configFileName]: config, 'tests/a.retest.ts': holding('a'), 'tests/b.retest.ts': holding('b') })
       const budget = new SessionBudget({ perOwner: 1, host: 1 })
       const launchers: ReturnType<typeof fakeLauncher>[] = []
@@ -453,7 +453,7 @@ test('imports nothing more', async ({ page }) => {
   })
 
   describe('endings in a run rest on the parent’s records', () => {
-    const forged = `import { test } from '@rehearsal-labs/retest'
+    const forged = `import { test } from 'retest'
 
 let scope = { testId: '', attemptId: '' }
 process.on('message', (message) => {
@@ -501,7 +501,7 @@ test('claims what the parent never saw', async () => {
     test('under workers, concurrent attempts never hold more sessions than the owner and host limits allow', async () => {
       const files: Record<string, string> = { [configFileName]: config, 'tests/helpers/title.ts': helper }
       for (const letter of ['a', 'b', 'c', 'd', 'e']) {
-        files[`tests/${letter}.retest.ts`] = `import { expect, test } from '@rehearsal-labs/retest'
+        files[`tests/${letter}.retest.ts`] = `import { expect, test } from 'retest'
 
 test('${letter} one app', async ({ page }) => {
   await page.goto('/')
@@ -564,7 +564,7 @@ test('${letter} two apps', { apps: ['owner', 'member'] }, async ({ owner, member
     })
 
     test('the wait for sessions counts against no budget of the test', async () => {
-      const holding = (letter: string): string => `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('${letter} holds the only session', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('saved-task')).toHaveText('')\n})\n`
+      const holding = (letter: string): string => `import { expect, test } from 'retest'\n\ntest('${letter} holds the only session', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('saved-task')).toHaveText('')\n})\n`
       const root = tempProject({ [configFileName]: config, 'tests/a.retest.ts': holding('a'), 'tests/b.retest.ts': holding('b') })
       const testBudget = 800
       const budget = new SessionBudget({ perOwner: 1, host: 1 })
@@ -1182,14 +1182,14 @@ describe('session budgets', () => {
 // One line of test code run on a page a run kept open, and on a page the caller owns, on the fake browser. Real Chrome
 // proves the same in tests/integration/held-page.test.ts.
 describe('runLine', () => {
-  const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig, env } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }) },
   secrets: { password: env('RETEST_UNIT_LINE_PASSWORD') },
 })
 `
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('saves a draft', async ({ page }) => {
   await page.goto('/')
@@ -1453,7 +1453,7 @@ test('saves a draft', async ({ page }) => {
 })
 
 describe('a proxy for each target and credentials', () => {
-  const config = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { app, chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: {
     web: app({
@@ -1469,7 +1469,7 @@ export default defineConfig({
 })
 `
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 test('opens both', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
   await web.goto('/')
   await admin.goto('/')
@@ -1524,7 +1524,7 @@ test('opens both', { apps: ['web', 'admin'] }, async ({ web, admin }) => {
         secrets: new Map(),
         timeouts: {},
       }
-      const root = tempProject({ 'tests/a.retest.ts': "import { expect, test } from '@rehearsal-labs/retest'\ntest('runs', () => expect(1).toBe(1))\n" })
+      const root = tempProject({ 'tests/a.retest.ts': "import { expect, test } from 'retest'\ntest('runs', () => expect(1).toBe(1))\n" })
       const result = await runFilesWith(
         { files: ['tests/a.retest.ts'], rootDir: root, apps: { kind: 'config', config: loaded, secrets: new Map() }, timeouts: quickTimeouts, outputDir: folder, headless: true, signal: new AbortController().signal, strict: false },
         [],
@@ -1586,7 +1586,7 @@ describe('a long run keeps little in memory for each test that finished', () => 
   }
 
   function project(): string {
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
 })
@@ -1603,7 +1603,7 @@ export default defineConfig({
   await expect(page.getByTestId('saved-task')).toHaveText('${text}')
 })`)
       }
-      sources[`tests/bench-${file}.retest.ts`] = `import { expect, test } from '@rehearsal-labs/retest'\n\n${tests.join('\n\n')}\n`
+      sources[`tests/bench-${file}.retest.ts`] = `import { expect, test } from 'retest'\n\n${tests.join('\n\n')}\n`
     }
     return tempProject(sources)
   }

@@ -285,7 +285,7 @@ describe('RunningTest', () => {
 })
 
 describe('browsers launched once the plan is known', () => {
-  const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) } })
 `
 
@@ -295,7 +295,7 @@ export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1
     return `import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const root = join(import.meta.dirname, '..')
 const collected = join(root, 'collected-${name}')
@@ -311,7 +311,7 @@ test('${name} runs', () => {
 `
   }
 
-  const passing = (name: string): string => `import { expect, test } from '@rehearsal-labs/retest'
+  const passing = (name: string): string => `import { expect, test } from 'retest'
 
 test('${name} runs', () => {
   expect(1).toBe(1)
@@ -528,7 +528,7 @@ describe('stop reasons', () => {
   describe('a run stopped while a secret function waits for its value', async () => {
     const stopKey = 'retestUnitStopRun'
     const signalKey = 'retestUnitSecretSignal'
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
@@ -541,7 +541,7 @@ export default defineConfig({
   },
 })
 `
-    const tests = `import { secret, test } from '@rehearsal-labs/retest'
+    const tests = `import { secret, test } from 'retest'
 
 test('types the code', async ({ page }) => {
   await page.goto('/login')
@@ -1053,14 +1053,14 @@ describe('navigations and page titles', () => {
   describe('titles in a run', async () => {
     const variable = 'RETEST_UNIT_TITLE_PASSWORD'
     const password = 'hunter2-4410'
-    const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig, env } from 'retest'
 
 export default defineConfig({
   apps: { web: chromium({ baseUrl: '${origin}', executablePath: '/fake/chromium' }) },
   secrets: { password: env('${variable}') },
 })
 `
-    const tests = `import { expect, test } from '@rehearsal-labs/retest'
+    const tests = `import { expect, test } from 'retest'
 
 test('shows the account', async ({ page }) => {
   await page.goto('/account')
@@ -1096,14 +1096,14 @@ test('shows the account', async ({ page }) => {
     // attempt id is lowercase base 36, so a value starting "hu" was found in one by chance.
     const password = 'H#nter2-4410'
     const kept = 'a'.repeat(295)
-    const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig, env } from 'retest'
 
 export default defineConfig({
   apps: { web: chromium({ baseUrl: '${origin}', executablePath: '/fake/chromium' }) },
   secrets: { password: env('${variable}') },
 })
 `
-    const tests = `import { expect, test } from '@rehearsal-labs/retest'
+    const tests = `import { expect, test } from 'retest'
 
 test('opens pages with long titles', async ({ page }) => {
   await page.goto('/spanning')

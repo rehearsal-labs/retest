@@ -140,7 +140,7 @@ describe('target constructors', () => {
   })
 })
 
-const typedConfig = `import { app, chromium, defineConfig, env } from '@rehearsal-labs/retest'
+const typedConfig = `import { app, chromium, defineConfig, env } from 'retest'
 
 type Port = number
 const port: Port = 4173
@@ -180,7 +180,7 @@ describe('loadConfig', () => {
   })
 
   test('an invalid config is a usage failure naming the file and the key', async () => {
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'localhost:3000' }) } })
 `
     const root = tempProject({ [configFileName]: config })
@@ -224,7 +224,7 @@ export default defineConfig({ apps: { web: chromium({ baseUrl: 'localhost:3000' 
 // The config loads in Retest's own process, which Node does not start with its TypeScript transformer, so these load
 // it through the hooks that call the transformer themselves.
 describe('loadConfig with TypeScript beyond type stripping', () => {
-  const everydayConfig = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+  const everydayConfig = `import { chromium, defineConfig } from 'retest'
 import { Budget, Target } from '@config/budgets'
 import { port } from './settings/port'
 
@@ -296,7 +296,7 @@ export function stackHere(): string {
   })
 
   test('a CommonJS config, a JSX line and a decorator each fail naming the construct and the file', async () => {
-    const commonJs = tempProject({ [configFileName]: `const { defineConfig } = require('@rehearsal-labs/retest')\nmodule.exports = defineConfig({ apps: {} })\n` })
+    const commonJs = tempProject({ [configFileName]: `const { defineConfig } = require('retest')\nmodule.exports = defineConfig({ apps: {} })\n` })
     const refused = await loadConfig(join(commonJs, configFileName))
     assert.ok(!refused.ok)
     assert.equal(
@@ -337,7 +337,7 @@ export function stackHere(): string {
       'support/titles.ts': 'export type Title = string\n',
       'support/plain.js': 'export const shown = 1\n',
       [configFileName]: `import { hidden } from './support/plain.js'\nexport default { hidden }\n`,
-      'package.config.ts': `import { notThere } from '@rehearsal-labs/retest'\nexport default { notThere }\n`,
+      'package.config.ts': `import { notThere } from 'retest'\nexport default { notThere }\n`,
     })
     const plain = await loadConfig(join(missingValue, configFileName))
     assert.ok(!plain.ok)

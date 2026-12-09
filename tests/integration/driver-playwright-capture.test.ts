@@ -425,7 +425,7 @@ test('chromium: a run interrupted mid-recording finishes the video it has, says 
   assert.ok(encoders.every((pid) => !alive(pid)), 'no encoder is left')
 })
 
-const waitingTest = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 10000)) })` // a test that waits, to be killed
+const waitingTest = `import { test } from 'retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 10000)) })` // a test that waits, to be killed
 
 // Every process whose parent is `parent`, by pid and program, from ps on macOS and Linux; for a failure's diagnostic.
 function childrenOf(parent: number): string[] {

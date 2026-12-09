@@ -51,7 +51,7 @@ A merged run folder from `retest report merge <folder>... [--output <dir>]` hold
 - A retried test in `result.json` keeps its first attempt's fields and failure, adds `attempts` (from `2`), and gets `status: 'unsteady'` only when a retry passes with no rule warning.
 - A run exiting `0` with at least one unsteady test records `status: 'unsteady'` and `counts.unsteady` in `run.finished` and `result.json` ([Retries](../run.md#retries)).
 - When a run learns a secret mid-run (such as from a function source or inbox), Retest atomically rewrites `events.jsonl` via `events.jsonl.partial` before `run.finished` so saved files hold `{{name}}`.
-- Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `@rehearsal-labs/retest/protocol`).
+- Published JSON Schemas live in `dist/schemas/event-v1.schema.json` and `dist/schemas/result-v1.schema.json` after `npm run build` (exported as `eventSchemaUrl` and `resultSchemaUrl` from `retest/protocol`).
 - `result.json`, `events.jsonl` and `junit.xml` count setups with tests. The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, with a `Setups` row when the run has setups.
 - Readers built from newer releases read older v1 folders; older strict readers reject folders carrying newer optional v1 fields.
 

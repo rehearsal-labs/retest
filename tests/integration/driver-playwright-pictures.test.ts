@@ -76,7 +76,7 @@ const corePages = {
 <script>document.querySelector('[data-testid="field"]').focus()</script></body>`,
 }
 
-const coreTests = `import { expect, test } from '@rehearsal-labs/retest'
+const coreTests = `import { expect, test } from 'retest'
 
 test('an element below the fold matches its baseline', { apps: ['web'] }, async ({ web }) => {
   await web.goto('/low')
@@ -245,7 +245,7 @@ const framedPages: Record<string, string> = {
   '/cross-frame': frameHtml(`<script>document.write('<iframe id="outer" src="' + location.href.replace('localhost', '127.0.0.1').replace('/cross-frame', '/inner') + '" style="position:absolute;left:20px;top:20px;width:300px;height:200px;border:0"></iframe>')</script>`),
 }
 
-const framedTests = `import { expect, test } from '@rehearsal-labs/retest'
+const framedTests = `import { expect, test } from 'retest'
 
 test('an element in a frame matches its baseline', async ({ page }) => {
   await page.goto('/framed')
@@ -360,7 +360,7 @@ const shadowPages: Record<string, string> = {
 }
 
 const shadowClosedName = 'an animation inside a closed shadow root keeps moving, so no baseline is written'
-const shadowTests = `import { expect, test } from '@rehearsal-labs/retest'
+const shadowTests = `import { expect, test } from 'retest'
 
 test('a moving element inside a web component is masked where the picture shows it, baseline', async ({ page }) => {
   await page.goto('/ticker')
@@ -491,7 +491,7 @@ test('chromium: C-062: a test out of time while its page opens another document 
   const baseUrl = await serveSlowNavigation(t)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(baseUrl)} }) } }`),
-    'tests/opening.retest.ts': `import { test } from '@rehearsal-labs/retest'
+    'tests/opening.retest.ts': `import { test } from 'retest'
 
 test('runs out of time while the page opens another document', async ({ page }) => {
   await page.goto('/')
@@ -656,7 +656,7 @@ function filesHoldingFieldSecret(folder: string): string[] {
 for (const engine of allEngines) {
   test(`${engine}: a secret typed into fields of every kind, while the test records, reaches no file of the run and nothing it printed`, { timeout: 240_000 }, async (t) => {
     const selected = fieldCasesByEngine[engine].map((key) => fieldCases[key])
-    const source = `import { expect, secret, test } from '@rehearsal-labs/retest'
+    const source = `import { expect, secret, test } from 'retest'
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 

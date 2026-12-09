@@ -164,7 +164,7 @@ describe('android agent-device runtime reuse', () => {
     }
   }
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 for (const n of [1, 2, 3]) {
   test(\`saves task \${n}\`, { apps: ['tasks'] }, async ({ tasks }) => {
@@ -185,7 +185,7 @@ for (const n of [1, 2, 3]) {
       return { ok: true, value: { runtime, close: (timeoutMs) => runtime.close(timeoutMs) } }
     }
     const root = tempProject({
-      [configFileName]: `import { defineConfig } from '@rehearsal-labs/retest'\nexport default defineConfig({ apps: { tasks: { platform: 'android', appPath: 'app-debug.apk', package: '${pkg}', serial: 'emulator-5554' } } })\n`,
+      [configFileName]: `import { defineConfig } from 'retest'\nexport default defineConfig({ apps: { tasks: { platform: 'android', appPath: 'app-debug.apk', package: '${pkg}', serial: 'emulator-5554' } } })\n`,
       'tests/tasks.retest.ts': tests,
     })
     const loaded = await loadConfig(join(root, configFileName))
@@ -429,14 +429,14 @@ describe('native diagnostics and logged launches', () => {
   })
 
   describe("a run keeps a native app's diagnostics from before its launch until its body and checks are over", nativeApps, () => {
-    const phoneTests = `import { expect, test } from '@rehearsal-labs/retest'
+    const phoneTests = `import { expect, test } from 'retest'
 
 test('saves on the phone', { apps: ['phone'] }, async ({ phone }) => {
   await phone.getByTestId('save').tap()
   await expect(phone.getByTestId('state')).toHaveText('Saved')
 })
 `
-    const deskTests = `import { expect, test } from '@rehearsal-labs/retest'
+    const deskTests = `import { expect, test } from 'retest'
 
 test('reads the desk', { apps: ['desk'] }, async ({ desk }) => {
   await expect(desk.getByTestId('state')).toHaveText('Open')
@@ -511,7 +511,7 @@ test('reads the desk', { apps: ['desk'] }, async ({ desk }) => {
       }
       const app = platform === 'macos' ? `desk: { platform: 'macos', appPath: 'TaskDesk.app'` : `phone: { platform: 'ios-simulator', appPath: 'TaskPhone.app', device: 'iPhone 17', runtime: '26.5'`
       const root = tempProject({
-        'retest.config.ts': `import { defineConfig } from '@rehearsal-labs/retest'\nexport default defineConfig({ apps: { ${app}, arguments: ['-reset']${diagnostics.replace('NETWORK', JSON.stringify(network))} } }${topLevel} })\n`,
+        'retest.config.ts': `import { defineConfig } from 'retest'\nexport default defineConfig({ apps: { ${app}, arguments: ['-reset']${diagnostics.replace('NETWORK', JSON.stringify(network))} } }${topLevel} })\n`,
         'tests/app.retest.ts': platform === 'macos' ? deskTests : phoneTests,
       })
       const loaded = await loadConfig(join(root, configFileName))
@@ -618,7 +618,7 @@ test('reads the desk', { apps: ['desk'] }, async ({ desk }) => {
 describe('native run end, adapter, and runtime startup', () => {
   const budgets = { collection: 2000, setup: 2000, action: 2000, assertion: 2000, navigation: 2000, cleanup: 2000, test: 5000 }
   const stateScreen = () => [{ type: 'StaticText', identifier: 'state', label: 'Open', frame: { x: 16, y: 360, width: 200, height: 20 } }]
-  const wrongState = `import { expect, test } from '@rehearsal-labs/retest'
+  const wrongState = `import { expect, test } from 'retest'
 
 test('checks a state the app never shows', { apps: ['phone'] }, async ({ phone }) => {
   await expect(phone.getByTestId('state')).toHaveText('Done', { timeout: 300 })
@@ -738,7 +738,7 @@ test('checks a state the app never shows', { apps: ['phone'] }, async ({ phone }
     test('a target that keeps no log covers no console, and says so in its scope and its summary alike', { timeout: 60_000, ...nativeApps }, async (t) => {
       const run = await standInRun(t, {
         screen: stateScreen,
-        tests: `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('reads the state', { apps: ['phone'] }, async ({ phone }) => {\n  await expect(phone.getByTestId('state')).toHaveText('Open')\n})\n`,
+        tests: `import { expect, test } from 'retest'\n\ntest('reads the state', { apps: ['phone'] }, async ({ phone }) => {\n  await expect(phone.getByTestId('state')).toHaveText('Open')\n})\n`,
       })
       assert.equal(run.result.exitCode, 0, JSON.stringify(run.result.files))
       const started = run.events.find((event) => event.type === 'diagnostics.started')
@@ -1301,7 +1301,7 @@ describe('native secret fields and the mark', nativeApps, () => {
           ...(field === 'unreadable' ? { omit: ['type'] } : {}),
         })
       },
-      tests: `import { expect, secret, test } from '@rehearsal-labs/retest'\n${fields.map((field) => `
+      tests: `import { expect, secret, test } from 'retest'\n${fields.map((field) => `
         test('required wrong state ${field}', { apps: ['phone'] }, async ({ phone }) => {
           await phone.getByTestId('password-field').fill(secret('password'))
           expect(1).toBe(2)
@@ -1353,7 +1353,7 @@ describe('native secret fields and the mark', nativeApps, () => {
         app.once(route, react)
         return phoneSignIn()
       },
-      tests: `import { secret, test } from '@rehearsal-labs/retest'\n${problems.map((problem) => `
+      tests: `import { secret, test } from 'retest'\n${problems.map((problem) => `
         test('requires confirmed secret input ${problem}', { apps: ['phone'] }, async ({ phone }) => {
           await phone.getByTestId('password-field').fill(secret('password'))
           throw new Error('failed input must stop the body')

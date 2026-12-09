@@ -43,7 +43,7 @@ const gateSignInHtml = String.raw`<!doctype html><meta charset="utf-8"><title>Si
   })
 </script>`
 
-const gateTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const gateTests = `import { expect, secret, test } from 'retest'
 
 test('types a secret, reads the field back by its name, and signs in', async ({ page }) => {
   await page.goto('/')
@@ -200,7 +200,7 @@ for (const engine of allEngines) {
     })
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { password: env('RETEST_ROUTED_PASSWORD') } }`),
-      'tests/routed-secret.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+      'tests/routed-secret.retest.ts': `import { expect, secret, test } from 'retest'
 
 test('types a secret beside a made-up frame and answers a route after it', async ({ page }) => {
   await page.route('**/widget', { contentType: 'text/html', body: ${JSON.stringify(copyingWidget)} })

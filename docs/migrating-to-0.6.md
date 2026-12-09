@@ -45,6 +45,6 @@ Remove any third launcher argument and any `launchers` option on `AgentHost`. Re
 ## Result and event readers (`schemaVersion: 1`)
 
 - All new keys in `result.json` and `events.jsonl` are optional under `schemaVersion: 1` (`warning`, `rawAccess`, `unguardedSteps`, `madeUpResponses`, `madeUpDocuments`, `notEnforced`, `status` on navigation, `observed.read`, `valueWithheld`, `routeScope`, new `command` values `clear`/`focus`/`blur`/`scrollIntoView`). Upgrade readers to 0.6.0+ schemas because strict older readers reject unknown optional keys.
-- A warned test keeps `status: 'passed'` with no `failure` and carries `warning`; read it with `testWarning()` / `isWarned()` from `@rehearsal-labs/retest/protocol`.
+- A warned test keeps `status: 'passed'` with no `failure` and carries `warning`; read it with `testWarning()` / `isWarned()` from `retest/protocol`.
 - A `{ raw: true }` pass carries `rawAccess`; read it with `rawAccessUsed()` / `passedWithRawAccess()`.
 - Action `setup_failed` results now end `outcome_unknown`. `runtime_error.handledLater`, network `protocol`/`cache`/`transferredBytes` and stopped-download byte counts are no longer populated.

@@ -4,20 +4,20 @@ After this page you can run Retest programmatically from Node.js, enforce parent
 
 ## Package entry points
 
-- `@rehearsal-labs/retest`: test authoring API (`test`, `expect`, `secret`, `inbox`, `defineConfig`, browser helpers, `EvaluatorFactory`, `OptionChoice`, `ScrollDelta`, `SecretContext`, `InboxContext`, `InboxMessage`).
-- `@rehearsal-labs/retest/runner`: `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `Shard`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
-- `@rehearsal-labs/retest/protocol`: event/result/command/failure types and schemas, `parse`, `testId`, `testTitle`, `eventSchemaUrl`, `resultSchemaUrl`, `eventsFile`, `resultFile`, `logsFolder`, `formatSessionId`, `testWarning`, `isWarned`, `mustCheckRule`, `rawAccessUsed`, `passedWithRawAccess`.
-- `@rehearsal-labs/retest/agent`: `AgentHost` and `AgentSession` for browser automation without test files.
-- `@rehearsal-labs/retest/playwright`: Playwright compatibility entry used by `--playwright`.
-- `@rehearsal-labs/retest/evaluation/ai-sdk`: Vercel AI SDK judge adapter (`createAiSdkEvaluatorWith`).
+- `retest`: test authoring API (`test`, `expect`, `secret`, `inbox`, `defineConfig`, browser helpers, `EvaluatorFactory`, `OptionChoice`, `ScrollDelta`, `SecretContext`, `InboxContext`, `InboxMessage`).
+- `retest/runner`: `runFiles`, `runLine`, `collectFiles`, `validateConfig`, `resolveSecrets`, `readRunFolder`, `SessionBudget`, `defaultTimeouts`, `mergeTimeouts`, `RunFolderError`, `RunFolderReadError`, and runner types (`RunOptions`, `Shard`, `StopReason`, `HostCheck`, `HostEvaluation`, `HostPreparation`, `Requirement`, `KeepPages`, `KeptRun`, `HeldPage`, `LineAnswer`, `Reporter`, `OwnedPage`, `WebSession`, `WebRuntime`).
+- `retest/protocol`: event/result/command/failure types and schemas, `parse`, `testId`, `testTitle`, `eventSchemaUrl`, `resultSchemaUrl`, `eventsFile`, `resultFile`, `logsFolder`, `formatSessionId`, `testWarning`, `isWarned`, `mustCheckRule`, `rawAccessUsed`, `passedWithRawAccess`.
+- `retest/agent`: `AgentHost` and `AgentSession` for browser automation without test files.
+- `retest/playwright`: Playwright compatibility entry used by `--playwright`.
+- `retest/evaluation/ai-sdk`: Vercel AI SDK judge adapter (`createAiSdkEvaluatorWith`).
 
 ## Run tests from code (`runFiles`)
 
 Build a config in memory with `defineConfig` and `validateConfig(value, label)`, resolve secrets with `resolveSecrets(config, env)`, and call `runFiles(options, reporters)`. See [examples/host/host.ts](https://github.com/rehearsal-labs/retest/blob/main/examples/host/host.ts) for a complete runnable host.
 
 ```ts
-import { chromium, defineConfig } from '@rehearsal-labs/retest'
-import { defaultTimeouts, resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
+import { chromium, defineConfig } from 'retest'
+import { defaultTimeouts, resolveSecrets, runFiles, validateConfig } from 'retest/runner'
 
 const loaded = validateConfig(
   defineConfig({
@@ -93,7 +93,7 @@ if (held !== undefined) {
 
 ## Standalone agent sessions (`AgentHost`)
 
-`AgentHost` (`@rehearsal-labs/retest/agent`) drives browsers directly without test files, sharing the same drivers, R1/R7/R8 guards and `SessionBudget`:
+`AgentHost` (`retest/agent`) drives browsers directly without test files, sharing the same drivers, R1/R7/R8 guards and `SessionBudget`:
 
 - `host.open({ owner, app, purpose, target, engine, baseUrl, state?, secrets?, locks?, holdMs?, waitMs? })` opens a leased session (`AgentSession`).
 - `session.act(command)` runs navigation, click, hover, fill, press, select, check, uncheck or scroll by `locator` or pinned `ref`.

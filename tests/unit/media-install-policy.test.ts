@@ -55,8 +55,8 @@ describe('media discovery bounds and cancellation', () => {
 
   test('a run interruption cancels its in-progress discovery before a media process or capture starts', async () => {
     const root = tempProject({
-      'retest.config.ts': `import {chromium,defineConfig} from '@rehearsal-labs/retest';export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`,
-      'tests/one.retest.ts': `import {test} from '@rehearsal-labs/retest';test('one',async({page})=>{await page.goto('/')})`,
+      'retest.config.ts': `import {chromium,defineConfig} from 'retest';export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`,
+      'tests/one.retest.ts': `import {test} from 'retest';test('one',async({page})=>{await page.goto('/')})`,
     })
     const controller = new AbortController()
     const fake = fakeMediaStarter()
@@ -94,7 +94,7 @@ describe('media discovery bounds and cancellation', () => {
 
 describe('media leftover sweeps', () => {
   test('a media sweep reports an unmarked live owner and leaves its run and outputs alone', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const previous = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fakeMediaStarter().start })
     const current = newRunFolder()
     const old = join(dirname(current), 'legacy')

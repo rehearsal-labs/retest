@@ -135,7 +135,7 @@ const props = withDefaults(defineProps<{
   commands?: [string, ...string[]];
   class?: HTMLAttributes['class'];
 }>(), {
-  packageName: '@rehearsal-labs/retest',
+  packageName: 'retest',
   commands: undefined,
   class: undefined,
 });

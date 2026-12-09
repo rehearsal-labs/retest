@@ -19,7 +19,7 @@ import { budgets, childLog, configSource, eventsOf, filesHolding, resultOf, runC
 const fakeJudge = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
 const key = 'sk-e2e-judge-7c2d5a91'
 
-const judgedSuite = `import { expect, test } from '@rehearsal-labs/retest'
+const judgedSuite = `import { expect, test } from 'retest'
 
 async function save(page) {
   await page.goto('/')
@@ -163,7 +163,7 @@ test('non-recording CLI screenshot check after a secret typed into a password fi
         },
       },
     }`),
-    'tests/handovers.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+    'tests/handovers.retest.ts': `import { expect, secret, test } from 'retest'
       test('secret screenshot', async ({ page }) => {
         await page.goto('/secret')
         await page.getByTestId('entry').fill(secret('password'))

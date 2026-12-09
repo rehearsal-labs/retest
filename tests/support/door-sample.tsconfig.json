@@ -7,7 +7,7 @@
     "lib": ["es2024"],
     "module": "nodenext",
     "types": ["node"],
-    "paths": { "@rehearsal-labs/retest": ["../../src/index.ts"] },
+    "paths": { "retest": ["../../src/index.ts"] },
     "strict": true,
     "noEmit": true,
     "erasableSyntaxOnly": true,

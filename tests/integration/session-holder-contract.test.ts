@@ -48,7 +48,7 @@ const BUSY_ON_PRESS = `<!doctype html><button data-testid="hold" style="width: 2
   hold.addEventListener('click', () => { status.textContent += ' clicked' })
 </script>`
 
-const rawTest = `import { expect, test } from '@rehearsal-labs/retest'
+const rawTest = `import { expect, test } from 'retest'
 
 test('reads the heading through Playwright', { raw: true }, async ({ page }) => {
   await page.goto('/')
@@ -81,7 +81,7 @@ async function runtime(t: TestContext): Promise<WebRuntime> {
 async function sessionProject(t: TestContext, extra: Readonly<Record<string, string>> = {}): Promise<Project> {
   const folder = await scratchFolder(t, 'retest-session-')
   await writeFiles(folder, { 'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())} }) } }`) })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), ...extra }
@@ -96,7 +96,7 @@ async function shopProject(t: TestContext): Promise<Shop> {
     if (statSync(file).isFile()) files[path.split(sep).join('/')] = readFileSync(file, 'utf8')
   }
   await writeFiles(folder, files)
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const port = await freePort()
@@ -340,7 +340,7 @@ test('a raw test keeps no screen and says why, and a session line that calls pag
     'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())}, baseUrl: ${JSON.stringify(site.url)} }) } }`),
     'tests/raw.retest.ts': rawTest,
   })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   // A short temporary folder of the project's own: raw access shares the browser through a socket in it, and on macOS a
   // socket's path holds at most 104 bytes, which a folder inside the scratch folder passes.
   const tmp = await mkdtemp(join(tmpdir(), 'rt-'))

@@ -48,7 +48,7 @@ describe('the evaluation block', () => {
         evaluation: {
           judges: {
             visual: { adapter: './judges/visual.ts', credentials: { apiKey: { env: 'ANTHROPIC_API_KEY' }, project: credential }, options: { provider: 'anthropic', model: 'claude-sonnet-5', nested: { list: [1, 'two', null] } }, accepts: ['text', 'images'] },
-            words: { adapter: '@rehearsal-labs/retest/evaluation/ai-sdk', accepts: ['text'] },
+            words: { adapter: 'retest/evaluation/ai-sdk', accepts: ['text'] },
           },
           defaultJudge: 'visual',
           timeoutMs: 20_000,
@@ -62,7 +62,7 @@ describe('the evaluation block', () => {
     assert.ok(evaluation !== undefined)
     const visual = evaluation.judges.get('visual')
     assert.deepEqual(visual?.adapter, { kind: 'file', path: resolve('/work/judges/visual.ts') })
-    assert.deepEqual(evaluation.judges.get('words')?.adapter, { kind: 'package', specifier: '@rehearsal-labs/retest/evaluation/ai-sdk', from: resolve('/work/retest.config.ts') })
+    assert.deepEqual(evaluation.judges.get('words')?.adapter, { kind: 'package', specifier: 'retest/evaluation/ai-sdk', from: resolve('/work/retest.config.ts') })
     assert.deepEqual(visual?.credentials.get('apiKey'), { env: 'ANTHROPIC_API_KEY' })
     assert.ok(visual?.credentials.get('project') !== undefined && 'read' in (visual.credentials.get('project') ?? {}))
     assert.deepEqual(visual?.options, { provider: 'anthropic', model: 'claude-sonnet-5', nested: { list: [1, 'two', null] } })
@@ -529,7 +529,7 @@ process.exit(1)
       const root = tempProject({})
       const seen = join(root, 'seen.txt')
       const file = `import { writeFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 writeFileSync(${JSON.stringify(seen)}, process.env.${variable} === undefined ? 'absent' : 'present')
 
@@ -559,7 +559,7 @@ test('a test', async () => {
       const root = tempProject({})
       const seen = join(root, 'seen.txt')
       const file = `import { writeFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 writeFileSync(${JSON.stringify(seen)}, process.env.${secretVariable} === undefined ? 'absent' : 'present')
 
@@ -597,13 +597,13 @@ describe('evaluation secret pixel policy', () => {
       t.after(() => { FakePage.prototype.screenshot = screenshot })
       const tag = `closeout-secret-policy-${String(masks)}`
       const root = tempProject({
-        'retest.config.ts': `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+        'retest.config.ts': `import { chromium, defineConfig, env } from 'retest'
         export default defineConfig({
           apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
           secrets: { password: env('RETEST_CLOSEOUT_PASSWORD') },
           evaluation: { judges: { fake: { adapter: ${JSON.stringify(fakeJudge)}, options: { tag: '${tag}' }, accepts: ['images'] } } },
         })`,
-        'tests/secret.retest.ts': `import { secret, test } from '@rehearsal-labs/retest'
+        'tests/secret.retest.ts': `import { secret, test } from 'retest'
         test('secret screenshot', async ({ page }) => {
           await page.goto('/')
           await page.getByTestId('task-title').fill(secret('password'))

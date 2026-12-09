@@ -89,7 +89,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('a finished recording whose file is missing remains unavailable', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const fake = fakeMediaStarter()
     const run = await recordProject(root, {
       files: ['tests/one.retest.ts'],
@@ -129,7 +129,7 @@ describe('media worker lifecycle', () => {
 
   test('a source factory failure leaves the test verdict intact and names missing capture', async (t) => {
     t.mock.method(FramedPage.prototype, 'frameSource', () => { throw new Error('target capture refused') })
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const media = fakeMediaStarter()
     const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: media.start })
     assert.equal(run.result.files[0]?.tests[0]?.status, 'passed')
@@ -179,7 +179,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('a leftover request that never answers cannot hold media shutdown', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const previous = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fakeMediaStarter().start })
     const current = newRunFolder()
     const old = join(dirname(current), 'old')
@@ -221,7 +221,7 @@ describe('media worker lifecycle', () => {
       source.stop = async () => ({ ...await stop(), mode: 'screenshot-loop' })
       return source
     })
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const run = await recordProject(root, { files: ['tests/one.retest.ts'], startMedia: fakeMediaStarter().start })
     const began = run.events.find((event) => event.type === 'recording.started')
     assert.ok(began?.type === 'recording.started')
@@ -230,7 +230,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('cancellation while media readiness is pending starts no recording or UI capture afterwards', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import {test} from '@rehearsal-labs/retest'; test('one',async({page})=>{await page.goto('/')})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import {test} from 'retest'; test('one',async({page})=>{await page.goto('/')})` })
     const fake = fakeMediaStarter()
     const controller = new AbortController()
     const run = await recordProject(root, {
@@ -251,7 +251,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('a discovery refusal is a named setup failure, starts no media and preserves the test outcome', async (t) => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     const folder = await mkdtemp(join(tmpdir(), 'retest-run-no-ffmpeg-'))
     t.after(() => rm(folder, { recursive: true, force: true }))
     const fake = fakeMediaStarter()
@@ -268,7 +268,7 @@ describe('media worker lifecycle', () => {
   })
 
   test('recording off never calls media discovery', async () => {
-    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})}})`, 'tests/one.retest.ts': `import { expect,test } from '@rehearsal-labs/retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
+    const root = tempProject({ 'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})}})`, 'tests/one.retest.ts': `import { expect,test } from 'retest'; test('one', async({page})=>{await page.goto('/');await expect(page.getByTestId('save-task')).toBeVisible()})` })
     let discoveries = 0
     const run = await recordProject(root, { files: ['tests/one.retest.ts'], discoverMedia: async () => { discoveries++; return 'must not be called' } })
     assert.equal(discoveries, 0)
@@ -838,8 +838,8 @@ describe('diagnostics interruption', () => {
   for (const capture of [true, false]) {
     test(`interrupted opening names every prepared web session, capture ${capture}`, async () => {
       const root = tempProject({
-        'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'; export default defineConfig({ apps: { web: chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'}), admin: chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'}) }, diagnostics: { capture: ${capture}, requireComplete: ${capture} } })`,
-        'tests/one.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'; test('one', { apps: ['web', 'admin'] }, () => expect(1).toBe(1))`,
+        'retest.config.ts': `import { chromium, defineConfig } from 'retest'; export default defineConfig({ apps: { web: chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'}), admin: chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'}) }, diagnostics: { capture: ${capture}, requireComplete: ${capture} } })`,
+        'tests/one.retest.ts': `import { expect, test } from 'retest'; test('one', { apps: ['web', 'admin'] }, () => expect(1).toBe(1))`,
       })
       const controller = new AbortController()
       const reason = { class: 'interrupted', message: 'stopped while opening' } as const
@@ -863,10 +863,10 @@ describe('diagnostics interruption', () => {
   }
 
   test('a run stopped while its pages start their diagnostics closes its pages before giving their sessions back', async () => {
-    const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }) } })
 `
-    const root = tempProject({ [configFileName]: config, 'tests/a.retest.ts': `import { test } from '@rehearsal-labs/retest'\n\ntest('never starts', async () => {})\n` })
+    const root = tempProject({ [configFileName]: config, 'tests/a.retest.ts': `import { test } from 'retest'\n\ntest('never starts', async () => {})\n` })
     const loaded = await loadConfig(join(root, configFileName))
     assert.ok(loaded.ok)
     const secrets = resolveSecrets(loaded.config, {})

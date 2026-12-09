@@ -18,7 +18,7 @@ import { agentFakeLauncher } from './agent-fakes.ts'
 // a project of one app, web, with short budgets, whose test file holds a test that fails at its check after three
 // steps, one that passes, and one of forty steps that fails at the last. Nothing starts a real browser.
 
-export const runConfig = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+export const runConfig = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }) },
   timeouts: { action: 500, navigation: 1000, assertion: 300, test: 8000, cleanup: 1000 },
@@ -26,7 +26,7 @@ export default defineConfig({
 `
 
 /** The test file of the project: a test that fails at its check after three steps, one that passes, and one of forty steps. */
-export const runTests = `import { expect, test } from '@rehearsal-labs/retest'
+export const runTests = `import { expect, test } from 'retest'
 
 test('saves a draft', async ({ page }) => {
   await test.step('open the tasks', async () => {

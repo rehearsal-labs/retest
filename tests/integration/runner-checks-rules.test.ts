@@ -104,7 +104,7 @@ byTestId('late-picker').addEventListener('click', () => setTimeout(() => {
 </body>
 </html>`
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(names.several)}, async ({ page }) => {
   await page.goto('/')
@@ -204,7 +204,7 @@ test(${JSON.stringify(names.partial)}, async ({ page }) => {
   test(`a host check right after a click that posts a form reads the page the server answers, on ${engine.label}`, async (t) => {
     const app = await openApp(t)
     const file = 'tests/leaving.retest.ts'
-    const source = `import { test } from '@rehearsal-labs/retest'
+    const source = `import { test } from 'retest'
 
 test('saves the form', async ({ page }) => {
   await page.goto('/leaving/edit')
@@ -250,7 +250,7 @@ test('saves the form', async ({ page }) => {
   }, 0)
 </script>`
 
-  const guardTests = `import { expect, test } from '@rehearsal-labs/retest'
+  const guardTests = `import { expect, test } from 'retest'
 
 test('a click the guard held while a cover passed over the button', async ({ page }) => {
   await page.goto('/cover')
@@ -588,7 +588,7 @@ drawSizes('Small')
   }
 </script></body></html>`
 
-  const touchPopupTests = `import { expect, test } from '@rehearsal-labs/retest'
+  const touchPopupTests = `import { expect, test } from 'retest'
 
 test('R7: a click in a popup of a touch screen goes as a tap', async ({ page }) => {
   await page.goto('/')
@@ -616,7 +616,7 @@ test('R7: a click in a popup of a touch screen goes as a tap', async ({ page }) 
 describe('checks on leaving page', () => {
   const file = 'tests/leaving.retest.ts'
 
-  const sourceFor = (appUrl: string): string => `import { expect, test } from '@rehearsal-labs/retest'
+  const sourceFor = (appUrl: string): string => `import { expect, test } from 'retest'
 
 const appUrl = ${JSON.stringify(appUrl)}
 const held = async () => ((await (await fetch(appUrl + '${HELD_PATH}')).json()) as { held: number }).held
@@ -713,7 +713,7 @@ test('the check while the save is still on its way', async ({ page }) => {
 describe('checks never matched', () => {
   const file = 'tests/gone.retest.ts'
 
-  const source = `import { expect, test } from '@rehearsal-labs/retest'
+  const source = `import { expect, test } from 'retest'
 
 test('a misspelt banner check', async ({ page }) => {
   await page.goto('/leaving/edit')
@@ -788,7 +788,7 @@ document.querySelector('button').addEventListener('click', async () => {
 })
 </script>`
   const frame = '<!doctype html><p>Frame</p>'
-  const source = `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const source = `import { expect, secret, test } from 'retest'
 
 test('stale', async ({ page }) => {
   await page.goto('/?wait=300')
@@ -904,7 +904,7 @@ test('secret locator', async ({ page }) => {
     const port = await serve(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: 'http://127.0.0.1:${port}' }) }, secrets: { late: () => process.env['RETEST_LATE_SECRET'] ?? '' } }`),
-      'tests/late.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+      'tests/late.retest.ts': `import { expect, secret, test } from 'retest'
 
 test('shows the server', async ({ page }) => {
   await page.goto('/?wait=100&show')
@@ -941,7 +941,7 @@ test('never answered', async ({ page }) => {
     const port = await serve(t, (address) => (address.searchParams.has('lost') ? asked.resolve() : undefined))
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: 'http://127.0.0.1:${port}' }) } }`),
-      'tests/lost.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+      'tests/lost.retest.ts': `import { expect, test } from 'retest'
 
 test('lost', async ({ page }) => {
   await page.goto('/?never&lost')
@@ -1062,7 +1062,7 @@ export const browsersBelowRetest = () => below(process.ppid).filter((command) =>
 `
 
   function tests(elsewhere: string): string {
-    return `import { expect, secret, test } from '@rehearsal-labs/retest'
+    return `import { expect, secret, test } from 'retest'
 import { browsersBelowRetest, browsersBelowTest } from './process-tree.ts'
 
 test(${JSON.stringify(names.r1)}, async ({ page }) => {
@@ -1166,7 +1166,7 @@ test(${JSON.stringify(names.r9)}, async ({ page }) => {
 `
   }
 
-  const forgedTests = `import { test } from '@rehearsal-labs/retest'
+  const forgedTests = `import { test } from 'retest'
 
 let scope = {}
 const answers = new Map()
@@ -1191,7 +1191,7 @@ test(${JSON.stringify(names.r6Forged)}, async ({ page }) => {
 })
 `
 
-  const forgedEndTests = `import { expect, test } from '@rehearsal-labs/retest'
+  const forgedEndTests = `import { expect, test } from 'retest'
 
 let scope = {}
 
@@ -1224,7 +1224,7 @@ document.querySelector('[data-testid="freeze"]').addEventListener('mousedown', (
 </body>
 </html>`
 
-  const lostTests = `import { test } from '@rehearsal-labs/retest'
+  const lostTests = `import { test } from 'retest'
 
 test(${JSON.stringify(names.r4)}, async ({ page }) => {
   await page.goto('/frozen')
@@ -1382,7 +1382,7 @@ test(${JSON.stringify(names.r4After)}, async ({ page }) => {
 
   // The test counts its attempts in a file beside it, and checks for the right text only from its second attempt on.
   const retriedTests = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test(${JSON.stringify(names.r5Retry)}, async ({ page }) => {
   const counter = new URL('./attempts.txt', import.meta.url)
@@ -1465,7 +1465,7 @@ test(${JSON.stringify(names.r5Retry)}, async ({ page }) => {
 </body>
 </html>`
 
-  const callsTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const callsTests = `import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(callNames.r1Echo)}, async ({ page }) => {
   await page.goto('/')
@@ -1564,7 +1564,7 @@ test(${JSON.stringify(callNames.r7FrameLocator)}, async ({ page }) => {
 </body>
 </html>`
 
-  const lateTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const lateTests = `import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(names.r1Late)}, async ({ page }) => {
   await page.goto('/key')
@@ -1612,7 +1612,7 @@ test(${JSON.stringify(names.r1Late)}, async ({ page }) => {
 </body>
 </html>`
 
-  const picturesTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const picturesTests = `import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(names.r1Steps)}, async ({ page }) => {
   await page.goto('/shown')
@@ -1666,7 +1666,7 @@ ${body}
 </body>
 </html>`
 
-  const stepsTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+  const stepsTests = `import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(names.r1StepsCut)}, { apps: ['web'] }, async ({ web }) => {
   await web.goto('/key-long')
@@ -1841,7 +1841,7 @@ document.querySelector('[data-testid="inert-save"]').addEventListener('click', (
 </body>
 </html>`
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(names.contentsShown)}, async ({ page }) => {
   await page.goto('/')
@@ -2024,7 +2024,7 @@ fetch('/api/status').then((response) => response.json()).then((status) => { docu
 </body>
 </html>`
 
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(names.misspelt)}, async ({ page }) => {
   await page.goto('/checkout')
@@ -2276,7 +2276,7 @@ describe('lookup scenario', () => {
 })
 
 describe('held page', () => {
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -2286,7 +2286,7 @@ test('saves a task', async ({ page }) => {
 })
 `
 
-  const host = `import { runFiles, runLine } from '@rehearsal-labs/retest/runner'
+  const host = `import { runFiles, runLine } from 'retest/runner'
 
 const [browserPath = '', baseUrl = '', ending = '', outputDir = ''] = process.argv.slice(2)
 const say = (label: string, value: string[]) => process.stderr.write(label + ' ' + JSON.stringify(value) + '\\n')

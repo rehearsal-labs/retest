@@ -1131,7 +1131,7 @@ const heldKeyHtml = `<!doctype html><meta charset="utf-8"><input aria-label="Nam
   }
 </script>`
 
-const heldKeyTests = `import { expect, test } from '@rehearsal-labs/retest'
+const heldKeyTests = `import { expect, test } from 'retest'
 
 test('holds Shift down and ends', async ({ page }) => {
   await page.goto('/')
@@ -1189,7 +1189,7 @@ const fillWordNames = {
 
 const madeMarker = (marker: string): string => `[${marker.split('-').map((part) => JSON.stringify(part)).join(', ')}].join('-')`
 
-const fillWordSource = `import { test } from '@rehearsal-labs/retest'
+const fillWordSource = `import { test } from 'retest'
 
 test(${JSON.stringify(fillWordNames.name)}, async ({ page }) => {
   await page.goto('/')

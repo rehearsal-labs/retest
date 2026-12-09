@@ -893,7 +893,7 @@ describe('keep offer', () => {
     readonly plain?: boolean
   }
 
-  const twoTargets = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'
+  const twoTargets = `import { app, chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: { web: app({ baseUrl: 'http://127.0.0.1:4173', targets: { stable: chromium({ executablePath: '/fake/stable' }), beta: chromium({ executablePath: '/fake/beta' }) } }) },
   timeouts: { action: 500, navigation: 1000, assertion: 300, test: 8000, cleanup: 1000 },
@@ -902,7 +902,7 @@ export default defineConfig({
 
   const rowsFile = 'tests/rows.retest.ts'
 
-  const rowsTests = `import { expect, test } from '@rehearsal-labs/retest'
+  const rowsTests = `import { expect, test } from 'retest'
 
 test.for([{ title: 'Draft' }, { title: 'Final' }])('saves $title', async ({ page }, row) => {
   await page.goto('/')
@@ -1392,7 +1392,7 @@ describe('host checks in human and agent reports', () => {
         '    Waited           5s, looked 14 times, limit 5s',
         '',
         '    tests/checkout.retest.ts:3:1',
-        "      1 │ import { expect, test } from '@rehearsal-labs/retest'",
+        "      1 │ import { expect, test } from 'retest'",
         '      2 │',
         "    › 3 │ test('places an order', async ({ page }) => {",
         "      4 │   await page.goto('/cart')",

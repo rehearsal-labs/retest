@@ -9,7 +9,7 @@ For complete option tables and edge cases, see [Test API reference](reference/te
 A test file ends in `.retest.ts`. Await every action and assertion. Each app takes one command at a time.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test.describe('tasks', { tags: ['smoke'] }, (test) => {
   test.beforeEach(async ({ page }) => {
@@ -61,7 +61,7 @@ See [Block hooks and fixtures](reference/test-api.md#block-hooks-and-fixtures) f
 Declare a setup with `test.setup(state, options?, fn)` at the top level of a file. When it passes, Retest saves cookies, `localStorage` and IndexedDB for each visited origin under that state name, then restores them for tests with `{ state }`.
 
 ```ts runnable
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test.setup('signed-in', async ({ page }) => {
   await page.goto('/login')
@@ -95,7 +95,7 @@ There are two ways out:
 - When a test needs a clean account, sign in inside the test with a request. The server starts a new session at that sign-in, and its cookie goes into the test's own browser context.
 
 ```ts
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test('adds one item to a new cart', async ({ page }) => {
   await page.request.post('/login', { form: { user: 'alice', password: secret('password') } })
@@ -127,7 +127,7 @@ Rule R9: text and names match whole and case-sensitive by default (trimmed, runs
 Chain locators to scope searches, pick one match with `first()`, `last()` or `nth(index)`, or narrow matches with `filter({ has, hasNot, hasText, hasNotText, visible })`, `and(other)` and `or(other)`.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('filters and scopes locators', async ({ page }) => {
   await page.goto('/items')
@@ -144,7 +144,7 @@ Every finder searches through open shadow roots automatically. Closed shadow roo
 Use `page.frame(locator)` or `page.frameLocator(selector)` to look inside an `<iframe>`:
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('acts inside an iframe', async ({ page }) => {
   await page.goto('/frame')
@@ -172,7 +172,7 @@ Checks on values returned from element reads run in the test process and do not 
 ### Drag and drop
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('drags a card to another column', async ({ page }) => {
   await page.goto('/drag')
@@ -188,7 +188,7 @@ Drag and drop is checked on Chromium, Firefox, WebKit and Electron.
 Unexpected dialogs and file pickers fail the action or test under rule R8. Wrap the triggering action or arm a wait beforehand with `page.waitForEvent()`.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('uploads a file and answers a dialog', async ({ page }) => {
   await page.goto('/files')
@@ -208,7 +208,7 @@ test('uploads a file and answers a dialog', async ({ page }) => {
 ```
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('drives a popup window', async ({ page }) => {
   await page.goto('/popup')
@@ -235,7 +235,7 @@ Locator and page matchers retry in Retest's own process until they pass or time 
 - Values and polling: `toBe`, `toEqual`, `toStrictEqual`, `toContain`, `toContainEqual`, `toMatch`, `toMatchObject`, `toHaveLength`, `toHaveProperty`, `toBeGreaterThan`, `toBeCloseTo`, `toBeInstanceOf`, `toThrow`, and `expect.poll(fn)`.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('checks layout properties', async ({ page }) => {
   await page.goto('/layout')
@@ -266,7 +266,7 @@ For email verification flows, declare `inboxes` in config and read messages with
 Intercept requests with data responses or network errors using `page.route()` or `page.context().route()`:
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('mocks an API response', async ({ page }) => {
   await page.route('**/api/tasks', {
@@ -296,7 +296,7 @@ await test.evaluate({
 })
 ```
 
-- Configure judges under `evaluation` in `retest.config.ts`, using `@rehearsal-labs/retest/evaluation/ai-sdk` (optional peers: `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`) or a custom `EvaluatorFactory`.
+- Configure judges under `evaluation` in `retest.config.ts`, using `retest/evaluation/ai-sdk` (optional peers: `ai` plus `@ai-sdk/anthropic`, `@ai-sdk/openai` or `@ai-sdk/azure`) or a custom `EvaluatorFactory`.
 - Evidence supports `{ capture: 'screenshot' }`, `{ text }`, `{ recording: { step | lastMs } }` and `{ diagnostics }`.
 - A model can fail a test, or leave it `inconclusive`, but never counts as a page check (R3). Pair every AI check with a deterministic `expect()` on the page.
 

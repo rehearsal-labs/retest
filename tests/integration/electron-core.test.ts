@@ -54,7 +54,7 @@ const names = {
   closed: 'once the app closes its first window, no other window is reachable',
 } as const
 
-const coreConfig = `import { defineConfig, electron, env } from '@rehearsal-labs/retest'
+const coreConfig = `import { defineConfig, electron, env } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -70,7 +70,7 @@ export default defineConfig({
 `
 
 const coreTests = `import { setTimeout as sleep } from 'node:timers/promises'
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(names.flow)}, async ({ page }) => {
   await expect(page).toHaveURL(${JSON.stringify(firstPage)})
@@ -327,7 +327,7 @@ test("a data folder the config names is the app's from one launch to the next: R
   const reported = realpathSync(named)
   const root = await writeProject(t, {
     'retest.config.ts': coreConfig.replace(`appPath: ${JSON.stringify(fixtureApp)},`, `appPath: ${JSON.stringify(fixtureApp)},\n      userDataDir: ${JSON.stringify(named)},`),
-    'tests/desktop.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/desktop.retest.ts': `import { expect, test } from 'retest'
 
 test('opens on the named folder', async ({ page }) => {
   await expect(page.getByTestId('task-total')).toHaveText('0 tasks')
@@ -360,7 +360,7 @@ test('an Electron target whose binary is missing fails setup by name, and no bro
   const missing = join(fixtureApp, 'no-such-binary', 'Electron')
   const root = await writeProject(t, {
     'retest.config.ts': coreConfig.replace(JSON.stringify(electronBinary), JSON.stringify(missing)),
-    'tests/desktop.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/desktop.retest.ts': `import { expect, test } from 'retest'
 
 test('needs the app', async ({ page }) => {
   await expect(page.getByTestId('task-total')).toHaveText('0 tasks')
@@ -390,7 +390,7 @@ test("the window's first address is known before input, and a secret is typed on
   const name = 'types the secret on the window it opened'
   const root = await writeProject(t, {
     'retest.config.ts': served,
-    'tests/desktop.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+    'tests/desktop.retest.ts': `import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(name)}, async ({ page }) => {
   await page.getByLabel('Title').fill(secret('password'))
@@ -494,7 +494,7 @@ const notesPage = `<!doctype html><meta charset="utf-8"><title>Notes</title>
 <script>console.log('notes window line')</script>`
 
 const reachNames = { opened: 'opens notes in a second window', compared: 'compares the window with a baseline' } as const
-const reachTests = `import { expect, test } from '@rehearsal-labs/retest'
+const reachTests = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(reachNames.opened)}, async ({ page }) => {
   const notes = await page.popup(() => page.getByRole('button', { name: 'Open notes' }).click())
@@ -516,7 +516,7 @@ test("an Electron app's first window is captured and recorded, a second window i
     'tests/reach.retest.ts': reachTests,
   })
   const config = `{ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(root, 'app'))} }) }, recording: { record: true, fps: 10, size: { width: 320, height: 240 } } }`
-  await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from '@rehearsal-labs/retest'\n\nexport default defineConfig(${config})\n` })
+  await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from 'retest'\n\nexport default defineConfig(${config})\n` })
   const run = await runProject(t, root, { timeouts: budgets() })
 
   const opened = testNamed(run, reachNames.opened)
@@ -558,7 +558,7 @@ const flowTimeouts = budgets({ assertion: 6000, test: 40_000 })
 const flowName = 'creates a task in Electron, marks it done on the web, and sees it done in Electron'
 
 const flowTestSource = `import { randomUUID } from 'node:crypto'
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(flowName)}, { apps: ['desktop', 'web'] }, async ({ desktop, web }) => {
   const title = 'Release checklist ' + randomUUID().slice(0, 8)
@@ -592,7 +592,7 @@ test(${JSON.stringify(flowName)}, { apps: ['desktop', 'web'] }, async ({ desktop
 })
 `
 
-const signInSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const signInSource = `import { expect, secret, test } from 'retest'
 
 test('signs in to the service in the Electron window', { apps: ['desktop'] }, async ({ desktop }) => {
   await desktop.getByTestId('account').fill('ada')
@@ -611,7 +611,7 @@ function flowConfigSource({ service, web, secretOrigins }: FlowConfigOptions): s
     `desktop: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(fixtureApp)}, args: [${JSON.stringify(`--service=${service}`)}] }),`,
     ...(web ? [`web: chrome({ baseUrl: ${JSON.stringify(service)} }),`] : []),
   ]
-  return `import { chrome, defineConfig, electron, env } from '@rehearsal-labs/retest'
+  return `import { chrome, defineConfig, electron, env } from 'retest'
 
 export default defineConfig({
   apps: {

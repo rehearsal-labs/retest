@@ -4,7 +4,7 @@ export const SITE_DESCRIPTION = 'Open-source test runner for browsers, iOS simul
 
 export const RETEST_REPOSITORY_URL = 'https://github.com/rehearsal-labs/retest';
 export const RETEST_ENTIRE_URL = 'https://entire.io/gh/rehearsal-labs/retest';
-export const RETEST_NPM_URL = 'https://www.npmjs.com/package/@rehearsal-labs/retest';
+export const RETEST_NPM_URL = 'https://www.npmjs.com/package/retest';
 export const RETEST_LICENCE_URL = `${RETEST_REPOSITORY_URL}/blob/main/LICENSE`;
 export const MAKER_NAME = 'Rehearsal Labs, Inc.';
 

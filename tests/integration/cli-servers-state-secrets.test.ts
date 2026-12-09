@@ -128,7 +128,7 @@ test('doctor without a config says how to write one', async (t) => {
 
 // --- Managed app servers ---
 
-const servedTests = `import { expect, test } from '@rehearsal-labs/retest'
+const servedTests = `import { expect, test } from 'retest'
 
 test('opens the served page', async ({ page }) => {
   await page.goto('/')
@@ -221,7 +221,7 @@ test('a server that exits before it answers is a setup failure that gives its ex
   assert.match(readFileSync(join(run.output, appLogFile('web')), 'utf8'), /about to fail/)
 })
 
-const killingTests = `import { expect, test } from '@rehearsal-labs/retest'
+const killingTests = `import { expect, test } from 'retest'
 
 test('the server stops in the middle', async ({ page }) => {
   await page.goto('/')
@@ -253,7 +253,7 @@ test('a server Retest started that exits before a failing action leaves that tes
 })
 
 // A wrapper such as npm run start outlives its server, so only the ready address tells that the server is gone.
-const wrappedKillingTests = `import { expect, test } from '@rehearsal-labs/retest'
+const wrappedKillingTests = `import { expect, test } from 'retest'
 
 test('the server stops as the test ends', async ({ page }) => {
   await page.goto('/')
@@ -295,7 +295,7 @@ const secretEnv = { RETEST_E2E_PASSWORD: TASK_APP_PASSWORD, RETEST_E2E_TRUSTED: 
 const oneTimeCodes = ['one-time-1-code', 'one-time-2-code']
 
 function secretTests(elsewhere: string): string {
-  return `import { expect, secret, test } from '@rehearsal-labs/retest'
+  return `import { expect, secret, test } from 'retest'
 
 test('signs in with a secret, and reads the page with the value written as its name', async ({ page }) => {
   console.log('the variable in the test process is', process.env['RETEST_E2E_PASSWORD'] === undefined ? 'absent' : 'present')
@@ -450,7 +450,7 @@ test('a secret a page writes into its address, where it is percent-encoded, is h
   const site = await servePages(t, { '/': echoPage })
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }) }, secrets: { password: env('RETEST_E2E_PASSWORD') } }`),
-    'tests/echo.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+    'tests/echo.retest.ts': `import { expect, secret, test } from 'retest'
 
 test('shows the path the secret went into', async ({ page }) => {
   await page.goto('/')
@@ -476,7 +476,7 @@ test('a one-time code a server printed before the fill read it is hidden in the 
   apps: { web: chrome({ baseUrl: ${JSON.stringify(url)}, start: { command: ${JSON.stringify(appServerCommand(port, { printEnv: 'RETEST_E2E_CODE' }))}, ready: ${JSON.stringify(url)} } }) },
   secrets: { code: async () => process.env['RETEST_E2E_CODE'] ?? '' },
 }`),
-    'tests/code.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+    'tests/code.retest.ts': `import { expect, secret, test } from 'retest'
 
 test('types the code the server sent', async ({ page }) => {
   await page.goto('/')
@@ -515,7 +515,7 @@ test('a secret whose variable is not set stops the run before any test starts, a
 
 // --- Saved sign-in states ---
 
-const stateSetups = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const stateSetups = `import { expect, secret, test } from 'retest'
 
 test.setup('signed-in', async ({ page }) => {
   await page.goto('/login')
@@ -534,7 +534,7 @@ test.setup('wrong-password', async ({ page }) => {
 })
 `
 
-const stateAccountTests = `import { expect, test } from '@rehearsal-labs/retest'
+const stateAccountTests = `import { expect, test } from 'retest'
 
 test('starts signed in', { state: 'signed-in' }, async ({ page }) => {
   await page.goto('/account')
@@ -631,7 +631,7 @@ test('a test that starts from a state no setup saves fails collection, naming th
   const app = await openApp(t)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(app.url)}`)} } }`),
-    'tests/orphan.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/orphan.retest.ts': `import { expect, test } from 'retest'
 
 test('needs a state nobody saves', { state: 'nowhere' }, async ({ page }) => {
   await page.goto('/account')
@@ -677,7 +677,7 @@ test('every request goes through the proxy, bypassed hosts go around it, targets
   },
   defaultApp: 'web',
 }`),
-    'tests/proxy.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/proxy.retest.ts': `import { expect, test } from 'retest'
 
 test('sends every request of the page through the proxy', async ({ page }) => {
   await page.goto('${PROXY_CHECK_PATH}')

@@ -35,7 +35,7 @@ import { budgets, configSource, eventsOf, filesHolding, finishRun, hostScript, r
 // empty error responses, and interruption during page opening or collection. Cross-engine verification for
 // Firefox and WebKit lives in diagnostics-engines.test.ts.
 
-const mainTest = `import { expect, test } from '@rehearsal-labs/retest'
+const mainTest = `import { expect, test } from 'retest'
 
 test('emits every record', async ({ page }) => {
   await page.goto('/diagnostics')
@@ -124,7 +124,7 @@ function renderReports(run: FinishedRun): { human: string; agent: string } {
 }
 
 test('a run stopped while its web page opens records an interrupted test with unavailable diagnostics', async (t) => {
-  const root = await writeProject(t, { 'tests/stop.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+  const root = await writeProject(t, { 'tests/stop.retest.ts': `import { expect, test } from 'retest'
 test('never reaches its body', () => expect(1).toBe(1))
 ` })
   const controller = new AbortController()
@@ -162,7 +162,7 @@ test('never reaches its body', () => expect(1).toBe(1))
 test('a run stopped during collection lists no tests from the unfinished module and records the interruption', async (t) => {
   const root = await writeProject(t, {})
   const marker = join(root, 'collection-entered')
-  await writeFile(join(root, 'stop.retest.ts'), `import { expect, test } from '@rehearsal-labs/retest'
+  await writeFile(join(root, 'stop.retest.ts'), `import { expect, test } from 'retest'
 import { writeFileSync } from 'node:fs'
 test('declared before the pause', () => expect(1).toBe(1))
 writeFileSync(${JSON.stringify(marker)}, 'ready')
@@ -205,7 +205,7 @@ test('every record kind, quiet pages, service workers, cross-origin travel, repo
   const port = new URL(app.url).port
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
-    'tests/suite.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/suite.retest.ts': `import { expect, test } from 'retest'
 
 test('emits every record', async ({ page }) => {
   await page.goto('/diagnostics')
@@ -419,7 +419,7 @@ function windows(value: string): string[] {
   return Array.from({ length: value.length - 9 }, (_, index) => value.slice(index, index + 10))
 }
 
-const secretsTest = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const secretsTest = `import { expect, secret, test } from 'retest'
 
 test('leaks a secret everywhere a page can', async ({ page }) => {
   await page.goto('/diagnostics/secrets')
@@ -464,7 +464,7 @@ test('a secret the page puts in messages, errors, queries, paths, headers, cooki
 })
 
 test('a declared strict policy fails a passing test, preserves an existing failure, respects allow lists and prints no page words', async (t) => {
-  const failing = `import { expect, test } from '@rehearsal-labs/retest'
+  const failing = `import { expect, test } from 'retest'
 
 test('fails its own check', async ({ page }) => {
   await page.goto('/diagnostics')
@@ -513,7 +513,7 @@ test('fails its own check', async ({ page }) => {
   assert.equal(allowedRun.exit.code, 0, whyFailed(allowedRun))
 })
 
-const floodTest = (count: number, size: number, fetches: number, name = 'floods the console', extra = ''): string => `import { expect, test } from '@rehearsal-labs/retest'
+const floodTest = (count: number, size: number, fetches: number, name = 'floods the console', extra = ''): string => `import { expect, test } from 'retest'
 
 test(${JSON.stringify(name)}, async ({ page }) => {
   await page.goto('/diagnostics/flood?count=${count}&size=${size}&fetches=${fetches}${extra}')
@@ -524,7 +524,7 @@ test(${JSON.stringify(name)}, async ({ page }) => {
 test('records over entry, request and byte limits are dropped and counted, and a required capture keeps the test from passing', async (t) => {
   const limits = '{ consoleEntries: 10, requests: 5, consoleBytes: 6000 }'
   const lenient = await project(t, {
-    'tests/flood.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/flood.retest.ts': `import { expect, test } from 'retest'
 
 test('floods the console', async ({ page }) => {
   await page.goto('/diagnostics/flood?count=50&size=20&fetches=30')
@@ -577,7 +577,7 @@ test('a strict policy whose console capture overflowed before the error says it 
   assert.equal(records(artifactLines(run, result)).some((line) => line.type === 'runtime_error'), false, 'the error itself was dropped at the limit')
 })
 
-const markerTest = (names: readonly string[]): string => `import { expect, test } from '@rehearsal-labs/retest'
+const markerTest = (names: readonly string[]): string => `import { expect, test } from 'retest'
 ${names.map((name) => `
 test('marks ${name}', async ({ page }) => {
   await page.goto('/diagnostics/marker/${name}')
@@ -607,7 +607,7 @@ test('two apps of one test keep their own records, and an oversized message is c
   const base = JSON.stringify(app.url)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { owner: chrome({ baseUrl: ${base} }), member: chrome({ baseUrl: ${base} }) } }`),
-    'tests/two.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/two.retest.ts': `import { expect, test } from 'retest'
 
 test('two apps at once', { apps: ['owner', 'member'] }, async ({ owner, member }) => {
   await owner.goto('/diagnostics/marker/alpha')
@@ -645,7 +645,7 @@ test('cuts an oversized message', { apps: ['owner'] }, async ({ owner }) => {
 
 test('a run stopped while a request hangs keeps what it captured, marks the request interrupted, and exits 130', async (t) => {
   const { root } = await project(t, {
-    'tests/pending.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/pending.retest.ts': `import { expect, test } from 'retest'
 
 test('waits on a request that never ends', async ({ page }) => {
   await page.goto('/diagnostics/pending')
@@ -683,7 +683,7 @@ test('capture turned off records nothing, writes no artifact, and every result s
 // Late-learned values: a code read from an inbox in a later test is retroactively redacted from an earlier test's artifact.
 
 const lateFile = 'tests/late.retest.ts'
-const lateTests = `import { expect, inbox, test } from '@rehearsal-labs/retest'
+const lateTests = `import { expect, inbox, test } from 'retest'
 
 test('the page prints a code nobody has read yet', async ({ page }) => {
   await page.goto('/')

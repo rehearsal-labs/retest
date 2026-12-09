@@ -1,5 +1,5 @@
-import type { RunOptions } from '@rehearsal-labs/retest/runner'
-import { chrome, defineConfig } from '@rehearsal-labs/retest'
+import type { RunOptions } from 'retest/runner'
+import { chrome, defineConfig } from 'retest'
 
 // A strict run counts only clean proof: `strict` in the config, and the same switch a program passes in RunOptions. The
 // old name is gone, with no alias.

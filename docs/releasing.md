@@ -1,6 +1,6 @@
 # Releasing Retest
 
-Retest is published to npm as `@rehearsal-labs/retest`. A push starts nothing. Work happens on `main`, and a release is a promotion. A person chooses a commit on `main` and a version, and runs `.github/workflows/promote.yml` by hand. Only then do the gates run on that commit and the package go to npm.
+Retest is published to npm as `retest`. At the 2.0.0 release, the founder retires the old name, `@rehearsal-labs/retest`, with `npm deprecate @rehearsal-labs/retest "Retired. Install the unscoped 'retest' package (v2.0.0+) instead."`. A push starts nothing. Work happens on `main`, and a release is a promotion. A person chooses a commit on `main` and a version, and runs `.github/workflows/promote.yml` by hand. Only then do the gates run on that commit and the package go to npm.
 
 The founder publishes the first version, 0.1.0, by hand. Every later version goes through `promote.yml`, through npm trusted publishing. No npm token is stored in GitHub.
 
@@ -63,7 +63,7 @@ npm can hold each new version until a maintainer approves it on npmjs.com. Publi
 
 1. The publish job succeeds and writes the receipt.
 2. npm does not serve the version yet, so the tag job fails after five minutes. There is no tag or release yet.
-3. Approve the version on npmjs.com, and check it with `npm view @rehearsal-labs/retest@<version> version`.
+3. Approve the version on npmjs.com, and check it with `npm view retest@<version> version`.
 4. Choose "Re-run failed jobs" on the same run. The tag job finds the version, tags the commit and makes the release.
 
 Do not start a new promotion for that version. npm does not list a staged version, so the new run would pass its checks and the gates, then npm would refuse the publish.

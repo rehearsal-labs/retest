@@ -245,7 +245,7 @@ function meetingProject(): string {
   const meets = (own: string, other: string): string => `import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const marks = join(import.meta.dirname, '..', 'marks')
 mkdirSync(marks, { recursive: true })
@@ -257,7 +257,7 @@ test('meets ${other}', () => {
 })
 `
   return tempProject({
-    'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+    'retest.config.ts': `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) } })
 `,
     'tests/one.retest.ts': meets('one', 'two'),
@@ -310,7 +310,7 @@ for (;;) {
 }
 `
     const root = tempProject({
-      'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+      'retest.config.ts': `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) } })
 `,
       'tests/first.retest.ts': loops,
@@ -341,7 +341,7 @@ export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1
 
   test('what failed loads printed is written in the order the files were given, whichever failed first', async () => {
     const root = tempProject({
-      'retest.config.ts': `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+      'retest.config.ts': `import { chromium, defineConfig } from 'retest'
 export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) } })
 `,
       'tests/slow.retest.ts': `import { setTimeout as delay } from 'node:timers/promises'
@@ -367,7 +367,7 @@ throw new Error('the quick file fails')
 })
 
 describe('collectFiles with a config', async () => {
-  const config = `import { app, chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { app, chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: { web: app({ baseUrl: 'http://127.0.0.1:4173', targets: { stable: chromium({ executablePath: '/fake/stable' }), beta: chromium({ executablePath: '/fake/beta' }) } }) },
   tags: ['smoke'],
@@ -375,14 +375,14 @@ export default defineConfig({
 `
   const root = tempProject({
     'retest.config.ts': config,
-    'tests/archive.retest.ts': `import { test } from '@rehearsal-labs/retest'
+    'tests/archive.retest.ts': `import { test } from 'retest'
 test('archives', { state: 'signed-in', tags: ['smoke'] }, async () => {})
 test('lists', async () => {})
 `,
-    'tests/sign-in.retest.ts': `import { test } from '@rehearsal-labs/retest'
+    'tests/sign-in.retest.ts': `import { test } from 'retest'
 test.setup('signed-in', async () => {})
 `,
-    'tests/broken.retest.ts': `import { test } from '@rehearsal-labs/retest'
+    'tests/broken.retest.ts': `import { test } from 'retest'
 test('tagged', { tags: ['smok'] }, async () => {})
 `,
   })
@@ -898,7 +898,7 @@ describe('a run interrupted during the checks', () => {
 })
 
 describe('host checks in a run from a config', () => {
-  const config = `import { chromium, defineConfig } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig } from 'retest'
 export default defineConfig({
   apps: {
     web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }),
@@ -907,14 +907,14 @@ export default defineConfig({
   defaultApp: 'web',
 })
 `
-  const setup = `import { expect, test } from '@rehearsal-labs/retest'
+  const setup = `import { expect, test } from 'retest'
 test.setup('signed-in', async ({ page }) => {
   await page.goto('/login')
   await page.getByTestId('sign-in').click()
   expect(true).toBe(true)
 })
 `
-  const both = `import { expect, test } from '@rehearsal-labs/retest'
+  const both = `import { expect, test } from 'retest'
 test('opens both', { apps: ['web', 'admin'], state: { web: 'signed-in' } }, async ({ web, admin }) => {
   await web.goto('/tasks')
   await admin.goto('/users')
@@ -968,7 +968,7 @@ describe('a host check whose text holds a secret', async () => {
   const password = 'hunter2-7391'
   const quoted = 'ab"cd'
   const long = 'SYNTHETIC-PASSWORD'
-  const config = `import { chromium, defineConfig, env } from '@rehearsal-labs/retest'
+  const config = `import { chromium, defineConfig, env } from 'retest'
 export default defineConfig({
   apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173', executablePath: '/fake/chromium' }) },
   secrets: {
@@ -978,7 +978,7 @@ export default defineConfig({
   },
 })
 `
-  const tests = `import { expect, test } from '@rehearsal-labs/retest'
+  const tests = `import { expect, test } from 'retest'
 test('signs in', async ({ page }) => {
   await page.goto('/done')
   expect(true).toBe(true)

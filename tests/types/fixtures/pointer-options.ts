@@ -1,5 +1,5 @@
 import type { Same } from './support/same.ts'
-import { test, type ClickOptions, type DblclickOptions, type ElementPoint, type Locator, type PointOptions, type PositionOptions } from '@rehearsal-labs/retest'
+import { test, type ClickOptions, type DblclickOptions, type ElementPoint, type Locator, type PointOptions, type PositionOptions } from 'retest'
 
 // The pointer options of phase D (lane D3): a click's button, modifiers, point, presses and delay, a double click, and a
 // hover, a check or an uncheck at a point. force stays refused under R7, and trial, noWaitAfter, signal, steps and

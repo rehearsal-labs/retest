@@ -11,20 +11,18 @@ After this page you can install Retest, configure your app and browser, verify t
 ## Initialize a project
 
 ```sh
-npx --yes @rehearsal-labs/retest init --yes --browser chromium
+npx --yes retest init --yes --browser chromium
 npx retest install --with-deps chromium
 ```
 
 Once your app answers at `http://localhost:3000` (or `start` is set in `retest.config.ts`), run `npx retest doctor` and `npx retest run`.
-
-Give `npx` the full package name `@rehearsal-labs/retest` before Retest is installed. On npm, `retest` alone is another package. After installation, run `npx retest`.
 
 `retest init` creates files that are missing and never overwrites files you already have:
 
 - `retest.config.ts` with the type registration block.
 - `tests/example.retest.ts`.
 - `tests/tsconfig.json`, extending your project's `tsconfig.json` when present.
-- `package.json` updates: adds `test:e2e` and `typecheck:e2e` scripts and dev dependencies (`@rehearsal-labs/retest`, `typescript`, `@types/node`).
+- `package.json` updates: adds `test:e2e` and `typecheck:e2e` scripts and dev dependencies (`retest`, `typescript`, `@types/node`).
 - `.gitignore`: adds `.retest/`.
 - Coding-agent skills in `.agents/skills/retest` and `.claude/skills/retest`, updated when they differ from the installed version. Pass `--no-skill` to omit them.
 - `.github/workflows/retest.yml` when you pass `--ci github`.
@@ -32,7 +30,7 @@ Give `npx` the full package name `@rehearsal-labs/retest` before Retest is insta
 `init` asks questions only at an interactive terminal with no coding agent detected. Every answer has a flag:
 
 ```sh
-npx --yes @rehearsal-labs/retest init \
+npx --yes retest init \
   --app web=http://localhost:3000 \
   --start "npm run dev" \
   --browser chromium \
@@ -66,7 +64,7 @@ npx retest install --list                 # Show pinned builds and cache state; 
 Retest reads `retest.config.ts` in the current folder, or the file `--config <path>` names. The config loads in Retest's own process only; test files never import it.
 
 ```ts
-import { app, chrome, chromium, defineConfig, env } from '@rehearsal-labs/retest'
+import { app, chrome, chromium, defineConfig, env } from 'retest'
 
 const config = defineConfig({
   apps: {
@@ -88,7 +86,7 @@ const config = defineConfig({
 
 export default config
 
-declare module '@rehearsal-labs/retest' {
+declare module 'retest' {
   interface Register {
     config: typeof config
   }
@@ -135,7 +133,7 @@ npx retest doctor
 Create `tests/task.retest.ts`:
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('adds a task and checks the list', async ({ page }) => {
   await page.goto('/')

@@ -8,7 +8,7 @@ import { budgets, configSource, finishRun, linkPackage, repositoryRoot, RetestPr
 
 const secretValue = 'orchid-harbor-7731'
 
-const suiteSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const suiteSource = `import { expect, secret, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')
@@ -36,7 +36,7 @@ test('keeps a secret out of failure reports', async ({ page }) => {
 })
 `
 
-const strictSource = `import { test } from '@rehearsal-labs/retest'
+const strictSource = `import { test } from 'retest'
 
 test('checks nothing on the page', async ({ page }) => {
   await page.goto('/')
@@ -127,7 +127,7 @@ test('prefixes GitHub annotation paths when the config sits in a subfolder under
   const webDir = join(repo, 'web')
   await writeFiles(webDir, {
     'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
-    'tests/cart.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/cart.retest.ts': `import { expect, test } from 'retest'
 
 test('shows cart total', async ({ page }) => {
   await page.goto('/')
@@ -135,7 +135,7 @@ test('shows cart total', async ({ page }) => {
 })
 `,
   })
-  await linkPackage(webDir, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(webDir, 'retest', repositoryRoot)
   const folder = await scratchFolder(t)
   const output = join(folder, 'mono-run')
 
@@ -157,7 +157,7 @@ test('a run stopped by SIGTERM never reads as passed in junit.xml, annotations o
   })
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
-    'tests/stop.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/stop.retest.ts': `import { expect, test } from 'retest'
 
 test('passes first', async ({ page }) => {
   await page.goto('/')

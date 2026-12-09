@@ -1,4 +1,4 @@
-import { expect, test, type AbortReason, type DragOptions, type ElectronPage, type RouteAnswer, type RoutePattern } from '@rehearsal-labs/retest'
+import { expect, test, type AbortReason, type DragOptions, type ElectronPage, type RouteAnswer, type RoutePattern } from 'retest'
 
 // A route takes a glob, a RegExp or a URLPattern and an answer that is data: a response, or a refusal by one of Chrome's
 // error names, never both; a page's context takes routes too, and both take them all away with unrouteAll(). A drag

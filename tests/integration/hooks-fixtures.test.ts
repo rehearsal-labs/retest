@@ -13,7 +13,7 @@ import { childLogIfAny, configSource, eventsOf, filesHolding, resultOf, runProje
 // a failed test, afterAll when the process closes or ends first, repeats, two targets, and R1, R2 and R4 as they apply
 // to hooks and fixtures.
 
-const orderTests = `import { expect, test as base } from '@rehearsal-labs/retest'
+const orderTests = `import { expect, test as base } from 'retest'
 
 const say = (text: string) => console.log('order ' + text)
 
@@ -65,7 +65,7 @@ test('runs after the block', async ({ page }) => {
 })
 `
 
-const failingBeforeAll = `import { expect, test } from '@rehearsal-labs/retest'
+const failingBeforeAll = `import { expect, test } from 'retest'
 
 test.describe('seeded', (test) => {
   test.beforeAll(async () => {
@@ -94,7 +94,7 @@ test('outside the block', async ({ page }) => {
 `
 
 // The block's second test is not run, so its afterAll runs as the process closes; the file's afterAll fails there.
-const closingTests = `import { expect, test } from '@rehearsal-labs/retest'
+const closingTests = `import { expect, test } from 'retest'
 
 test.afterAll(() => {
   throw new Error('the file reset failed')
@@ -114,7 +114,7 @@ test.describe('db', (test) => {
 })
 `
 
-const brokenSetup = `import { test } from '@rehearsal-labs/retest'
+const brokenSetup = `import { test } from 'retest'
 
 test.setup('broken', async () => {
   throw new Error('no state today')
@@ -122,7 +122,7 @@ test.setup('broken', async () => {
 `
 
 // The test never lets the process answer, so Retest ends it before the block's afterAll can run.
-const timedOutTests = `import { test } from '@rehearsal-labs/retest'
+const timedOutTests = `import { test } from 'retest'
 
 test.describe('slow', (test) => {
   test.afterAll(() => console.log('order slow afterAll'))
@@ -133,8 +133,8 @@ test.describe('slow', (test) => {
 })
 `
 
-const ruleTests = `import { expect, secret, test as base } from '@rehearsal-labs/retest'
-import type { Page } from '@rehearsal-labs/retest'
+const ruleTests = `import { expect, secret, test as base } from 'retest'
+import type { Page } from 'retest'
 
 const test = base.extend<{ signedIn: Page }>({
   signedIn: async ({ page }, use) => {
@@ -168,7 +168,7 @@ test.describe('a hook that checks', (test) => {
 `
 
 // A block's tests, repeated, run under one beforeAll and one afterAll. Only their hook checks the page.
-const repeatedTests = `import { expect, test } from '@rehearsal-labs/retest'
+const repeatedTests = `import { expect, test } from 'retest'
 
 test.describe('repeated', (test) => {
   test.beforeAll(() => console.log('order beforeAll'))
@@ -187,7 +187,7 @@ test.describe('repeated', (test) => {
 
 // One block on two targets. Each hook writes a line with its process id to a file beside the tests.
 const twoTargetTests = `import { appendFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const note = (text: string) => appendFileSync(new URL('../hooks.log', import.meta.url), text + ' ' + process.pid + '\\n')
 
@@ -206,7 +206,7 @@ test.describe('on each target', (test) => {
 // A block that holds the db lock, on two targets. Its afterAll takes a second, so a test that started while it ran
 // would write between its two lines.
 const lockedTests = `import { appendFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const note = (text: string) => appendFileSync(new URL('../order.log', import.meta.url), text + ' ' + process.pid + '\\n')
 
@@ -227,7 +227,7 @@ test.describe('db', { locks: ['db'] }, (test) => {
 `
 
 // A file whose afterAll fails in each target's process.
-const failingAfterAll = `import { expect, test } from '@rehearsal-labs/retest'
+const failingAfterAll = `import { expect, test } from 'retest'
 
 test.afterAll(() => {
   throw new Error('boom')

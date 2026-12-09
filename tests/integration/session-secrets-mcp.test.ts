@@ -136,7 +136,7 @@ async function runSecretSession(t: TestContext, engine: WebEngine): Promise<void
   const inbox = `async ({ signal }) => (await fetch(${JSON.stringify(`${site}/outbox`)}, { signal })).json()`
   const token = `async () => (await fetch(${JSON.stringify(`${site}/token`)})).text()`
   await writeFiles(folder, { 'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site)} }, secrets: { token: ${token} }, inboxes: { owner: ${inbox} } }`) })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
@@ -238,7 +238,7 @@ test('an app server the session holder started logs no secret it knew, and its l
     'server.mjs': serverSource,
     'page.html': payPage,
   })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), RETEST_DOOR_TOKEN: token } }
@@ -291,7 +291,7 @@ test('an app server the session holder started logs no secret it knew, and its l
 async function mcpProject(t: TestContext): Promise<Project> {
   const folder = await scratchFolder(t, 'retest-mcp-')
   await writeFiles(folder, { 'retest.config.ts': configSource(`{ apps: { web: chromium({ executablePath: ${JSON.stringify(browserPath())} }) } }`) })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   return { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
