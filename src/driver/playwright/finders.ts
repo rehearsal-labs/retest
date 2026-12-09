@@ -56,7 +56,7 @@ const retryPauseMs = 20
  *
  * @example stepFinder(page, { by: 'text', text: 'Saved' }, undefined) // page.getByText('Saved', { exact: true })
  */
-export function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
+function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
   switch (step.by) {
     case 'testId':
       return testIdFinder(scope, step)
@@ -154,7 +154,7 @@ function heldLocator<L extends Matches<L>>(steps: readonly InnerStep[], context:
  *
  * @example filterOptions({ by: 'filter', hasText: 'Buy milk' }, { dialect: undefined, root: page }) // { hasText: /^\s*Buy\s+milk\s*$/ }
  */
-export function filterOptions<L extends Matches<L>>(step: Extract<LocatorStep, { by: 'filter' }>, context: StepContext<L>): FilterOptions<L> {
+function filterOptions<L extends Matches<L>>(step: Extract<LocatorStep, { by: 'filter' }>, context: StepContext<L>): FilterOptions<L> {
   const text = (match: TextMatch): string | RegExp => {
     const read = textOf(match)
     return typeof read === 'string' && context.dialect !== 'playwright' ? spacedPattern(read, true) : read
@@ -190,13 +190,13 @@ function roleOptions(step: Extract<FinderStep, { by: 'role' }>, dialect: Locator
 
 /**
  * The Playwright selector a CSS or XPath step goes as: the test's own string, as the one CSS part or the one XPath part
- * the recipe's check read it as. This is the one place a test's string becomes a Playwright selector, so it is checked
+ * the recipe's check read it as. Every step's finder (`stepFinder`) is built from it, so the string is checked
  * again here: a string Playwright would read as anything more, such as another engine, Retest's own included, `>>` or
  * one of its own pseudo-classes, is refused by name and reaches no engine.
  *
  * @example selectorOf({ by: 'xpath', selector: '//li' }) // 'xpath=//li'
  */
-export function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string {
+function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string {
   const problem = step.by === 'css' ? cssSelectorProblem(step.selector) : xpathProblem(step.selector)
   if (problem !== undefined) throw new Refusal('A selector Playwright would read as more than CSS or XPath', ({ command }): Failure => ({ class: 'usage', message: `Could not ${command}: ${problem}` }))
   return step.by === 'css' ? step.selector : `xpath=${step.selector}`
@@ -220,12 +220,12 @@ export function spacedPattern(text: string, exact: boolean): RegExp {
  * found by its element's recipe inside the frame before it and entered as Playwright's `contentFrame()`. Building it
  * asks the page nothing; a look checks each frame's element as it goes (`enterFrames`).
  *
- * @example frameScope(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] }).scope // page.locator('iframe#pay').contentFrame()
+ * @example frameScope(page, { by: 'text', text: 'Pay', frame: [{ by: 'css', selector: 'iframe#pay' }] }) // page.locator('iframe#pay').contentFrame()
  */
-export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): { readonly ok: true; readonly scope: FinderScope<L> } | { readonly ok: false; readonly failure: Failure } {
+export function frameScope<L extends Matches<L>>(scope: FinderScope<L>, recipe: LocatorRecipe): FinderScope<L> {
   let within = scope
   for (const frame of recipe.frame ?? []) within = buildSteps(within, frameLocator(frame, recipe), scope).locator.contentFrame()
-  return { ok: true, scope: within }
+  return within
 }
 
 // A string is matched by `exact`, a pattern by its own flags.
@@ -235,7 +235,7 @@ function withText<L>(text: TextMatch, exact: boolean | undefined, dialect: Locat
 }
 
 // A test id by Playwright's own getByTestId for the default attribute, and by the selector it builds for one the config
-// names (C-004). The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
+// names. The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
 function testIdFinder<L extends Matches<L>>(scope: FinderScope<L>, step: Extract<FinderStep, { by: 'testId' }>): L {
   if (step.attribute === undefined) return scope.getByTestId(textOf(step.value))
   const problem = testIdAttributeProblem(step.attribute)
@@ -393,7 +393,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
 
 function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, frameArea: Edges | undefined): Observation {
   const { count, items, single } = read
-  // Lanes D2 and D6: the facts a check or a read asked for, the one match's, each listed match's class attribute and
+  // The facts a check or a read asked for, the one match's, each listed match's class attribute and
   // every match's text, and the part of the one match a person could see, its own document's part cut by the frames on
   // the way.
   const inView = single?.inView === undefined ? {} : { viewportRatio: inViewRatio(single.inView, frameArea) }
@@ -442,8 +442,8 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
 
 /**
  * `observePage`: the page's whole address and its title, as the page has them, each read up to `titleReadLimit` code
- * units, in Playwright's own world in one task. While another document is on its way nothing is read, as for any look
- * (C-054): the look waits for that document, and fails once its time is up, naming the address it was opening.
+ * units, in Playwright's own world in one task. While another document is on its way nothing is read, as for any look:
+ * the look waits for that document, and fails once its time is up, naming the address it was opening.
  */
 export async function observePage(session: PageSession, command: Extract<BrowserCommand, { kind: 'observePage' }>, call: Call): Promise<CommandResult> {
   const waitedMs = await waitAfter(session, command.after, call)
@@ -525,7 +525,7 @@ export async function readElements(session: PageSession, locators: readonly Loca
   }
 }
 
-function unreadWhileOpening(command: string, opening: string, call: Call): Failure {
+export function unreadWhileOpening(command: string, opening: string, call: Call): Failure {
   const target = URL.parse(opening)
   const address = target === null ? opening : originAndPath(target)
   const budget = call.deadline.budgetMs

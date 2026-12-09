@@ -23,14 +23,14 @@ import type { RouteAnswerRecord, RoutePattern, RouteScope } from '../protocol/ro
 export type { Emulation } from '../protocol/emulation.ts'
 export type { TextQuery } from '../protocol/host-check.ts'
 
-// The session and capability contract. A runtime is what sessions open in: a browser process for the web, later a
-// simulator or a desktop app. A session is one app's page or window in one attempt. The runner acquires a target's
+// The session and capability contract. A runtime is what sessions open in: a browser process for the web, or what a
+// native app runs on. A session is one app's page or window in one attempt. The runner acquires a target's
 // runtime from the driver its kind needs, opens a session for each app before the test's first action, sends each
 // session bounded commands, and keeps what it observes. `OwnedBrowser` and `OwnedPage` are the web runtime and
-// session as the runner holds them; `WebRuntime` and `WebSession` add what every driver states. Chromium and native drivers
-// share this contract; the runner supplies the native interaction layer for native sessions.
+// session as the runner holds them; `WebRuntime` and `WebSession` add what every driver states. The Playwright driver
+// and the native drivers share this contract; the runner supplies the native interaction layer for native sessions.
 
-/** The kinds of target a session runs on. The first web engine is Chromium; native targets use their own executor. */
+/** The kinds of target a session runs on. Native targets use their own executor. */
 export type TargetKind = 'web' | 'ios-simulator' | 'macos' | 'android'
 
 /**
@@ -124,22 +124,23 @@ export type DispatchedCommand = { readonly result: CommandResult; readonly input
  * of a native app. A reference to what an observation saw is good only in the session that served it: the parent
  * hands the test process each look's id with its session, and refuses an assertion that sends back another session,
  * as one replaying a look an earlier attempt served would. To act, a reference is good only while its generation is
- * current. Chromium keeps that rule inside the page: each action's element is readied and guarded in
+ * current. The Playwright driver keeps that rule inside the page: each action's element is readied and guarded in
  * the document's own execution context, input readied in a document that has gone is never sent, and the element is
- * looked for again in the document that replaced it. Chromium does not report its generation.
+ * looked for again in the document that replaced it. It does not report its generation.
  */
 export type ObservationScope = { readonly sessionId: string; readonly generation: number }
+
+export type OutputRedactor = { write(text: string): string; end(): string; cut?(): string }
 
 /**
  * How to launch a browser. `hiddenVariables` are environment variables its process must not see, such as the ones AI
  * judges' credentials are read from; the browser inherits every other variable of this process.
  */
-export type OutputRedactor = { write(text: string): string; end(): string; cut?(): string }
-export type LaunchOptions = { executablePath: string; logFile: string; headless: boolean; hiddenVariables?: readonly string[]; redact?: (text: string) => string; redactStream?: () => OutputRedactor }
+export type LaunchOptions = { executablePath: string; logFile: string; headless: boolean; hiddenVariables?: readonly string[]; redact?: (text: string) => string }
 
 /**
- * A browser context's proxy: Chrome's proxy server, `scheme://host:port`, and its bypass rules. Loopback
- * addresses go around the proxy unless `bypass` holds `<-loopback>`.
+ * A browser context's proxy: its server, `scheme://host:port`, and its bypass rules. A loopback address goes through
+ * the proxy, except on Chromium where `bypass` names a loopback host.
  */
 export type ProxyOptions = { server: string; bypass: readonly string[] }
 
@@ -177,7 +178,7 @@ export type PageNavigation = {
   cause: NavigationCause
   document: NavigationDocument
   commandToken?: number
-  /** The HTTP status of the response the new document came from, on a driver that tells it (C-065). */
+  /** The HTTP status of the response the new document came from, on a driver that tells it. */
   status?: number
 }
 
@@ -226,7 +227,7 @@ export type BrowserCommand =
  * target emulates a touch screen (R7). A driver that leaves the look to the runner (`runnerLooks`) taps or
  * clicks as told.
  */
-export type ResolvedTick = Extract<PageCommand, { kind: 'check' | 'uncheck' }> & { readonly tap?: true }
+type ResolvedTick = Extract<PageCommand, { kind: 'check' | 'uncheck' }> & { readonly tap?: true }
 
 /**
  * How long `close` waits for a browser's process group to go once it has been killed. A killed process takes a
@@ -262,10 +263,6 @@ export interface Session<Command> {
   dispatch(command: Command, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand>
   /** A PNG of what the session shows, within `timeoutMs`. Sends no input. */
   screenshot(timeoutMs: number): Promise<Uint8Array>
-  capture?(timeoutMs: number): Promise<{ readonly ok: true; readonly capture: SessionCapture } | { readonly ok: false; readonly failure: Failure }>
-  cancel?(reason: Failure): void
-  reconcile?(timeoutMs: number): Promise<readonly SessionUnknownOutcome[]>
-  readonly unknownOutcomes?: readonly SessionUnknownOutcome[]
   dispose(timeoutMs: number): Promise<void>
 }
 
@@ -366,17 +363,17 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   screenshot(timeoutMs: number): Promise<Uint8Array>
   /**
    * Whether the main frame is on its way to another document, as `readPage` reports `navigating`: from the moment the
-   * page asks for one, or the browser begins one, until it commits or the browser gives it up. A capability of Chromium
-   * pages, answered at once from what the page has been told, with no call to the browser. The runner holds every look
-   * while it is true (C-054).
+   * page asks for one, or the browser begins one, until it commits or the browser gives it up. A capability of the
+   * Playwright driver's pages, answered at once from what the page has been told, with no call to the browser. The
+   * runner holds every look while it is true.
    */
   openingDocument?(): boolean
   /**
-   * Set by a driver that leaves the look before an action to the runner (SURFACE part 5, "Who does what"). The
+   * Set by a driver that leaves the look before an action to the runner. The
    * runner looks once and again through `execute({ kind: 'observe' })` until each element the action names matches
    * exactly one, judges what R7 asks of it, words every refusal, and only then hands the action over with what is left of
    * its time. Such a driver's look returns every match and never picks one, and its finder names a table row from its
-   * cells. Absent on the phone and Mac drivers, which keep their own looks this round.
+   * cells. Absent on the phone and Mac drivers, which keep their own looks.
    */
   readonly runnerLooks?: true
   /**
@@ -396,7 +393,7 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   /**
    * What the driver's guard on input did for the command whose answer `result` is, read in the same process as the
    * answer arrives: how many input events it stopped before the page heard them, and whether it was in place in every
-   * document the input went to (D28, D46). Undefined for a command that sent no input through a guard. The runner writes
+   * document the input went to. Undefined for a command that sent no input through a guard. The runner writes
    * it on the step's record (`stoppedEvents`, `unguarded`).
    */
   inputGuardOf?(result: CommandResult): InputGuardFacts | undefined
@@ -413,19 +410,20 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   /** How many requests of any kind, documents included, a route of the test answered in the page's browser context so far. */
   madeUpResponses?(): number
   /**
-   * A picture for a screenshot comparison, a capability of Chromium pages: the viewport, or the one shown element
-   * `request.locator` finds, clipped to its box, with the device scale factor it was taken at, within `timeoutMs`. Sends
-   * no input. Absent on a driver that has only `screenshot`, whose comparisons take the viewport alone.
+   * A picture for a screenshot comparison, a capability of the Playwright driver's pages: the viewport, or the one
+   * shown element `request.locator` finds, clipped to its box, with the device scale factor it was taken at, within
+   * `timeoutMs`. Sends no input. Absent on a driver that has only `screenshot`, whose comparisons take the viewport
+   * alone.
    */
   takePicture?(request: PictureRequest, timeoutMs: number, signal?: AbortSignal): Promise<TakenPicture>
   /** Disposes the page's browser context. */
   dispose(timeoutMs: number): Promise<void>
   /**
-   * Diagnostics, a capability of Chromium pages: starts collecting the page's console messages, runtime errors and
-   * network metadata into `sink`, within `timeoutMs`, and resolves with what the collection covers. The parent calls
-   * it before the page's first navigation, and stops it once the attempt's checks are over. Collecting is read-only:
-   * it sends no input, never reads a page object and never asks for a body. Rejects when capture cannot start. Absent
-   * on a driver that collects nothing, whose results then say so.
+   * Diagnostics, a capability of the Playwright driver's pages: starts collecting the page's console messages, runtime
+   * errors and network metadata into `sink`, within `timeoutMs`, and resolves with what the collection covers. The
+   * parent calls it before the page's first navigation, and stops it once the attempt's checks are over. Collecting is
+   * read-only: it sends no input, never reads a page object and never asks for a body. Rejects when capture cannot
+   * start. Absent on a driver that collects nothing, whose results then say so.
    */
   collectDiagnostics?(sink: DiagnosticSink, timeoutMs: number): Promise<DiagnosticCollection>
   /**
@@ -446,10 +444,10 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   armPopup?(options: PopupWaitOptions): Promise<PopupArming>
   /** File pickers and downloads, a capability of Chromium, Firefox and WebKit pages. Absent on a driver that has neither. */
   readonly files?: FilesCapability | undefined
-  /** Tells of each request a route matched whose answer Chrome refused, which the page failed in its place. */
+  /** Tells of each request a route matched whose answer the browser refused, which the page failed in its place. */
   onRouteRefused?(listener: (refusal: RouteRefusal) => void): () => void
   /**
-   * Routes by Playwright's rules, a capability of the Playwright driver (C-041, C-042): adds a route of this page, or with
+   * Routes by Playwright's rules, a capability of the Playwright driver: adds a route of this page, or with
    * `scope` 'context' of its browser context, which answers every page of the context, the popups it opens included,
    * after a page's own routes. A glob follows Playwright's rules, and one that starts with neither `*` nor a scheme is
    * read against the page's base address; a regular expression and a URL pattern are taken too. A page without it
@@ -472,8 +470,8 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
    */
   failRequests?(request: WriteRequest, fails: () => boolean, timeoutMs: number): Promise<RequestResult>
   /**
-   * Waits set up before their action, as `page.waitForEvent()` sets them up, a capability of the Playwright driver
-   * (C-032): the page arms for its next dialog, popup, file picker or download the moment such a wait arrives, before
+   * Waits set up before their action, as `page.waitForEvent()` sets them up, a capability of the Playwright driver:
+   * the page arms for its next dialog, popup, file picker or download the moment such a wait arrives, before
    * the command that opens it. A page without it is refused such a wait by name.
    */
   readonly waitsForEvents?: true
@@ -493,14 +491,14 @@ export interface OwnedPage extends NavigationCapability, StorageStateCapability 
   executeAdded?(command: AddedCommand, timeoutMs: number, signal?: AbortSignal, commandToken?: number, key?: string): Promise<CommandResult>
   /**
    * The main frame's whole address as of its latest commit, query and fragment included, as the driver has it now, on a
-   * driver that tells it (C-066). The runner hands it, redacted, to the test's `page.url()`, which reads it at
+   * driver that tells it. The runner hands it, redacted, to the test's `page.url()`, which reads it at
    * once. Absent on the phone and Mac drivers, whose apps have no address.
    */
   readonly address?: string | undefined
   /**
    * Tells the main frame's whole address each time it changes: a new document, a move within one, and a new query or
    * fragment alone, which is no navigation. Returns a function that stops telling. A capability of the drivers that have
-   * `address` (C-066).
+   * `address`.
    */
   onAddress?(listener: (address: string) => void): () => void
 }
@@ -545,7 +543,7 @@ export type DownloadEnd =
   | { readonly state: 'canceled'; readonly receivedBytes?: number; readonly totalBytes?: number; readonly reason?: string }
 
 /** Where a download began, when not in the page itself or a frame inside it: a page it opened, or another page. */
-export type DownloadStart = 'popup' | 'other'
+type DownloadStart = 'popup' | 'other'
 
 /**
  * A download a page began, as the browser told it: its id, the address it comes from, the name the browser suggests
@@ -596,7 +594,7 @@ export type KeyedReading = { readonly ok: true; readonly reads: readonly KeyedRe
 /**
  * Element identity, a web capability: telling one element from another from one call to the next, which text never
  * does, since two elements can show the same and a page can put one in another's place. A driver offers it by these
- * two methods; the agent sessions detect them on the page. Chromium's page offers it.
+ * two methods; the agent sessions detect them on the page. The Playwright driver's page offers it.
  */
 export interface ElementIdentity {
   /**
@@ -615,7 +613,7 @@ export interface ElementIdentity {
   dispatchTo(command: BrowserCommand, key: string, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand>
 }
 
-/** A web session: the shared commands, with navigation and storage state. A Chromium page is one. */
+/** A web session: the shared commands, with navigation and storage state. A page of the Playwright driver is one. */
 export interface WebSession extends Session<BrowserCommand>, OwnedPage {
   identify?(session: SessionIdentity): void
   frameSource?(identity: RecordIdentity): FrameSource
@@ -623,7 +621,7 @@ export interface WebSession extends Session<BrowserCommand>, OwnedPage {
 
 /**
  * A web runtime: a browser whose every session opens in a new context of its own, with its storage state, proxy and
- * emulation. A Chromium browser is one.
+ * emulation. A browser of the Playwright driver is one.
  */
 export interface WebRuntime extends SessionRuntime, ContextCapability, OwnedBrowser {
   readonly identity: WebRuntimeIdentity
@@ -640,12 +638,12 @@ export function webRuntimeIdentity(browser: Pick<OwnedBrowser, 'product' | 'vers
   return { kind: 'web', engine, product, version, executablePath, processIds: [pid] }
 }
 
-/** A native app build to install or launch: the absolute path of its app bundle. */
+/** What a native app is launched with: its arguments and its environment. */
 export type LaunchSpec = { readonly arguments: readonly string[]; readonly environment: Readonly<Record<string, string>> }
 
-export type SessionCapture = NativeCapture | { readonly png: Uint8Array; readonly source: 'chromium'; readonly reference: { readonly sessionId: string }; readonly capturedAt: string }
-export type SessionUnknownOutcome = UnknownOutcome | NativeUnknownOutcome
+type SessionUnknownOutcome = UnknownOutcome | NativeUnknownOutcome
 
+/** A native app build to install or launch: the absolute path of its app bundle. */
 export type AppBuild = { readonly appPath: string }
 
 /** Where a native app is: not running, or running in the background or in the foreground. */
@@ -692,7 +690,7 @@ export interface AppLifecycleCapability {
 }
 
 /** Gestures, a native capability: each sent once as real input, as `Session.dispatch` sends a command. */
-export interface GestureCapability {
+interface GestureCapability {
   gesture(gesture: Gesture, timeoutMs: number, signal?: AbortSignal): Promise<DispatchedRequest>
 }
 

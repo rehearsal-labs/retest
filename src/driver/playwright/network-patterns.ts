@@ -5,7 +5,7 @@
 
 import type { RoutePattern, UrlPatternParts } from '../../protocol/routes.ts'
 
-// Which addresses a route's pattern matches on the Playwright driver: Playwright's own rules (C-041), as release 1.65.1
+// Which addresses a route's pattern matches on the Playwright driver: Playwright's own rules, as release 1.65.1
 // writes them in `packages/isomorphic/urlMatch.ts` (`urlMatches`, `resolveGlobBase`, `globToRegexPattern`), so a test
 // written for Playwright matches the same requests here. Retest keeps its own table of routes, the latest first and a
 // page's before its context's, and asks these rules for each request, rather than handing each pattern to Playwright,

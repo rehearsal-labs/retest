@@ -13,6 +13,7 @@ import { Refusal } from './errors.ts'
 import { answerPart, collectPart, lookEngineName, newRequest, readAnswer } from './finders-engine.ts'
 import { frameWindow } from './finders-viewport.ts'
 import { checkJoined, orIn, ownPartIn } from './joined-selector.ts'
+import { withoutFragment } from './network-documents.ts'
 import { buildSteps } from './locators.ts'
 import { firstLine } from './input-state.ts'
 
@@ -54,7 +55,7 @@ export function pageOfAnswer(answer: EngineAnswer): PageFacts {
  * is read for the part of the frame its parent shows, and `window` is the part of the innermost frame's viewport a person
  * could see, in that frame's own coordinates (finders-viewport.ts).
  */
-export type FramePath =
+type FramePath =
   | {
       readonly found: true
       readonly scope: FinderScope<Locator>
@@ -102,9 +103,9 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call,
 
 /**
  * The navigations of a page's frames that are on their way, as Playwright tells them: from a frame's navigation request
- * until the frame commits a document, the request ends, or the frame goes. The main frame's are the navigation lane's.
+ * until the frame commits a document, the request ends, or the frame goes. The main frame's are followed in runtime.ts.
  */
-export class FrameNavigations {
+class FrameNavigations {
   readonly #pending = new Map<Request, Frame>()
   // Navigations the guard heard a frame's document begin, by that document's address, until Playwright tells of their
   // request, the frame commits, or a short time passes.
@@ -192,11 +193,6 @@ export function frameNavigationsOf(session: PageSession): FrameNavigations {
   const made = new FrameNavigations(session.page, session.onListenerError)
   frameNavigations.set(session, made)
   return made
-}
-
-function withoutFragment(address: string): string {
-  const hash = address.indexOf('#')
-  return hash === -1 ? address : address.slice(0, hash)
 }
 
 /**

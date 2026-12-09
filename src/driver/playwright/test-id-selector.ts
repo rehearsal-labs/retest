@@ -6,7 +6,7 @@
 
 import { selectorPattern } from './selector-patterns.ts'
 
-// The selector Playwright's own `getByTestId` builds, for an attribute the config names (C-004). Playwright reads its
+// The selector Playwright's own `getByTestId` builds, for an attribute the config names. Playwright reads its
 // attribute from one setting of the library (`selectors.setTestIdAttribute`), which every page of the process shares;
 // Retest builds the selector for the attribute each step names instead, so no run's setting reaches another's. The
 // runner and the driver check the attribute is a plain name first (`testIdAttributeProblem`), so it can never close

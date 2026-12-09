@@ -1,6 +1,6 @@
 import type { BrowserContext, CDPSession, Page } from './library.ts'
 
-// C-062: the picture of a Chromium page that is opening another document. Playwright's screenshot first asks
+// The picture of a Chromium page that is opening another document. Playwright's screenshot first asks
 // the page for its layout, which the page being left does not answer until the next document is there; neither does a
 // session to Chrome attached in that time. Measured on Linux with Chrome 158 while the server held the document: no
 // answer in 4000 ms from either, for as long as it was held. Chrome's own capture of its view, through a session

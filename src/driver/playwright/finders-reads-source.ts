@@ -1,4 +1,4 @@
-// C-069: the look engine's part for a read's facts (finders-reads.ts says what each does and why). It imports
+// The look engine's part for a read's facts (finders-reads.ts says what each does and why). It imports
 // nothing, so the look engine (finders-engine.ts) can take it in before any other module of the driver loads. It runs in
 // the engine's scope after finders-states.ts, whose `retarget` it uses, so a field is found from its
 // label as every look finds it.

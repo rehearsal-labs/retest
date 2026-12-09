@@ -53,7 +53,7 @@ const isRedRgb = (red: number, green: number, blue: number): boolean => red > 20
 const isPureGreenRgb = (red: number, green: number, blue: number): boolean => red === 0 && green === 255 && blue === 0
 const isSwatchRgb = (red: number, green: number, blue: number): boolean => red === 217 && green === 79 && blue === 48
 
-// --- Core toHaveScreenshot options (C-059, C-060, C-061, Chromium) ---
+// --- Core toHaveScreenshot options (Chromium) ---
 
 const corePages = {
   '/low': '<!doctype html><body style="margin:0;background:#fff"><div style="height:1200px"></div><div data-testid="low" style="width:120px;height:80px;background:rgb(217,79,48)"></div></body>',
@@ -133,7 +133,7 @@ test('a baseline at the device scale matches its baseline', { apps: ['sharp'] },
   await expect(sharp).toHaveScreenshot('sharp-device', { scale: 'device' })
 })
 
-test('a picture at CSS scale fails against one taken at the device scale, as one of Retest 0.5.2 would', { apps: ['sharp'] }, async ({ sharp }) => {
+test('a picture at CSS scale fails against one taken at the device scale', { apps: ['sharp'] }, async ({ sharp }) => {
   await sharp.goto('/low')
   await expect(sharp).toHaveScreenshot('sharp-device')
 })
@@ -170,60 +170,60 @@ test('chromium: toHaveScreenshot scrolls, masks, stops animations, hides the car
 
   const run = await runProject(t, root, { timeouts })
 
-  await t.test('C-059: an element below the fold is scrolled into view, and its event says so', () => {
+  await t.test('an element below the fold is scrolled into view, and its event says so', () => {
     const low = passedScreenshot(run, 'an element below the fold matches its baseline')
     assert.deepEqual([low.screenshot?.scrolled, low.screenshot?.picture], [true, { width: 120, height: 80, scale: 1 }])
     const big = failedScreenshot(run, 'an element larger than the viewport fails by name')
     assert.match(big.failure.message, /^getByTestId\('big'\) is larger than the viewport, so no picture of it fits there and Retest took none\./)
   })
 
-  await t.test('C-061: a mask paints over the clock in its colour, and the unmasked clock differs', () => {
+  await t.test('a mask paints over the clock in its colour, and the unmasked clock differs', () => {
     passedScreenshot(run, 'a masked clock matches its baseline')
     assert.ok(pixelsMatching(baseline('clock'), isPureGreenRgb) > 400, 'the baseline holds the mask in its colour')
     const plain = failedScreenshot(run, 'an unmasked clock, written as its baseline, differs on the next load')
     assert.match(plain.failure.message, /pixels? differs? from the baseline "clock-plain"/)
   })
 
-  await t.test('C-061, review finding 4: the mask of a moving element is read on the page the picture shows', () => {
+  await t.test('the mask of a moving element is read on the page the picture shows', () => {
     passedScreenshot(run, 'a masked element that moves is painted over where the picture shows it, and matches its baseline')
     const ticker = baseline('ticker')
     assert.equal(pixelsMatching(ticker, isRedRgb), 0, 'no pixel of the red box shows outside its mask')
     assert.ok(pixelsMatching(ticker, isPureGreenRgb) >= 3600, 'the mask covers the whole box')
   })
 
-  await t.test("review finding 4: a moving element's own clip is measured on the page the picture shows", () => {
+  await t.test("a moving element's own clip is measured on the page the picture shows", () => {
     passedScreenshot(run, 'a moving element pictured by itself is clipped where the picture shows it, and matches its baseline')
     const slider = baseline('slider')
     const red = pixelsMatching(slider, isRedRgb)
     assert.equal(red, slider.width * slider.height, `every pixel is the box: ${red} of ${slider.width * slider.height}`)
   })
 
-  await t.test('C-060: an endless animation is stopped for the picture, and allowed it never settles', () => {
+  await t.test('an endless animation is stopped for the picture, and allowed it never settles', () => {
     passedScreenshot(run, 'an endless animation is stopped for each picture and matches its baseline')
     const allowed = failedScreenshot(run, 'an endless animation the check allows never settles')
     assert.match(allowed.failure.message, /never settled|had stayed the same|Only one picture/)
   })
 
-  await t.test("C-060: a focused field's caret is hidden in its picture", () => {
+  await t.test("a focused field's caret is hidden in its picture", () => {
     passedScreenshot(run, 'a focused field matches its baseline with its caret hidden')
     assert.equal(pixelsMatching(baseline('caret'), isRedRgb), 0, 'no pixel of the red caret')
   })
 
-  await t.test('C-060: a page at a device scale factor of 2 is taken at CSS scale, and a baseline at the device scale fails by its scale', () => {
+  await t.test('a page at a device scale factor of 2 is taken at CSS scale, and a baseline at the device scale fails by its scale', () => {
     assert.deepEqual(passedScreenshot(run, 'a page at a device scale factor of 2 is taken at CSS scale and matches its baseline').screenshot?.picture, { width: 400, height: 300, scale: 1 })
     assert.deepEqual(passedScreenshot(run, 'a baseline at the device scale matches its baseline').screenshot?.picture, { width: 800, height: 600, scale: 2 })
-    const old = failedScreenshot(run, 'a picture at CSS scale fails against one taken at the device scale, as one of Retest 0.5.2 would')
+    const old = failedScreenshot(run, 'a picture at CSS scale fails against one taken at the device scale')
     assert.match(old.failure.message, /^The picture is 400 by 300 pixels, and the baseline "sharp-device" is 800 by 600 pixels\. The picture was taken at a device scale factor of 1, and the baseline "sharp-device" at 2\./)
   })
 
-  await t.test("C-061: Playwright's rarer options fail by name", () => {
+  await t.test("Playwright's rarer options fail by name", () => {
     const refused = testNamed(run, 'fullPage is not in Retest')
     assert.equal(refused.failure?.class, 'unsupported')
     assert.equal(refused.failure?.message, 'toHaveScreenshot({ fullPage }) is not in Retest. Raw Playwright access has page.screenshot({ fullPage }): give the test { raw: true } and call page.raw().')
   })
 })
 
-// --- Element screenshots inside frames (C-037, Chromium) ---
+// --- Element screenshots inside frames (Chromium) ---
 
 const frameHtml = (body: string): string => `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#fff">${body}</body>`
 const iframeTag = (id: string, src: string, size: string): string => `<iframe id="${id}" src="${src}" style="position:absolute;${size};border:0"></iframe>`
@@ -436,7 +436,7 @@ test('chromium: animations inside shadow roots are stopped before a mask or a cl
   })
 })
 
-// --- Screenshots while opening another document (C-062) ---
+// --- Screenshots while opening another document ---
 
 const heldDocumentMs = 20_000
 
@@ -487,7 +487,7 @@ for (const engine of allEngines) {
   })
 }
 
-test('chromium: C-062: a test out of time while its page opens another document keeps its failure picture', { timeout: 120_000 }, async (t) => {
+test('chromium: a test out of time while its page opens another document keeps its failure picture', { timeout: 120_000 }, async (t) => {
   const baseUrl = await serveSlowNavigation(t)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(baseUrl)} }) } }`),

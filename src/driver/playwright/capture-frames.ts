@@ -8,8 +8,8 @@ import { ScreenshotLoopSource } from '../../media/capture.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { playwrightErrorText } from './errors.ts'
 
-// The frame sources for the recorder and for an agent session's live frames, by engine, as probe A3 decided
-// (decision D38): Playwright's frame stream (`page.screencast`) on Chromium everywhere and on WebKit on Linux and
+// The frame sources for the recorder and for an agent session's live frames, by engine, as measured: Playwright's
+// frame stream (`page.screencast`) on Chromium everywhere and on WebKit on Linux and
 // Windows; a loop of screenshots on Firefox everywhere and on WebKit on macOS, where the stream tore or went stale.
 // Frames arrive in Retest's own process and are stamped there on the run's clock; nothing of Playwright places them.
 // Retest is the only client of a recorded page's stream: no tracing, no video and no action decorations of Playwright's
@@ -22,14 +22,14 @@ const grabTimeoutMs = 5000
  * How much sooner than the loop's own limit Playwright gives up a screenshot of it. A screenshot Playwright gave up has
  * settled, as one failed capture, and the loop asks again; one that has not settled when the loop's limit comes ends
  * capture for good. A loaded Mac took over 5 s for one WebKit screenshot, and the recording of the rest of the test was
- * lost (2 December 2026).
+ * lost.
  */
 const screenshotSettleMs = 1000
 const keptProblems = 8
 
 /**
  * How long the stream may hand on nothing of a page after its main frame commits a document or loads it, before Retest
- * takes a picture of the page itself (the floor under the stream, 2 December 2026).
+ * takes a picture of the page itself (the floor under the stream).
  */
 export const paintFloorMs = 500
 

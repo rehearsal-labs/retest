@@ -32,7 +32,7 @@ export function documentsOf(context: BrowserContext, onListenerError: (error: un
 }
 
 /** The documents of one browser context, followed from the context's first route. */
-export class ContextDocuments {
+class ContextDocuments {
   readonly #context: BrowserContext
   readonly #onListenerError: (error: unknown) => void
   readonly #shown = new WeakMap<Frame, Standing>()

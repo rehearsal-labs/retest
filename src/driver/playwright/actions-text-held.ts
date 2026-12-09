@@ -17,7 +17,7 @@ import { afterInput, countNow, readOrNothing } from './actions.ts'
 // does: that fill is done, and nothing is read. A field that had not changed there took none of it, though the browser
 // told of an input, as a field of maxlength 0 does on Firefox and WebKit. That field, and one that heard no input event,
 // is read back, in Playwright's own world, where the page's scripts cannot change what a read finds, from the element
-// the text went to while it is there, else through the test's own locator (D178): the fill is done only when the field
+// the text went to while it is there, else through the test's own locator: the fill is done only when the field
 // holds the text, as a fill of the text the field already held does. Retest never types again, whatever it reads, and a
 // failure never holds the text, nor what the field holds: a password typed as plain text would otherwise reach the
 // record (R1).
@@ -35,10 +35,10 @@ type FieldRead = { readonly kind: 'held'; readonly held: Held } | { readonly kin
  * placeholder where it has one. Neither is ever written out; the length of what the field holds is given for plain text
  * in a field that is no password field.
  */
-export type FilledKind = { readonly bound: false } | { readonly bound: true; readonly secret: string | undefined }
+type FilledKind = { readonly bound: false } | { readonly bound: true; readonly secret: string | undefined }
 
 /** A fill as its read after input judges it. */
-export type FilledText = {
+type FilledText = {
   readonly recipe: LocatorRecipe
   /** The element the text went to. */
   readonly located: Locator

@@ -17,7 +17,7 @@ import { readPng } from '../../src/shared/png.ts'
 import { byTestId, byText, closeMs, observe, openApp, scratchFolder, servePages, setupMs, sharedBrowser } from './browser-harness.ts'
 import { engineUnderTest } from './engines.ts'
 
-// What a web driver declares is what it does (SURFACE.md part 5), on the engine under test, with the driver the switch
+// What a web driver declares is what it does, on the engine under test, with the driver the switch
 // chooses: every declared capability is called on a real page and works, and every capability it does not declare,
 // asked of the page directly, past the runner, is refused with the one error naming that capability. That the runner
 // never asks the driver for an undeclared capability is held by tests/unit/runner-capabilities.test.ts.
@@ -125,7 +125,7 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.equal((await observe(page, 'field')).value, 'Ada')
   },
   fill: ({ page }) => ok(run(page, { kind: 'fill', locator: byTestId('field'), value: 'Ada' }), 'fill'),
-  // Lane D6: focus() moves the keyboard's focus to the element, and a key then goes there.
+  // focus() moves the keyboard's focus to the element, and a key then goes there.
   focus: async ({ page }) => {
     assert.ok(page.executeAdded !== undefined, 'the page takes the added commands')
     await ok(page.executeAdded({ kind: 'focus', locator: byTestId('field') }, actionMs), 'focus')
@@ -146,13 +146,13 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     await ok(run(page, { kind: 'reload' }), 'reload')
     await ok(run(page, { kind: 'goto', url: '/' }), 'goto')
   },
-  // Lane D6: a navigation waits for the load state the test names, and the page answers when it has reached one.
+  // A navigation waits for the load state the test names, and the page answers when it has reached one.
   loadStates: async ({ page }) => {
     assert.ok(page.executeAdded !== undefined, 'the page takes the added commands')
     await ok(page.execute({ kind: 'goto', url: '/', waitUntil: 'domcontentloaded' }, defaultTimeouts.navigation), 'goto to domcontentloaded')
     await ok(page.executeAdded({ kind: 'observeLoadState', state: 'load' }, actionMs), 'the load state load')
   },
-  // Lane D6: a goto sends the Referer the test gives, which the task app's page shows as it received it.
+  // A goto sends the Referer the test gives, which the task app's page shows as it received it.
   referer: async ({ page, t }) => {
     const app = await openApp(t)
     await ok(page.execute({ kind: 'goto', url: `${app.url}/reads/referer`, referer: 'https://example.com/from' }, defaultTimeouts.navigation), 'goto with a referer')
@@ -212,13 +212,13 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     const taken = await page.takePicture({ locator: byTestId('button') }, actionMs)
     assert.equal(taken.ok, true, JSON.stringify(taken.ok ? 'taken' : taken.failure))
   },
-  // Lane D7, C-061: a mask is painted over the element it names, in the colour asked.
+  // A mask is painted over the element it names, in the colour asked.
   maskedPicture: async ({ page }) => {
     const green = (red: number, greenness: number, blue: number): boolean => red === 0 && greenness === 255 && blue === 0
     assert.equal(pixelsOf(await pictureOf(page, {}), green), 0, 'nothing of the page is that green')
     assert.ok(pixelsOf(await pictureOf(page, { mask: [byTestId('button')], maskColor: '#00ff00' }), green) > 100, 'the mask covers the button')
   },
-  // Lane D7, C-060: an endless animation is stopped for the picture, which shows it at its start; the caret is hidden.
+  // An endless animation is stopped for the picture, which shows it at its start; the caret is hidden.
   stillPicture: async ({ page }) => {
     await ok(run(page, { kind: 'goto', url: '/sliding' }), 'goto')
     const still = await pictureOf(page, { animations: 'disabled', caret: 'hide' })
@@ -226,7 +226,7 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.ok(pixelsOf(still, red) > 1000, 'the box is in the picture')
     assert.equal(pixelsOf(still, (redness, green, blue, x) => red(redness, green, blue) && x >= 40), 0, 'the box is at its start')
   },
-  // Lane D7, C-061: a page at a device scale factor of 2 is taken at CSS scale, one pixel for each CSS pixel, as
+  // A page at a device scale factor of 2 is taken at CSS scale, one pixel for each CSS pixel, as
   // Playwright takes it unless asked for the device's scale.
   cssScalePicture: async (context) => {
     const sharp = await opens(context, { emulation: { viewport: { width: 300, height: 200 }, deviceScaleFactor: 2, touch: false, isMobile: false } })
@@ -236,9 +236,9 @@ const probes: Readonly<Partial<Record<NamedCapability, (context: Context) => Pro
     assert.deepEqual([device.width, device.height, css.width, css.height], [600, 400, 300, 200])
   },
   layout: ({ page }) => ok(run(page, { kind: 'observeLayout', locator: byTestId('button') }), 'observeLayout'),
-  // Lane D1: a locator form only a driver that declares locatorForms finds, such as a filter; browser-finding holds the rest.
+  // A locator form only a driver that declares locatorForms finds, such as a filter; browser-finding holds the rest.
   locatorForms: ({ page }) => ok(run(page, { kind: 'observe', locator: { by: 'filter', hasNotText: 'Nothing', within: [byTestId('button')] } }), 'a filter'),
-  // Lane D6: a look reads facts of the element for a read of the test's, such as whether it is editable.
+  // A look reads facts of the element for a read of the test's, such as whether it is editable.
   elementReads: async ({ page }) => {
     const looked = await run(page, { kind: 'observe', locator: byTestId('field'), facts: { editable: true } })
     assert.ok(looked.ok && looked.kind === 'observe', JSON.stringify(looked))
@@ -256,9 +256,9 @@ const heldElsewhere: Readonly<Partial<Record<NamedCapability, string>>> = {
   liveFrames: 'tests/integration/recording-*.test.ts and driver-playwright-capture.test.ts',
   consoleRecords: 'tests/integration/diagnostics-*.test.ts',
   networkRecords: 'tests/integration/diagnostics-*.test.ts',
-  // Lane D9: raw access is a browser launched for one test alone and shared with its process, which a page alone has none of.
+  // Raw access is a browser launched for one test alone and shared with its process, which a page alone has none of.
   raw: 'tests/integration/driver-playwright-raw.test.ts',
-  // Part 4 of 0.7: Playwright's own page.mouse, page.clock and page.request, run by a test file on a real page.
+  // Playwright's own page.mouse, page.clock and page.request, run by a test file on a real page.
   mouse: 'tests/integration/playwright-calls.test.ts',
   clock: 'tests/integration/playwright-calls.test.ts',
   requests: 'tests/integration/playwright-calls.test.ts',

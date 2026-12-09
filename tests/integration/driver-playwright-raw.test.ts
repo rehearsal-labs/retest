@@ -12,7 +12,7 @@ import { servePages } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, killedExit, readFinishedRun, runProject, startRun, testNamed, writeProject } from './cli-harness.ts'
 import { browserPath } from '../support/test-browser.ts'
 
-// Lane D9: raw Playwright access through a real `retest run`, on Chromium, Firefox and WebKit, by probe A5's route. A test
+// Raw Playwright access through a real `retest run`, on Chromium, Firefox and WebKit. A test
 // with { raw: true } takes Playwright's own page with page.raw(), in a browser launched for it alone, and evaluates a
 // script there; its result says raw access was used. Retest still hears the page's dialogs: one the test answers itself
 // is let through, one nobody answers fails the test as any dialog nothing waited for does. secret() in it is refused and
@@ -172,7 +172,7 @@ test('chromium: a raw test evaluates a script on its own browser and passes stam
   assert.ok(logLines(run.output).some((line) => line.includes('The test opened a browser context of its own')), "Retest's own connection heard the context the test opened")
   assert.ok(logLines(run.output).some((line) => line.includes("A page in the test's own context showed an alert dialog nobody answered; Retest dismissed it.")), 'an alert nobody answered there never held its page')
 
-  // Finding 8 of the review of phases C and D: the guard lets the test's own typing through only once it holds the page.
+  // The guard lets the test's own typing through only once it holds the page.
   const typed = testNamed(run, 'types through raw access')
   assert.equal(typed.status, 'passed', typed.failure?.message)
   assert.ok(rawAccessUsed(typed))

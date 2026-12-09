@@ -4,7 +4,7 @@ import type { CallLimits } from './call.ts'
 import type { InputAction } from './input-state.ts'
 import type { Locator } from './library.ts'
 
-// The pointer options on the Playwright driver (C-017, C-024, C-025). Each goes to Playwright's own call
+// The pointer options on the Playwright driver. Each goes to Playwright's own call
 // as the test gave it, through the guard on input like every press: a press another element would take is stopped,
 // a press at a point lands on the element named or one inside it, and every press of a double click is judged (a second
 // press another element takes fails it). The modifiers a click holds are keys of their own, which reach whatever holds

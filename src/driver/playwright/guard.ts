@@ -26,13 +26,12 @@ import { ownPart, ownPartIn } from './joined-selector.ts'
 import { loadPlaywright } from './library.ts'
 import { buildSteps } from './locators.ts'
 
-// THE ENTRY FOR EVERY LANE THAT SENDS INPUT (R7). Call this in place of handing the input to Playwright yourself, once
-// the look before the action found exactly one match:
+// The entry for every action that sends input (R7). Call this in place of handing the input to Playwright yourself,
+// once the look before the action found exactly one match:
 //
 //   const sent = await guardedInput(session, call, { recipe, locator, action: 'click' }, () =>
 //     call.handOver(() => session.navigation.delivering(call.commandToken, () => locator.click(call.limits))))
 //   if (!sent.ok) return sent                      // the command's failure, as it is
-//   record sent.guard.stopped, sent.guard.landedOn and sent.guard.inPlace on the step
 //
 // `action` is what the input is: 'click' (a press of the mouse, also for check, dblclick and a click at a point),
 // 'tap', 'hover', 'fill' (text in place of the field's), 'type' (text at the caret, as a character no key types goes) or
@@ -42,10 +41,10 @@ import { buildSteps } from './locators.ts'
 // another element before any listener of the page hears it.
 //
 // - `{ ok: true, value, guard, page }`: the input reached the element. `guard.stoppedEvents` counts the input events
-//   the guard stopped on the way, and `guard.landedOn` names where the first would have gone. `guard.inPlace` is false
-//   when no guard answered in the element's document, so nothing judged the input and it went unguarded; the step's
-//   record says so (DECISIONS.md D28). `guard.erased` is true when the page had erased the guard, as `document.open()`
-//   does, and it listened again before it judged this input. `page` is the document as it stood when the guard armed.
+//   the guard stopped on the way. `guard.inPlace` is false when no guard answered in the element's document, so
+//   nothing judged the input and it went unguarded; the step's record says so. `guard.erased` is true when the page had
+//   erased the guard, as `document.open()` does, and it listened again before it judged this input. `page` is the
+//   document as it stood when the guard armed.
 // - `{ ok: false, failure }`: return the failure as the command's. A press that another element took is tried again
 //   inside the call while time is left, since the page heard nothing of it; Playwright's own check never sees a press
 //   the guard stopped first, and reads that as done. A key or text another element would have taken fails at once.
@@ -92,8 +91,6 @@ export type GuardTarget = {
 export type GuardRecord = {
   /** Input events the guard stopped before any listener of the page heard them. */
   readonly stoppedEvents: number
-  /** Where the first stopped event would have gone, such as `<div id="cover">`; undefined when none was stopped. */
-  readonly landedOn: string | undefined
   /** False when no guard answered in the element's document, so nothing judged the input and it went unguarded. */
   readonly inPlace: boolean
   /**
@@ -123,19 +120,6 @@ export type HeardInput = { readonly fieldInput?: FieldInput }
 const recordsOfResults = new WeakMap<CommandResult, GuardRecord>()
 
 /**
- * What the guard on input did for the command whose result this is, on the Playwright driver: the events it stopped,
- * where the first would have gone, `inPlace`, false when no guard answered in a document the input went to, so nothing
- * judged the input there (D28), and `erased`, true when the page had erased the guard, as `document.open()` does, and it
- * listened again before it judged. Undefined for a command that sent no input through the guard. The runner reads it
- * with the result `dispatch` answers, in the same process.
- *
- * @example guardRecordOf((await page.dispatch(command, 5000)).result)?.erased // true after document.open(), with inPlace true
- */
-export function guardRecordOf(result: CommandResult): GuardRecord | undefined {
-  return recordsOfResults.get(result)
-}
-
-/**
  * What the guard did for a command, in the shape the runner reads from a page (`InputGuardFacts`, `inputGuardOf` in
  * `src/driver/contract.ts`): the events it stopped, whether a guard answered and judged the input in every document it
  * went to, and whether the page had erased the guard first. Undefined for a command that sent no input through the guard.
@@ -145,7 +129,7 @@ export function inputGuardFactsOf(result: CommandResult): InputGuardFacts | unde
   return record === undefined ? undefined : { stoppedEvents: record.stoppedEvents, inPlace: record.inPlace, ...(record.erased === true ? { erased: true } : {}) }
 }
 
-/** Keeps what the guard did for a command with the result it answers, for `guardRecordOf`, and gives the result back. */
+/** Keeps what the guard did for a command with the result it answers, for `inputGuardFactsOf`, and gives the result back. */
 export function keepGuardRecord(result: CommandResult, record: GuardRecord | undefined): CommandResult {
   if (record !== undefined) recordsOfResults.set(result, record)
   return result
@@ -155,7 +139,7 @@ export function keepGuardRecord(result: CommandResult, record: GuardRecord | und
 export type Guarded<T> = ({ readonly ok: true; readonly value: T; readonly guard: GuardRecord; readonly page: PageFacts | undefined } & HeardInput) | { readonly ok: false; readonly failure: Failure }
 
 /** How a fill of a secret arms the guard on top of what any input does. */
-export type SecretArming = {
+type SecretArming = {
   /** Focus the field and select what it holds inside the arming, since the text then goes in with no call that focuses. */
   readonly focus: boolean
   /** The origins the text is bound to: the arming refuses any other, and holds the document until the text is in. */
@@ -177,11 +161,8 @@ export type Arming = GuardTarget & SecretArming
 /** An arming the guard refused, before anything was sent. */
 export type RefusedArming = Exclude<ArmAnswer, { status: 'armed' } | { status: 'ready' }>
 
-// Made once per process, as the bridge's event names are, so no test's string can name the guard's finder.
-const engineName = `retestguard${randomBytes(8).toString('hex')}`
-
-/** The name of the guard's selector engine in this process. */
-export const guardEngineName: string = engineName
+/** The name of the guard's selector engine, made once per process so no test's string can name it. */
+export const guardEngineName: string = `retestguard${randomBytes(8).toString('hex')}`
 
 // The bridge's two event names, made once per process and written into both halves. No page script can learn them:
 // they are in no global, no element and no event a page listener can ask for by name.
@@ -237,7 +218,7 @@ async function install(context: BrowserContext, shareable: boolean): Promise<voi
  * How many documents of a context let typing nothing armed go on after `letStraysPass`, and the address of each that did
  * not answer so, as its origin and path.
  */
-export type StraysPassing = { readonly passing: number; readonly unanswered: readonly string[] }
+type StraysPassing = { readonly passing: number; readonly unanswered: readonly string[] }
 
 /**
  * From now on, in every document of `context` and every one it opens later, a key or text no arming of
@@ -294,7 +275,7 @@ export function registerGuardEngine(): Promise<void> {
 async function register(): Promise<void> {
   try {
     const { selectors } = await loadPlaywright()
-    await selectors.register(engineName, { content: guardFinderSource(names) }, { contentScript: true })
+    await selectors.register(guardEngineName, { content: guardFinderSource(names) }, { contentScript: true })
   } catch (error) {
     registering = undefined
     throw error
@@ -323,7 +304,7 @@ export function runGuarded<T>(session: PageSession, call: Call, arming: Arming, 
 }
 
 /** Typing a document stopped while nothing there was armed for it. */
-export type Stray = { event: string; by: string; origin: string }
+type Stray = { event: string; by: string; origin: string }
 
 /** A document's stray typing since Retest last asked, and how many events of it there were. */
 export type Strays = { stray: Stray | null; strayCount: number }
@@ -475,7 +456,6 @@ class GuardedRun {
   async run<T>(send: (between: Between) => Promise<T>): Promise<Guarded<T>> {
     const arming = this.#arming
     let stoppedEvents = 0
-    let landedOn: string | undefined
     // The last press the guard stopped whole: a later try that Playwright's own wait gives up on still names it.
     let taken: Extract<Judged, { kind: 'again' }> | undefined
     for (let attempt = 0; ; attempt += 1) {
@@ -483,7 +463,7 @@ class GuardedRun {
       if (armed.status === 'absent' && arming.secret === undefined && arming.origins === undefined) {
         // No guard answered in the element's document, so nothing can be judged there: the input goes unguarded, and
         // the record says so.
-        return { ok: true, value: await send({ next: async () => ({ status: 'ready' }) }), guard: { stoppedEvents, landedOn, inPlace: false }, page: undefined }
+        return { ok: true, value: await send({ next: async () => ({ status: 'ready' }) }), guard: { stoppedEvents, inPlace: false }, page: undefined }
       }
       if (armed.status === 'ready') throw new Error("Retest's guard answered an arming as a check")
       if (armed.status !== 'armed') return { ok: false, failure: arming.refusal(armed, arming) }
@@ -539,7 +519,6 @@ class GuardedRun {
       for (const verdict of [seen, outside]) {
         if (verdict?.status !== 'seen') continue
         stoppedEvents += verdict.stopped
-        if (verdict.intercepted !== null) landedOn ??= verdict.intercepted.by
       }
       // The guard armed and judged this input. A page that erased it, before the arming or as the input went, had it
       // listen again first, which the record says apart from input no guard judged at all.
@@ -549,7 +528,7 @@ class GuardedRun {
       const filled = seen.status === 'seen' && arming.action === 'fill' && seen.navigated === null ? { fieldInput: seen.inputChange } : {}
       if (judged.kind === 'reached') {
         if (seen.status === 'seen' && seen.navigated !== null) this.#tellNavigation(seen.navigated, armed.facts.href)
-        return { ok: true, value, guard: { stoppedEvents, landedOn, inPlace: true, ...erased, ...dragged }, page: pageFactsOf(armed.facts), ...filled }
+        return { ok: true, value, guard: { stoppedEvents, inPlace: true, ...erased, ...dragged }, page: pageFactsOf(armed.facts), ...filled }
       }
       if (judged.kind === 'failed') return { ok: false, failure: judged.failure }
       taken = judged
@@ -685,8 +664,7 @@ class GuardedRun {
 
   #documentScope(recipe: LocatorRecipe | undefined): Scope {
     if (recipe === undefined) return this.#session.page
-    const framed = frameScope<Locator>(this.#session.page, recipe)
-    return framed.ok ? framed.scope : this.#session.page
+    return frameScope<Locator>(this.#session.page, recipe)
   }
 
   // A read once input may have gone has a second of grace past the command's time, since without it nobody can say where
@@ -707,13 +685,13 @@ class GuardedRun {
  * @example guardPart({ op: 'aim' }) // 'retestguard3f9c…=eyJpZCI6…'
  */
 export function guardPart(command: Record<string, unknown>): string {
-  return ownPart(engineName, Buffer.from(JSON.stringify({ id: randomUUID(), command })).toString('base64url'))
+  return ownPart(guardEngineName, Buffer.from(JSON.stringify({ id: randomUUID(), command })).toString('base64url'))
 }
 
 // The guard's read of `command` in `scope`, held to what Retest joined. Each caller builds it before the `try` that reads
 // it, so a selector Playwright would read otherwise fails as Retest's own fault and is never taken for an absent guard.
 function guardRead(scope: Scope, command: Record<string, unknown>): Locator {
-  return ownPartIn(scope, engineName, guardPart(command))
+  return ownPartIn(scope, guardEngineName, guardPart(command))
 }
 
 async function ask(scope: Scope, command: Record<string, unknown>, timeoutMs: number): Promise<Verdict> {
@@ -895,7 +873,7 @@ export function takenAroundFrame(judged: Judged, seen: Verdict, outside: Verdict
 }
 
 // Text and keys the guard stopped because the keyboard focus moved to another element, or into a frame, before they
-// arrived are R7's: Retest itself stopped the input (D151).
+// arrived are R7's: Retest itself stopped the input.
 function judgeText(seen: Extract<Verdict, { status: 'seen' }>, arming: Judging, target: string, strayElsewhere: Stray | undefined): Judged {
   if (seen.intercepted !== null) {
     const happened = `Could not fill ${target}: the keyboard focus moved to another element, ${seen.intercepted.by}, before Retest typed. Retest stopped the typing before the page received it.`
@@ -958,14 +936,14 @@ function recipeOf(arming: Pick<Arming, 'recipe'>): LocatorRecipe {
 // An opaque origin, such as `about:blank`'s, arrives as `'null'`.
 // A pointer action during which the page set off for another document while the guard held input it had stopped: the
 // guard cancelled that navigation, so the page stayed, which the action says. The guard
-// stopped the input another element took, so R7 names it (D151).
+// stopped the input another element took, so R7 names it.
 function navigationHeld(arming: Pick<Arming, 'action'>, target: string, origin: string): Failure {
   const happened = `Could not ${arming.action} ${target}: while Retest held back input another element took, the page set off for ${originName(origin)}, and Retest cancelled that navigation, so the page stayed where it was.`
   return ruleRefusal('R7', { class: 'not_actionable', happened, todo: coveredAdvice, details: { check: 'navigation', cancelled: originDetail(origin) } })
 }
 
 // A gesture of several presses whose first reached the element and a later one another element took. The guard
-// stopped that press, so R7 names it (D151).
+// stopped that press, so R7 names it.
 function laterPressTaken(arming: Pick<Arming, 'action'>, target: string, taken: { readonly event: string; readonly by: string }, stoppedEvents: number): Failure {
   const noun = arming.action === 'tap' ? 'touch' : 'press'
   const happened = `Could not ${arming.action} ${target}: it took a ${noun}, but another element, ${taken.by}, took a later one. Retest stopped that ${noun} before the page received it.`
@@ -1000,7 +978,7 @@ function releaseTaken(arming: Pick<Arming, 'action'>, target: string, taken: { r
     : taken.event === 'click' || taken.event === 'dblclick'
       ? `it took the ${noun} and the release, but the click went to another element, ${taken.by}. Retest stopped the click before the page received it.`
       : `it took the ${noun}, but another element, ${taken.by}, took the release. Retest stopped the release and the click before the page received them.`
-  // The guard stopped the release or the click another element took, so R7 names it (D151).
+  // The guard stopped the release or the click another element took, so R7 names it.
   return ruleRefusal('R7', { class: 'not_actionable', happened: `Could not ${arming.action} ${target}: ${reason}`, todo: coveredAdvice, details: { check: 'hit-target', interceptedBy: taken.by, event: taken.event, stoppedEvents } })
 }
 
@@ -1014,7 +992,7 @@ export function pressTaken(arming: Pick<Arming, 'recipe' | 'action'>, again: Ext
   const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
   const input = arming.action === 'hover' ? 'the mouse' : arming.action === 'tap' ? 'each touch' : 'each press'
   const verb = arming.action === 'hover' ? 'moved the mouse there' : arming.action === 'tap' ? 'touched it' : 'pressed'
-  // R7: a cover that stays, at which Retest's own guard stopped the input (D151).
+  // R7: a cover that stays, at which Retest's own guard stopped the input.
   return ruleRefusal('R7', {
     class: 'not_actionable',
     happened: `Could not ${arming.action} ${target}: another element, ${again.landedOn}, was on top of it each time Retest ${verb}. Retest stopped ${input} before the page received it.`,
@@ -1026,12 +1004,12 @@ export function pressTaken(arming: Pick<Arming, 'recipe' | 'action'>, again: Ext
 /**
  * The failure for an action whose press the guard stopped on another element, after which Playwright's own wait found
  * that element still over it until the time ran out: worded as Playwright's wait failed, with the press the guard
- * stopped in its details. Nothing of it reached the page. A cover that stays at which the guard stopped a press is R7's
- * (D151), where Playwright's wait finding a cover with no press stopped is not.
+ * stopped in its details. Nothing of it reached the page. A cover that stays at which the guard stopped a press is
+ * R7's, where Playwright's wait finding a cover with no press stopped is not.
  *
  * @example coverStayed({ recipe, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 3, 10000).details // { check: 'hit-target', covering: '<div id="cover">', waitedMs: 10000, rule: 'R7', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 }
  */
-export function coverStayed(arming: Pick<Arming, 'recipe' | 'action'>, taken: Extract<Judged, { kind: 'again' }>, stoppedEvents: number, waitedMs: number): Failure {
+function coverStayed(arming: Pick<Arming, 'recipe' | 'action'>, taken: Extract<Judged, { kind: 'again' }>, stoppedEvents: number, waitedMs: number): Failure {
   const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
   const failure = notReady(`${arming.action} ${target}`, 'hit-target', taken.landedOn, waitedMs, { stopped: true })
   return { ...failure, details: { ...failure.details, interceptedBy: taken.landedOn, event: taken.event, stoppedEvents } }

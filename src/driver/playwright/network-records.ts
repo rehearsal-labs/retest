@@ -13,13 +13,13 @@ import { frameOf, withoutFragment } from './network-documents.ts'
 // the parent's session capture does that, so a page's text is redacted before it is cleaned and cut (R1). It never asks
 // for a header's value but the content type's, never for a body, never writes a HAR, and never reads a page object:
 // a message's text comes from Playwright's own preview of each argument, made as the message arrived, and never from
-// `jsonValue()` or `getProperties()`, which run the page's own code (probe A6, D33).
+// `jsonValue()` or `getProperties()`, which run the page's own code.
 
 /** The areas a web page's records can come from, each of which a scope names as covered or not. */
 const webAreas: readonly ScopeArea[] = ['top_level_document', 'same_process_frames', 'out_of_process_frames', 'dedicated_workers', 'shared_workers', 'service_workers']
 
 // What every engine covers on Playwright: the page and every frame in it, of its own site or another, and its dedicated
-// workers (C-102). A service worker's own messages and requests are Chromium's alone, and a shared worker is out of
+// workers. A service worker's own messages and requests are Chromium's alone, and a shared worker is out of
 // reach on every engine.
 const coveredEverywhere: readonly ScopeArea[] = ['top_level_document', 'same_process_frames', 'out_of_process_frames', 'dedicated_workers']
 
@@ -53,12 +53,12 @@ const cancelledWords = /^(?:net::ERR_ABORTED|NS_BINDING_ABORTED|cancelled|Load r
 // A value Chromium or WebKit shortened in its preview, keeping its start and its end around this mark.
 const shortened = '…'
 /** What stands in for an object whose preview the engine shortened, of which nothing is kept. */
-export const cutObject = '(cut)'
+const cutObject = '(cut)'
 
 /** One request hop the collector follows: its key, its chain of redirects and its place in it. */
 type Hop = { readonly key: string; readonly chain: string; readonly number: number }
 
-// Today's records name a resource type as Chrome's protocol does; Playwright gives the same names in lower case.
+// Records name a resource type as Chrome's protocol does; Playwright gives the same names in lower case.
 const resourceTypes: Readonly<Record<string, string>> = {
   document: 'Document',
   stylesheet: 'Stylesheet',
@@ -85,14 +85,15 @@ const resourceTypes: Readonly<Record<string, string>> = {
 // stops, the next one hears them from then on.
 const contextCollectors = new WeakMap<BrowserContext, PlaywrightRecords[]>()
 
-export type PlaywrightRecordsOptions = {
+type PlaywrightRecordsOptions = {
   readonly session: PageSession
   readonly sink: DiagnosticSink
   /** What one of the page's routes did to a request, for the hop it answered. */
   readonly markOf: (request: Request) => RouteMark | undefined
-  /** Bounds the hops followed at once even when the sink has already filled its artifact budget. */
-  readonly maxTrackedRequests?: number
 }
+
+// Bounds the hops followed at once even when the sink has already filled its artifact budget.
+const maxTrackedRequests = 1000
 
 /**
  * Collects one Playwright page's console messages, runtime errors and request hops into a sink. It listens from the
@@ -104,7 +105,6 @@ export class PlaywrightRecords implements DiagnosticCollection {
   readonly #session: PageSession
   readonly #sink: DiagnosticSink
   readonly #markOf: PlaywrightRecordsOptions['markOf']
-  readonly #maxTrackedRequests: number
   // Every hop heard, kept after it ends so a redirect's next hop finds its chain, and the hops still open.
   readonly #hops = new WeakMap<Request, Hop>()
   readonly #openHops = new WeakSet<Request>()
@@ -114,13 +114,11 @@ export class PlaywrightRecords implements DiagnosticCollection {
   #chains = 0
   #stopped = false
 
-  constructor({ session, sink, markOf, maxTrackedRequests = 1000 }: PlaywrightRecordsOptions) {
-    if (!Number.isSafeInteger(maxTrackedRequests) || maxTrackedRequests < 1) throw new RangeError('The collector request limit must be a positive safe integer.')
+  constructor({ session, sink, markOf }: PlaywrightRecordsOptions) {
     this.scope = playwrightScope(session.engine)
     this.#session = session
     this.#sink = sink
     this.#markOf = markOf
-    this.#maxTrackedRequests = maxTrackedRequests
     const { page } = session
     // On Chromium a service worker's lines and requests reach every page it controls as well as its context; the
     // context's first collector records them, once, so a page's own collector leaves them (measured on 1.65.1).
@@ -278,7 +276,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
     const previous = request.redirectedFrom()
     const before = previous === null ? undefined : this.#hops.get(previous)
     if (previous !== null && before !== undefined) this.#untoldRedirect(previous, before)
-    if (before === undefined && this.#open >= this.#maxTrackedRequests) {
+    if (before === undefined && this.#open >= maxTrackedRequests) {
       if (this.#sink.limited !== undefined) this.#sink.limited('request', 1)
       else this.#sink.unreadable('request')
       return
@@ -385,7 +383,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
  *
  * @example argumentText(handle) // '{saved: true, title: Release checklist}'
  */
-export function argumentText(handle: JSHandle): string {
+function argumentText(handle: JSHandle): string {
   if (handle.asElement() !== null) return 'JSHandle@node'
   const preview = handle.toString()
   return isShortenedObject(preview) ? cutObject : preview
@@ -397,7 +395,7 @@ export function argumentText(handle: JSHandle): string {
  *
  * @example isShortenedObject('{token: abc…xyz}') // true
  */
-export function isShortenedObject(preview: string): boolean {
+function isShortenedObject(preview: string): boolean {
   const wrapped = (preview.startsWith('{') && preview.endsWith('}')) || (preview.startsWith('[') && preview.endsWith(']'))
   return wrapped && preview.includes(shortened)
 }
@@ -407,7 +405,7 @@ export function isShortenedObject(preview: string): boolean {
  *
  * @example errorText(Object.assign(new Error('boom'), { name: 'TypeError' })) // 'TypeError: boom'
  */
-export function errorText(error: Error): string {
+function errorText(error: Error): string {
   if (error.name === '') return error.message
   if (error.message === '') return error.name
   return `${error.name}: ${error.message}`
@@ -422,7 +420,7 @@ const stackLine = /^\s*at (?:(.*?) \()?(.*):(\d+):(\d+)\)?$/
  *
  * @example stackFrames('Error: boom\n    at run (http://127.0.0.1:4173/app.js:4:9)') // [{ function: 'run', url: 'http://127.0.0.1:4173/app.js', line: 4, column: 9 }]
  */
-export function stackFrames(stack: string): ObservedFrame[] {
+function stackFrames(stack: string): ObservedFrame[] {
   return stack.split('\n').flatMap((line): ObservedFrame[] => {
     const read = stackLine.exec(line)
     if (read === null) return []
@@ -444,11 +442,11 @@ function frameNamed(page: Page, url: string): FrameRole | undefined {
 }
 
 /**
- * A resource type as today's records name it, from Playwright's name for it.
+ * A resource type as the records name it, from Playwright's name for it.
  *
  * @example resourceTypeOf('xhr') // 'XHR'
  */
-export function resourceTypeOf(type: string): string {
+function resourceTypeOf(type: string): string {
   return resourceTypes[type] ?? `${type.slice(0, 1).toUpperCase()}${type.slice(1)}`
 }
 
@@ -458,7 +456,7 @@ function durationOf(request: Request): { durationMs?: number } {
   return end >= 0 ? { durationMs: Math.round(end * 1000) / 1000 } : {}
 }
 
-// A route of the page's browser context is named as such in the records (C-042).
+// A route of the page's browser context is named as such in the records.
 function scopeOf(mark: RouteMark): { routeScope?: 'context' } {
   return mark.scope === 'context' ? { routeScope: 'context' } : {}
 }

@@ -39,13 +39,13 @@ export const firefoxPreferences: Readonly<Record<string, boolean | number>> = {
  *
  * @example firefoxProfile(['firefox', '-no-remote', '-profile', '/tmp/playwright_firefoxdev_profile-a1', '-juggler-pipe']) // '/tmp/playwright_firefoxdev_profile-a1'
  */
-export function firefoxProfile(commandLine: readonly string[]): string | undefined {
+function firefoxProfile(commandLine: readonly string[]): string | undefined {
   const at = commandLine.indexOf('-profile')
   return at === -1 ? undefined : commandLine[at + 1]
 }
 
 /** The file Firefox's session store writes while the browser runs, relative to the profile. */
-export const sessionRecoveryFile: readonly string[] = ['sessionstore-backups', 'recovery.jsonlz4']
+const sessionRecoveryFile: readonly string[] = ['sessionstore-backups', 'recovery.jsonlz4']
 
 /** How long a launch waits for Firefox's first session save, which comes two seconds after the launch's own page. */
 export const firstSaveWaitMs: number = 5000

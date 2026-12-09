@@ -8,7 +8,7 @@ import type { EngineName, TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
-import { guardRecordOf } from '../../src/driver/playwright/guard.ts'
+import { inputGuardFactsOf } from '../../src/driver/playwright/guard.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, click, failureOf, fill, goto, observe, observeUntil, openPage, press, select, servePages, sharedBrowser, tap, timed } from './browser-harness.ts'
 import { budgets, configSource, runCli, runProject, testNamed, writeProject } from './cli-harness.ts'
@@ -99,7 +99,7 @@ test('a drag whose time runs out over a zone that takes drops drops nothing ther
   assert.equal(await textOf(page, 'far-status'), 'empty', 'nor did the target')
 })
 
-test('a drag onto a target in another document is refused by name before anything is sent, since the guard cannot judge its drop (review of phase B, finding 9)', async (t) => {
+test('a drag onto a target in another document is refused by name before anything is sent, since the guard cannot judge its drop', async (t) => {
   const zone = '<!doctype html><meta charset="utf-8"><div data-testid="zone" style="width: 140px; height: 80px; background: #eee">Zone</div><p data-testid="zone-status">empty</p><script>const zone = document.querySelector("[data-testid=zone]"); zone.addEventListener("dragover", (event) => event.preventDefault()); zone.addEventListener("drop", (event) => { event.preventDefault(); document.querySelector("[data-testid=zone-status]").textContent = "dropped" }); zone.addEventListener("mouseup", () => { document.querySelector("[data-testid=zone-status]").textContent = "released" })</script>'
   const site = await servePages(t, {
     '/': `<!doctype html><meta charset="utf-8"><body><div data-testid="card" draggable="true" style="width: 80px; height: 40px; background: #cde">Card</div><iframe title="Zone" src="/zone" style="width: 300px; height: 200px"></iframe><p data-testid="presses">0</p><script>addEventListener('pointerdown', () => { const presses = document.querySelector('[data-testid="presses"]'); presses.textContent = String(Number(presses.textContent) + 1) }, true)</script></body>`,
@@ -443,7 +443,7 @@ test('a fill on a page that rewrote itself with document.open() is judged by the
   const loaded = await focusPageWith(t, `<input data-testid="field">`)
   const guarded = await fill(loaded, 'field', 'guarded')
   assertOk(guarded)
-  assert.deepEqual(guardRecordOf(guarded), { stoppedEvents: 0, landedOn: undefined, inPlace: true })
+  assert.deepEqual(inputGuardFactsOf(guarded), { stoppedEvents: 0, inPlace: true })
   const rewritten = await focusPageWith(t, `<script>
     setTimeout(() => {
       document.open()
@@ -454,7 +454,7 @@ test('a fill on a page that rewrote itself with document.open() is judged by the
   await observeUntil(rewritten, { by: 'css', selector: 'body > input' }, (seen) => seen.count === 1)
   const relistened = await fill(rewritten, 'field', 'plain words')
   assertOk(relistened)
-  assert.deepEqual(guardRecordOf(relistened), { stoppedEvents: 0, landedOn: undefined, inPlace: true, erased: true }, 'the result says the page erased the guard, which judged the fill')
+  assert.deepEqual(inputGuardFactsOf(relistened), { stoppedEvents: 0, inPlace: true, erased: true }, 'the result says the page erased the guard, which judged the fill')
   assert.equal((await observe(rewritten, 'field')).value, 'plain words')
 })
 
@@ -780,7 +780,7 @@ test('keys held through a click reach the page as keys, and the click says they 
     assert.ok(heardKeys.some((note) => note.endsWith(`:${key}`) && note.startsWith('keydown@')), `${key} went down: ${heardKeys.join(' ')}`)
     assert.ok(heardKeys.some((note) => note.endsWith(`:${key}`) && note.startsWith('keyup@')), `${key} came up: ${heardKeys.join(' ')}`)
   }
-  assert.equal(guardRecordOf(result)?.stoppedEvents, 0)
+  assert.equal(inputGuardFactsOf(result)?.stoppedEvents, 0)
   const other = await pointerPageWith(t, pointerButton)
   assertOk(await executeAction(other, { kind: 'click', locator: pointerTarget, modifiers: ['ControlOrMeta'] }))
   const clicked = (await heardWords(other)).find((note) => note.startsWith('click@'))

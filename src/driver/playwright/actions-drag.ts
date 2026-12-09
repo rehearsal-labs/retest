@@ -18,7 +18,7 @@ import { readLook } from './finders.ts'
 import { callLog } from './input-state.ts'
 import { locate } from './locators.ts'
 
-// Drag and drop on Chromium, Firefox and WebKit (C-027), as Retest's own steps with Playwright's mouse (decision D110):
+// Drag and drop on Chromium, Firefox and WebKit, as Retest's own steps with Playwright's mouse:
 // Playwright's own wait puts the mouse over the source (`hover`), then the press, the moves through the steps to the
 // target's centre, one fresh read of the target, a last move onto its centre when the page moved it, and the release.
 // Playwright's `dragTo` reads the target once, before its moves, and would release where it stood. The moves drive a
@@ -26,8 +26,7 @@ import { locate } from './locators.ts'
 // browser's drag events to the drop, through Playwright's mouse as through `dragTo`. Before the press goes, both ends
 // must match one element each and the target must stand uncovered, so a drag that cannot drop sends nothing. Whether
 // the page began an HTML drag is heard by the guard, and by a watch apart from the page's scripts. A drag whose time ran
-// out after the press lets the button go, so the page takes input again. A test that gives no steps gets five, as
-// before; C-028 moves the default to Playwright's one.
+// out after the press lets the button go, so the page takes input again. A test that gives no steps gets five.
 
 /** `dragTo`: the source dragged onto the centre of the target. */
 export async function dragTo(session: PageSession, command: Extract<BrowserCommand, { kind: 'dragTo' }>, call: Call): Promise<CommandResult> {
@@ -106,7 +105,7 @@ async function bothStill(session: PageSession, { from, to }: Ends, command: { re
 // The drag itself, once Playwright's wait put the mouse over the source: the press, the moves in `steps` positions along
 // a straight line to the target's centre, as Playwright's own mouse moves them, one fresh read of the target, a last
 // move onto its centre when it moved, and the release. One fresh read and no loop: a target that moves again after it
-// gets the release where it stood, which the guard stops (decision D110). Each step waits within the call's time, and
+// gets the release where it stood, which the guard stops. Each step waits within the call's time, and
 // none goes once the time is up.
 async function carry(session: PageSession, { from, to, steps, limits }: { readonly from: Locator; readonly to: Locator; readonly steps: number; readonly limits: CallLimits }, call: Call): Promise<void> {
   const mouse = session.page.mouse

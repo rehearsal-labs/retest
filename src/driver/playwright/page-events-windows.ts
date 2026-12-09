@@ -4,7 +4,7 @@ import type { Clock } from '../../protocol/deadline.ts'
 import type { Failure } from '../../protocol/failures.ts'
 import { monotonicClock } from '../../protocol/deadline.ts'
 
-// R8's window part, held by Retest itself on the Playwright driver (probe A4, decision D48). A person's browser opens a
+// R8's window part, held by Retest itself on the Playwright driver. A person's browser opens a
 // window only on the back of a click, a tap or a key press, for a few seconds after it, and blocks every other. Under
 // Playwright the browser cannot hold that: every call Playwright makes into a page counts as a gesture on every engine,
 // and its WebKit opens every window. So Retest judges each window from its own record of the input it sent: a window is
@@ -46,7 +46,7 @@ export function sendsGesture(kind: BrowserCommand['kind']): boolean {
 type Gesture = { readonly beganAt: number; readonly sent: () => boolean; endedAt: number | undefined; used: boolean }
 
 /** How Retest judged a window the page opened: kept, with when the command whose input let it through began, or blocked. */
-export type WindowVerdict = { readonly verdict: 'kept'; readonly gestureAt: number } | { readonly verdict: 'blocked' }
+type WindowVerdict = { readonly verdict: 'kept'; readonly gestureAt: number } | { readonly verdict: 'blocked' }
 
 /**
  * The windows one page may open, judged from the gestures Retest sent to it. A gesture counts from the moment its

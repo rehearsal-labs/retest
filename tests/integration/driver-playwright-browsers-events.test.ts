@@ -28,7 +28,7 @@ import { engineUnderTest } from './engines.ts'
 // Page-event tests share one Chromium browser instance; CLI runner-logic tests run on Chromium,
 // while `--browser <engine>` verifies all three engines.
 
-// --- Browser channels (C-168) ---
+// --- Browser channels ---
 
 async function launchChannel(t: TestContext, channel: string): Promise<WebRuntime> {
   const folder = await scratchFolder(t)
@@ -53,7 +53,7 @@ async function channelLaunchFailure(t: TestContext, channel: string): Promise<st
   return assert.fail(`${channel} started`)
 }
 
-test("Chrome's stable channel starts through Playwright's channel, where Chrome installs, and records the program it ran (C-168)", async (t) => {
+test("Chrome's stable channel starts through Playwright's channel, where Chrome installs, and records the program it ran", async (t) => {
   const site = await serveBrowsersSite(t)
   const browser = await launchChannel(t, 'chrome')
   assert.match(browser.product, /Chrome/)
@@ -63,7 +63,7 @@ test("Chrome's stable channel starts through Playwright's channel, where Chrome 
   assert.equal((await observe(page, 'viewport')).text, '1280x720')
 })
 
-test("Edge's stable channel starts where it is installed, and says how to install it where it is not (C-168)", async (t) => {
+test("Edge's stable channel starts where it is installed, and says how to install it where it is not", async (t) => {
   if (process.platform === 'linux') {
     assert.equal(await channelLaunchFailure(t, 'msedge'), "Chromium did not start on the Playwright driver: Chromium distribution 'msedge' is not found at /opt/microsoft/msedge/msedge. Install it with npx retest install msedge.")
     return
@@ -76,14 +76,14 @@ test("Edge's stable channel starts where it is installed, and says how to instal
   assert.match(browser.product, /Edg/)
 })
 
-test("Chrome's canary channel, which Playwright's installer cannot install, says where to get it (C-168)", { skip: process.platform === 'linux' ? false : 'Only the Linux image is known to have no Chrome Canary' }, async (t) => {
+test("Chrome's canary channel, which Playwright's installer cannot install, says where to get it", { skip: process.platform === 'linux' ? false : 'Only the Linux image is known to have no Chrome Canary' }, async (t) => {
   assert.equal(
     await channelLaunchFailure(t, 'chrome-canary'),
     "Chromium did not start on the Playwright driver: Chromium distribution 'chrome-canary' is not found at /opt/google/chrome-canary/chrome. Install it from Google's own download page; retest install installs the stable release of Chrome and Edge alone.",
   )
 })
 
-// --- Browser run options, HTTP credentials, devices, viewport, IndexedDB, --browser (lane D5) ---
+// --- Browser run options, HTTP credentials, devices, viewport, IndexedDB, --browser ---
 
 const allEngines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const httpAccount = { username: 'ada', password: 'Basic-Pass 7Qx2-Lm9w' }
@@ -92,7 +92,7 @@ function browsersConfig(body: string): string {
   return `import { chrome, chromium, defineConfig, env, firefox, webkit } from 'retest'\n\nexport default defineConfig(${body})\n`
 }
 
-test("chromium: a password from a secret signs in on the app's own origin, and no file of the run holds it (C-082, R1)", async (t) => {
+test("chromium: a password from a secret signs in on the app's own origin, and no file of the run holds it (R1)", async (t) => {
   const site = await serveBrowsersSite(t, httpAccount)
   const root = await writeProject(t, {
     'retest.config.ts': browsersConfig(`{
@@ -133,7 +133,7 @@ test('credentials whose secret may not go to their origin fail the page by name,
   assert.equal(site.requests('/private'), 0)
 })
 
-test("a device of Playwright's by name sets the page's screen (C-076)", async (t) => {
+test("a device of Playwright's by name sets the page's screen", async (t) => {
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': browsersConfig(`{ apps: { phone: chrome({ baseUrl: ${JSON.stringify(site.url)}, emulate: 'Pixel 7' }) } }`),
@@ -154,7 +154,7 @@ test('reads the screen of a Pixel 7', async ({ page }) => {
   assert.deepEqual(started?.target?.emulation?.viewport, { width: 412, height: 839 })
 })
 
-test('page.setViewportSize changes the open page and is recorded as a step (C-163)', async (t) => {
+test('page.setViewportSize changes the open page and is recorded as a step', async (t) => {
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': browsersConfig(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }) } }`),
@@ -181,7 +181,7 @@ test('asks for a pixel ratio on an open page', async ({ page }) => {
   assert.equal(ratio.failure?.message, 'setViewportSize() changes the width and height alone, and deviceScaleFactor sets a pixel ratio, which a page takes as it opens. Set emulate on the target instead.')
 })
 
-test('a setup keeps IndexedDB in its state, the test that needs it starts with it, and no state is left (C-084)', async (t) => {
+test('a setup keeps IndexedDB in its state, the test that needs it starts with it, and no state is left', async (t) => {
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': browsersConfig(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }) }, states: ['stored'] }`),
@@ -212,7 +212,7 @@ test('starts without it', async ({ page }) => {
 })
 
 for (const engine of allEngines) {
-  test(`--browser ${engine} runs the files in ${engine} with no config (C-128)`, async (t) => {
+  test(`--browser ${engine} runs the files in ${engine} with no config`, async (t) => {
     const site = await serveBrowsersSite(t)
     const root = await writeProject(t, {
       'tests/home.retest.ts': `import { expect, test } from 'retest'\n\ntest('opens the home page', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('home')).toHaveText('Home')\n})\n`,
@@ -226,7 +226,7 @@ for (const engine of allEngines) {
   })
 }
 
-// --- Context routes, unrouteAll, and URL patterns (C-041, C-042) ---
+// --- Context routes, unrouteAll, and URL patterns ---
 
 const contextRouteNames = {
   popups: "a route of the context answers a popup's first document, which a route of the page does not",
@@ -312,7 +312,7 @@ test("routes of the page's browser context, unrouteAll and Playwright's patterns
   assert.deepEqual(written, ["new URLPattern({ pathname: '/popups/terms' })", "'**/popups/{help,size}'"])
 })
 
-// --- page.waitForEvent() (C-032) ---
+// --- page.waitForEvent() ---
 
 const waitNames = {
   dialog: 'a dialog waited for before the click is handed over, and its answer lets the click end',
@@ -434,7 +434,7 @@ test('page.waitForEvent() set up before its action', async (t) => {
   assert.match(nothing.message ?? '', /^No page opened within \d+ ms\./)
 })
 
-// --- In-memory file uploads (C-029) ---
+// --- In-memory file uploads ---
 
 const uploadPayload = 'Qz7 in-memory Wk4 payload Rt9'
 
@@ -482,7 +482,7 @@ test('chromium: a file given in memory reaches the page, its record names it and
   assert.ok(!finished.stdout.includes(uploadPayload) && !finished.stderr.includes(uploadPayload), 'nothing the run printed holds the bytes')
 })
 
-// --- Page events (lane B3, shared Chromium browser) ---
+// --- Page events (shared Chromium browser) ---
 
 const openerHtml = `<!doctype html><title>Opener</title>
 <button data-testid="now" onclick="track(window.open('/opened?n=now'))">Now</button>

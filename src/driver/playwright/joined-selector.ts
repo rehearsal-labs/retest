@@ -32,7 +32,7 @@ export function partEngine(part: string): string {
 }
 
 /** The engine of the part a step inside a frame locator begins with. */
-export const enterFrameEngine = 'internal:control'
+const enterFrameEngine = 'internal:control'
 
 /**
  * The parts Playwright reads of the selector `value` carries: a locator's own, a frame locator's with the part that
@@ -109,7 +109,7 @@ export function ownPart(engine: string, body: string): string {
 }
 
 /** What a Retest part can join: a page, a frame, a frame locator or a locator. */
-export type PartScope<L> = { locator(selector: string): L }
+type PartScope<L> = { locator(selector: string): L }
 
 /**
  * `scope.locator(part)`, held to what Retest joined: the scope's own parts, then `part` alone, read by `engine`.

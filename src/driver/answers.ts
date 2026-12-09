@@ -6,12 +6,12 @@ import { isNavigationKind } from '../protocol/commands.ts'
 import { withAlso } from '../protocol/failures.ts'
 import { driverInSentence } from './capabilities.ts'
 
-// What a driver may answer to an action (SURFACE.md part 5, "What a driver may answer"): a closed list. Drivers answer
+// What a driver may answer to an action: a closed list. Drivers answer
 // in Retest's failure classes, as they always have; this file reads each answer as one of the list, by its class and
 // what its details say, and says how far its input got. An answer outside the list is a fault of the driver: the
 // runner ends the test as Retest's own failure, never as the app's.
 
-/** The answers part 5 lists. */
+/** The answers a driver may give. */
 export const driverAnswers = ['done', 'stale', 'not_actionable', 'page_opened', 'navigation_failed', 'may_have_arrived', 'lost', 'timeout', 'cancelled', 'unsupported'] as const
 
 /**
@@ -26,13 +26,13 @@ export const driverAnswers = ['done', 'stale', 'not_actionable', 'page_opened', 
 export const lookAnswers = ['not_found', 'ambiguous', 'usage'] as const
 
 /** One answer of the closed list. */
-export type AnswerKind = (typeof driverAnswers)[number] | (typeof lookAnswers)[number]
+type AnswerKind = (typeof driverAnswers)[number] | (typeof lookAnswers)[number]
 
 /** A driver's answer to one action, read as one of the closed list, and how far its input got. */
-export type ActionAnswer = { readonly answer: AnswerKind; readonly input: InputDispatch }
+type ActionAnswer = { readonly answer: AnswerKind; readonly input: InputDispatch }
 
 /** An answer outside the closed list, and the class it came in. */
-export type DriverFault = { readonly answer: 'fault'; readonly answered: FailureClass | 'another_command' }
+type DriverFault = { readonly answer: 'fault'; readonly answered: FailureClass | 'another_command' }
 
 /** What the runner knows as an answer arrives: whether it stopped the command itself, and how far the driver said input got. */
 export type AnswerContext = {

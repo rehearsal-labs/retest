@@ -24,12 +24,12 @@ import { choiceReportPrefix } from './guard.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 
 // Keys and select. A key goes to an element only once it is visible and enabled and has kept the keyboard focus
-// Retest moved to it (R7, C-016): Playwright's own press focuses by script and checks nothing. The key itself goes
+// Retest moved to it (R7): Playwright's own press focuses by script and checks nothing. The key itself goes
 // through Playwright's keyboard, as the browser's own input, so the page hears a person's keys. A select is chosen
-// with those keys too, never by Playwright's `selectOption`, which sets the option by script (R7, C-019, decision
-// D14): a select that takes one option is typed into, as a person types the start of an option's label, and one that
-// takes several moves its focus with a modifier held and toggles each option with Space. Every key goes through the
-// guard on input (guard.ts), which stops a key the focus would take to another element.
+// with those keys too, never by Playwright's `selectOption`, which sets the option by script (R7): a select that takes
+// one option is typed into, as a person types the start of an option's label, and one that takes several moves its
+// focus with a modifier held and toggles each option with Space. Every key goes through the guard on input (guard.ts),
+// which stops a key the focus would take to another element.
 
 // The modifier a select that takes several options moves and toggles with, which leaves the rest of its selection alone.
 const listModifier: ModifierName = process.platform === 'darwin' ? 'Meta' : 'Control'
@@ -46,7 +46,7 @@ type Keyboard = Page['keyboard']
  * @example playwrightKey({ kind: 'character', character: 'k', shift: false, held: ['Control', 'Shift'] }) // 'Control+Shift+KeyK'
  * @example playwrightKey({ kind: 'character', character: 'é', shift: false, held: [] }) // undefined
  */
-export function playwrightKey(key: Key): string | undefined {
+function playwrightKey(key: Key): string | undefined {
   if (key.kind === 'named') return [...key.held, key.name].join('+')
   if (!usLayout.test(key.character)) return undefined
   const pressed = key.held.length > 0 && /^[a-z]$/.test(key.character) ? `Key${key.character.toUpperCase()}` : key.character
@@ -63,11 +63,11 @@ const usLayout = /^[\x20-\x7e]$/
 export async function press(session: PageSession, command: Extract<BrowserCommand, { kind: 'press' }>, call: Call): Promise<CommandResult> {
   const problem = pressProblem(command)
   if (problem !== undefined) return { ok: false, failure: problem }
-  // A key held down or let up, and text typed, on the page's keyboard (C-023).
+  // A key held down or let up, and text typed, on the page's keyboard.
   if (command.stroke !== undefined || command.typed !== undefined) return keysOnPage(session, pageKeysOf(command), call)
   const parsed = readPressKey(command.key)
   if (!parsed.ok) return parsed
-  // Every key Playwright names, and a delay before the release (C-022).
+  // Every key Playwright names, and a delay before the release.
   const key: Pressing = { key: parsed.key, ...(command.delay === undefined ? {} : { delay: command.delay }) }
   const verb = `press ${shorten(command.key)}`
   if (command.locator === undefined) {
@@ -121,7 +121,7 @@ type PageKeys = {
   readonly send: (keyboard: Keyboard, part: string) => Promise<void>
 }
 
-// C-023: keyboard.down() and keyboard.up() hold one key down or let it up, judged by the key's own event;
+// `keyboard.down()` and `keyboard.up()` hold one key down or let it up, judged by the key's own event;
 // keyboard.type() types text key by key and keyboard.insertText() puts it in at once, each judged as text. Text is named
 // by its length alone, as a fill's record names it.
 function pageKeysOf(command: Extract<BrowserCommand, { kind: 'press' }>): PageKeys {
@@ -208,7 +208,7 @@ export async function select(session: PageSession, command: Extract<BrowserComma
   if (!found.ok) return found
   const prepared = await awaitPlan(session, { locator: found.locator, recipe: command.locator }, command.choices, multiple, action, call)
   if (!prepared.ok) return prepared
-  // The values of the options chosen, which selectOption alone answers with (C-020); select() answers as before.
+  // The values of the options chosen, which selectOption alone answers with; select() answers as before.
   const values = [...prepared.values]
   const told = command.method === 'selectOption' ? { values } : {}
   if (prepared.ready === undefined) return { ok: true, kind: 'select', changed: false, ...told, page: found.page }

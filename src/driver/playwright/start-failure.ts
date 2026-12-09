@@ -28,7 +28,7 @@ export type SandboxSystem = {
 }
 
 /** A browser that failed to start, as its start failure is explained. */
-export type StartAttempt = {
+type StartAttempt = {
   /** The path the browser was started from. */
   readonly executable: string
   /** The same file with every symbolic link resolved, which is the path an AppArmor profile must name. */
@@ -45,7 +45,7 @@ export type StartFailureExplanation = {
 }
 
 /** Reads one of the system's files as text, or undefined when it is not there or cannot be read. */
-export type SystemFileReader = (path: string) => Promise<string | undefined>
+type SystemFileReader = (path: string) => Promise<string | undefined>
 
 const restrictionSetting = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
 // The AppArmor-only attribute, since Linux 5.8, which another security module stacked beside it cannot answer for.

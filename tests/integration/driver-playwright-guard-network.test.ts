@@ -210,9 +210,8 @@ for (const engine of engines) {
     const locator = session.page.getByTestId('save')
     const sent = await guardedInput(session, call, { recipe: { by: 'testId', value: 'save' }, locator, action: 'click' }, () => call.handOver((limits) => locator.click(limits)))
     assert.ok(sent.ok, sent.ok ? '' : sent.failure.message)
-    t.diagnostic(`the guard stopped ${sent.guard.stoppedEvents} events, the first for ${sent.guard.landedOn}`)
+    t.diagnostic(`the guard stopped ${sent.guard.stoppedEvents} events`)
     assert.ok(sent.guard.stoppedEvents > 0, 'the cover took a press, which the guard stopped')
-    assert.match(sent.guard.landedOn ?? '', /^<div id="cover"/)
     assert.equal(await session.page.evaluate('window.__clicks'), 1, 'the button heard exactly one click')
     const page = await heardIn(session.page)
     assert.deepEqual(page.filter((entry) => entry.includes('@cover')), [], 'no listener of the page heard the press the cover took')
@@ -284,7 +283,7 @@ for (const engine of engines) {
     assert.deepEqual(await heardIn(session.page), [], 'no listener of the page heard the typing')
   })
 
-  test(`${engine}: in a browser that may be shared with a raw test, typing nothing armed is stopped until the share, and goes on after it in open documents, frames and later pages (review of phases C and D, finding 8)`, async (t) => {
+  test(`${engine}: in a browser that may be shared with a raw test, typing nothing armed is stopped until the share, and goes on after it in open documents, frames and later pages`, async (t) => {
     const field = `<!doctype html><meta charset="utf-8">${heard}<input id="f"><script>document.getElementById('f').focus()</script>`
     const site = await serveGuardSite(t, { '/': `${field}<iframe id="inner" srcdoc='<input id="g">'></iframe>`, '/later': field })
     const shareable = await openedGuardSession(t, engine, true)
@@ -366,7 +365,7 @@ for (const engine of engines) {
     assert.equal(await frameInput.inputValue(), '', 'the field in the localhost document stayed empty')
   })
 
-  test(`${engine}: a disarm or a verdict that names another arming leaves the guard's own arming as it is, and one that names it ends it (review of phase B, finding 12)`, async (t) => {
+  test(`${engine}: a disarm or a verdict that names another arming leaves the guard's own arming as it is, and one that names it ends it`, async (t) => {
     const names = { request: 'retest-test-request', reply: 'retest-test-reply', report: 'retest-test-report' }
     const context = await (await rawBrowserOf(engine)).newContext()
     t.after(() => context.close())
@@ -653,7 +652,7 @@ for (const engine of engines) {
     assert.deepEqual(reasons, abortReasons.map((name) => [name, refusalReason(engine, name)]))
   })
 
-  test(`${engine}: a frame of another site is answered by the page's routes (C-040)`, async (t) => {
+  test(`${engine}: a frame of another site is answered by the page's routes`, async (t) => {
     const site = await servePages(t, { '/': '<!doctype html><title>Outer</title>', '/inner': '<!doctype html><p data-testid="inner">From the server</p>' })
     const other = site.url.replace('127.0.0.1', 'localhost')
     const outer = `<!doctype html><title>Outer</title><iframe src="${other}/inner"></iframe>`

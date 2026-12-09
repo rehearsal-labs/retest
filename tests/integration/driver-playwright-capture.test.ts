@@ -36,7 +36,7 @@ import { killedExit, readFinishedRun, waitFor } from './cli-harness.ts'
 import { recordingRun, recordingSkip } from './recording-harness.ts'
 import { describeProbe, describeStall, framesBetween, probeFrames } from './capture-probe.ts'
 
-// Lane B5 on the Playwright driver, on Chromium, Firefox and WebKit: pictures of the viewport and of one element, the
+// Pictures on the Playwright driver, on Chromium, Firefox and WebKit: pictures of the viewport and of one element, the
 // layout measure read where the page's own scripts cannot fake it, frames by each engine's route, and a recording made in
 // Retest's own process with Playwright's ffmpeg.
 
@@ -164,7 +164,7 @@ for (const engine of engines) {
       t.diagnostic(`${engine} layout: ${JSON.stringify({ plain, words: words.targets[0] })}`)
     })
 
-    // Lane B10, finding 12 of the second review: the measure makes the elements it reads and answers with, and a name of
+    // The measure makes the elements it reads and answers with, and a name of
     // its own could be one the page defined as a custom element, whose constructor the page wrote.
     test(`${engine}: the layout measure makes no element the page can define, so none of the page's code runs as it reads`, { timeout: 120_000 }, async (t) => {
       const site = await servePages(t, { '/': `<!doctype html><p data-testid="box" style="width:50px">Box</p><p data-testid="seen">none</p><script>
@@ -181,7 +181,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
       assert.equal(seen.observation.text, 'none', "no constructor of the page's ran as the measure read")
     })
 
-    // Lane B10, finding 7 of the second review: a layout look waits for the page's next change, as every look of the
+    // A layout look waits for the page's next change, as every look of the
     // driver does, and answers with the change count its next wait reads.
     test(`${engine}: a layout look answers with the page's change count, and the next one waits only until the page changes`, { timeout: 120_000 }, async (t) => {
       const site = await servePages(t, { '/': `<body style="margin:0"><div data-testid="box" style="position:absolute;left:10px;top:10px;width:50px;height:50px;background:rgb(0,0,255)"></div><script>setTimeout(() => { document.querySelector('[data-testid=box]').style.left = '200px' }, 1500)</script>` })
@@ -231,7 +231,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     t.diagnostic(`${engine} ${stats.mode}: ${frames.length} frames handed over, ${stats.superseded} superseded, ${stats.dropped} dropped`)
   })
 
-  // Lane E, 2 December 2026: Chrome sends a frame only when the page paints, and can send none of a new document's first
+  // Chrome sends a frame only when the page paints, and can send none of a new document's first
   // paint, so a page that paints once and stays still was missing from a recording, white or the page before it. Every
   // still page a test goes to is kept within the floor's time and a second, as Chrome's frame or as a picture of it.
   test(`${engine}: every still page a test goes to is in the recording, from about:blank, on the same site and on another`, { timeout: 180_000 }, async (t) => {
@@ -278,7 +278,7 @@ for (const name of ['retest-answer', 'retest-read']) customElements.define(name,
     assert.deepEqual([recording.video?.codec, recording.video?.container], ['vp9', 'webm'])
     assert.equal(recording.mode, frameRoute(engine))
     const video = readFileSync(join(runFolder, path))
-    assert.equal(video.subarray(0, 4).toString('hex'), '1a45dfa3', 'a WebM file, as Rehearsal tells it by its first bytes')
+    assert.equal(video.subarray(0, 4).toString('hex'), '1a45dfa3', 'a WebM file, told by its first bytes')
     assert.ok(video.byteLength > 0 && video.byteLength <= 20 * 1024 * 1024)
     const pixels = decodedVideo(join(runFolder, path))
     if (pixels === undefined) t.diagnostic('no ffmpeg of the machine to decode the video with; its frames were checked through the kept frames')
@@ -460,7 +460,7 @@ test('chromium: a run killed outright mid-recording leaves no encoder, and the n
   await started.retest.waitForEvent('action.completed', (event) => event.command === 'goto')
   const gone = performance.now()
   // Killed once the recording has written its partial video: a fixed second was too short on a loaded machine, where the
-  // first frames came later and the run was killed before the encoder had a file (lane B9).
+  // first frames came later and the run was killed before the encoder had a file.
   await waitFor('the recording wrote its partial video', () => recordingFiles(started.output).some((path) => path.endsWith('.webm.partial')), 15_000)
   const encoders = encodersOf(media.media.pid)
   if (encoders.length !== 1) t.diagnostic(`the partial video came ${Math.round(performance.now() - gone)} ms after the goto; the processes whose parent is ${media.media.pid}: ${JSON.stringify(childrenOf(media.media.pid))}`)

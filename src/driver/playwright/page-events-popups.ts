@@ -32,7 +32,7 @@ import { pageTitle } from './page-title.ts'
 // answered and told as its opener's, and closed with it.
 
 /** What a page's popups need: the page, its windows, how a popup becomes a page of its own, and where to tell things. */
-export type PagePopupsOptions = {
+type PagePopupsOptions = {
   readonly page: Page
   readonly windows: WindowAllowance
   /** Sets a popup up as a page of its own, at once, before anything else of it is heard. */
@@ -61,7 +61,7 @@ export class PagePopups {
   readonly #options: PagePopupsOptions
   // The pages this page opened while nothing waited, kept until this page is disposed.
   readonly #unwaited = new Set<WebSession>()
-  // The waits armed now, oldest first: each takes its own window, in the order the windows open (C-089).
+  // The waits armed now, oldest first: each takes its own window, in the order the windows open.
   readonly #waiters: Waiter[] = []
   #lostReason: string | undefined
 
@@ -73,7 +73,7 @@ export class PagePopups {
   /**
    * Arms the page for the next page it opens that no wait armed before this one takes. The wait settles with that page,
    * or fails when its time runs out, when `signal` aborts, when the page opens a window Retest blocks while this is the
-   * oldest wait, or when this page goes. Several waits may be armed at once (C-089): the oldest takes the first window
+   * oldest wait, or when this page goes. Several waits may be armed at once: the oldest takes the first window
    * the page opens after it began, the next one the next window.
    */
   arm({ timeoutMs, signal }: PopupWaitOptions): Promise<PopupArming> {

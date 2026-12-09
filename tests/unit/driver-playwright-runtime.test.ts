@@ -137,8 +137,8 @@ describe('a command as failures name it', () => {
   })
 })
 
-// Lane G1 (diagnostics-engines on Windows): Playwright starts a browser through child_process.spawn, which a launch
-// on Windows makes start detached, with no console the run's Ctrl+C could reach.
+// Playwright starts a browser through child_process.spawn, which a launch on Windows makes start detached, with no
+// console the run's Ctrl+C could reach.
 describe('withoutConsole on Windows launches', () => {
   type Asked = { readonly command: string; readonly options: SpawnOptions }
 
@@ -187,7 +187,7 @@ describe('withoutConsole on Windows launches', () => {
   })
 })
 
-// Lane B10 (D118): the folder each Playwright launch makes its profile and artifacts folders in, and the sweep that
+// The folder each Playwright launch makes its profile and artifacts folders in, and the sweep that
 // removes the folders a run killed outright left.
 describe('launch folders and stale folder sweep', () => {
   const ownerFile = '.retest-browser-owner.json'
@@ -493,7 +493,7 @@ describe('browser output redaction and framing', () => {
   })
 })
 
-// Lane B10, finding 8 of the second review: a host check's reading asks every question in one query.
+// A host check's reading asks every question in one query.
 describe("a host check's reading", () => {
   type Made = { name: string; textContent: string; children: Made[]; append(child: Made): void }
   type Finder = { queryAll(root: object, body: string): unknown[] }
@@ -568,7 +568,7 @@ describe("a host check's reading", () => {
   })
 })
 
-// Lane D5 without a browser: context options, credentials, and IndexedDB in a saved state.
+// Without a browser: context options, credentials, and IndexedDB in a saved state.
 describe('context options', () => {
   test('each setting goes to Playwright by its own name, and the credentials always with their one origin', () => {
     const options = browsersContextOptions({
@@ -984,7 +984,7 @@ describe('Chromium start failure diagnostics', () => {
   })
 })
 
-// Lane B8: what Retest adds to Playwright's Electron launch, and the record of an app's windows, without an app.
+// What Retest adds to Playwright's Electron launch, and the record of an app's windows, without an app.
 describe('Electron launch and window management', () => {
   const sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX', 'latin1')
 
