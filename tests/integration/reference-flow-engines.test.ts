@@ -29,11 +29,11 @@ import { browserPath } from '../support/test-browser.ts'
 
 // The reference flow of the cross-platform fixture once per web engine: TaskPhone on an iOS 26.5 simulator, the web
 // front end in Chrome, then Firefox, then WebKit, and TaskDesk on this Mac, one test on all three against one fixture
-// service, as tests/integration/reference-flow.test.ts runs it on Chrome. For each engine the same test file runs twice:
-// on a service whose sync works, where it passes, and on one started with `--broken-sync=web:macos`, where the desk sees
-// the phone's task but never the web's change to it, and the test fails at the desk's state check, naming the task.
-// Each run records the engine that drove the web, its product, version and build, and the test checks them. Every run
-// takes the simulator and the desktop, so the file runs only under the heavy-gate lock.
+// service. For each engine the same test file runs twice: on a service whose sync works, where it passes, and on one
+// started with `--broken-sync=web:macos`, where the desk sees the phone's task but never the web's change to it, and the
+// test fails at the desk's state check, naming the task. Each run records the engine that drove the web, its product,
+// version and build, and the test checks them. Every run takes the simulator and the desktop, so the file runs only
+// under the heavy-gate lock.
 
 const unverified = (await nativeSkipReason('ios-simulator')) ?? (await nativeSkipReason('macos'))
 const serverScript = join(repositoryRoot, 'tests/fixtures/cross-platform/service/server.ts')

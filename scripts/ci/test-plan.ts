@@ -67,7 +67,6 @@ export const nativeIntegrationFiles: readonly string[] = [
   'tests/integration/native-macos-lifecycle.test.ts',
   'tests/integration/native-secrets.test.ts',
   'tests/integration/reference-flow-engines.test.ts',
-  'tests/integration/reference-flow.test.ts',
 ]
 const nativeFiles: ReadonlySet<string> = new Set(nativeIntegrationFiles)
 const durations: Durations = recordedDurations
