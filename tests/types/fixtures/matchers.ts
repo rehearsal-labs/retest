@@ -56,7 +56,7 @@ test('matchers this release added, their negations and their own timeout', async
   await expect(agree).toBeChecked({ checked: false })
   await expect(page.getByRole('status')).toContainText(['saved'])
   await expect(page).toHaveURL(3) // type-error TS2769 No overload matches this call.
-  await expect(page).toHaveText('Tasks') // type-error TS2339 Property 'toHaveText' does not exist on type 'PageAssertions'
+  await expect(page).toHaveText('Tasks') // type-error TS2551 Property 'toHaveText' does not exist on type 'PageAssertions'
   await expect(agree).toHaveURL('/tasks') // type-error TS2551 Property 'toHaveURL' does not exist on type 'LocatorAssertions'
   expect(3).not.toBe(4)
   await expect(3).toBeChecked() // type-error TS2349 RetestTypeError<"toBeChecked is for locators. Use toBe on a value.">
@@ -154,4 +154,17 @@ test("the value matchers of Playwright's checks", async () => {
   expect(task).toEqual(expect.objectContaining({ title: 'Release' })) // type-error TS2349 Use toMatchObject(), which checks the keys you name
   expect(task.title).toEqual(expect.any(String)) // type-error TS2349 expect.any() is not in Retest.
   expect(task).not.toEqual(expect.not.objectContaining({ done: true })) // type-error TS2339 expect.not is not in Retest.
+})
+
+test('requests the page sent', async ({ page }) => {
+  await expect(page).toHaveSent({ method: 'POST', url: '/api/cart', body: { id: 'lamp', options: { tags: ['desk'] } } })
+  await expect(page).toHaveSent({ method: ['put', 'PATCH'], url: '**/api/cart*', query: { page: '1' }, headers: { 'X-Shop': secret('shopKey') } })
+  await expect(page).toHaveSent({ url: /\/api\/orders\/\d+/, body: /lamp/, status: [200, 201], times: 1 }, { timeout: 2000 })
+  await expect(page).not.toHaveSent({ method: 'DELETE', url: '/api/cart' })
+  await expect(page.context()).toHaveSent({ url: '/help', times: 1 })
+  await expect(page.context()).not.toHaveSent({ url: '/api/cart', body: 'hello' })
+  await expect(page).toHaveSent({ url: '/api/cart', boddy: { id: 'lamp' } }) // type-error TS2561 Object literal may only specify known properties, but 'boddy' does not exist in type 'SentRequestMatch'. Did you mean to write 'body'?
+  await expect(page).toHaveSent({ url: '/api/cart', status: '201' }) // type-error TS2322 Type 'string' is not assignable to type 'number | readonly number[] | undefined'
+  await expect(page.context()).toHaveURL('/tasks') // type-error TS2339 Property 'toHaveURL' does not exist on type 'ContextAssertions'
+  await expect(page.getByRole('button')).toHaveSent({ url: '/api/cart' }) // type-error TS2551 Property 'toHaveSent' does not exist on type 'LocatorAssertions'. Did you mean 'toHaveText'?
 })

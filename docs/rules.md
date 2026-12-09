@@ -188,6 +188,7 @@ A test can opt into Playwright's own `Page` with `{ raw: true }` and `await page
   - `R8`: dialogs, windows and file pickers the test handles itself are not failed under R8.
   - `calls`: Retest records page effects rather than individual raw Playwright calls.
   - `secrets`: no secret, inbox code or inbox link may be used (`R1`), and a target with `httpCredentials` does not run a raw test. Sign in once in `test.setup()` and start the raw test from that state with `{ state }`. Or type it in a test without `{ raw: true }`.
+- A request the page sent needs no raw access: check it with `expect(page).toHaveSent()` ([Requests the page sent](write.md#requests-the-page-sent)).
 - Raw tests run in a strict run too. Reports mark a raw pass with `~` ("passed with raw access"), counted apart from clean passes, and it does not fail the run. A failing raw test fails the run. In `report.html`, a run whose every passed test used raw access is headed `~ Passed with raw access`.
 
 ## Strict runs

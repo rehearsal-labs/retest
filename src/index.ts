@@ -71,6 +71,7 @@ export { expect } from './assertions/expect.ts'
 export type {
   AssertionOptions,
   Assertions,
+  ContextAssertions,
   Expect,
   LayoutMatchers,
   LocatorAssertions,
@@ -82,6 +83,7 @@ export type {
   PollAssertions,
   PollOptions,
   ScreenshotOptions,
+  SentRequestMatch,
   ValueAssertions,
 } from './assertions/expect.ts'
 export { app, chrome, chromium, defineConfig, edge, electron, env, firefox, webkit } from './config/define.ts'

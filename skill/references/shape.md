@@ -29,7 +29,8 @@ test('pays for a cart', async ({ page }) => {
 - Finders: `getByRole(role, { name })`, `getByLabel`, `getByText`, `getByPlaceholder`, `getByTestId`, and `locator(css)` with CSS only.
 - Actions: `click`, `fill`, `press`, `select`, `check`, `uncheck`, `hover`, `scroll`, `goBack`.
 - Checks on a locator: `toBeVisible`, `toBeHidden`, `toHaveText`, `toContainText`, `toHaveValue`,
-  `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`.
+  `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`,
+  and `toHaveSent({ method: 'POST', url: '/api/cart', body: { id: 'lamp' }, status: 201 })` for a request it sent.
 - `toMatchAriaSnapshot(tree | 'name')` compares the whole accessibility tree, on a page or a locator.
   A locator in a phone or Mac app takes it too. `retest run --update-snapshots` writes a named one.
 - `secret('password')` names a secret the config defines. The test never holds its value.

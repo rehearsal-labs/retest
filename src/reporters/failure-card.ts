@@ -346,11 +346,12 @@ export function recordedValues(call: FailingCall | undefined): RecordedValues | 
 /**
  * Whether the failure's message only repeats the recorded values, as the message of a check that failed on
  * them does. Any other failure, such as a timeout that stopped the check, says something the values do not, and so
- * does a screenshot comparison's, which names the baseline's file, the ratio of pixels and how many may differ, and an
- * Android text check's whose text may be the view's content description.
+ * does a screenshot comparison's, which names the baseline's file, the ratio of pixels and how many may differ, a
+ * request check's, which lists the closest requests sent, and an Android text check's whose text may be the view's
+ * content description.
  */
 function messageRepeatsValues(card: FailureCard): boolean {
-  if (card.call?.type === 'assertion.failed' && card.call.matcher === 'toHaveScreenshot') return false
+  if (card.call?.type === 'assertion.failed' && ['toHaveScreenshot', 'toHaveSent', 'not.toHaveSent'].includes(card.call.matcher)) return false
   if (card.failure !== undefined && holdsOneLabelNote(card.failure.message)) return false
   return card.failure?.class === 'check_failed' && recordedValues(card.call) !== undefined
 }

@@ -2,7 +2,7 @@ import type { LayoutReading, ReadNode, ReadPage, ReadStyle, ReadTarget } from '.
 import type { Observation, ObservedItem } from '../../src/protocol/commands.ts'
 import type { LayoutCheckRecord } from '../../src/protocol/layout-checks.ts'
 import type { LayoutBox, LayoutLook, LayoutTarget, MeasuredElement } from '../../src/protocol/layout.ts'
-import type { LocatorCheckRecord, PageCheckRecord } from '../../src/protocol/locator-checks.ts'
+import type { LocatorCheckRecord } from '../../src/protocol/locator-checks.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { ImageState, ObservedFacts } from '../../src/protocol/look-facts.ts'
 import type { Responder } from '../support/api/in-process-run.ts'
@@ -92,7 +92,7 @@ describe('Playwright assertion checks (toBeLoaded, toBeMisaligned)', () => {
 
     test('toHaveURL takes ignoreCase and a URLPattern, judged on the whole address', () => {
       const look = { url: 'http://127.0.0.1:4173/Tasks/7?open=1', title: 'Tasks', baseUrl: 'http://127.0.0.1:4173/' }
-      const judge = (record: PageCheckRecord): boolean => pageCheck(record).passes(look)
+      const judge = (record: Parameters<typeof pageCheck>[0]): boolean => pageCheck(record).passes(look)
       assert.equal(judge({ matcher: 'toHaveURL', url: '/tasks/7?open=1', ignoreCase: true }), true)
       assert.equal(judge({ matcher: 'toHaveURL', url: '/tasks/7?open=1' }), false)
       const parts = { protocol: '*', username: '*', password: '*', hostname: '*', port: '*', pathname: '/Tasks/:id', search: '*', hash: '*' }
@@ -200,6 +200,11 @@ describe('Playwright assertion checks (toBeLoaded, toBeMisaligned)', () => {
         lookFactsRefusal({ matcher: 'toHaveCSS', name: 'color', value: 'red' }, title, webDriverAgentCapabilities)?.message,
         "expect(getByTestId('title')).toHaveCSS() reads a state of a web page's element, and Retest's iOS simulator driver reads no such state of a native app's elements.",
       )
+      assert.deepEqual(lookFactsRefusal({ matcher: 'toHaveSent', request: { url: '/x' }, scope: 'context' }, undefined, webDriverAgentCapabilities), {
+        class: 'unsupported',
+        message: "expect(page.context()).toHaveSent() reads the requests a browser's page sent, and Retest's iOS simulator driver cannot see a native app's requests.",
+        details: { matcher: 'toHaveSent', target: 'native' },
+      })
     })
 
     test("the facts' text is redacted as a look's text is", () => {

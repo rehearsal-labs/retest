@@ -1,6 +1,7 @@
 import type { AppPage } from '../../src/api/app-page.ts'
 import type { Observation, ObservedItem, PageObservation } from '../../src/protocol/commands.ts'
 import type { LocatorCheckRecord } from '../../src/protocol/locator-checks.ts'
+import type { SentMatch } from '../../src/protocol/sent-requests.ts'
 import type { Responder } from '../support/api/in-process-run.ts'
 import type { PlaywrightOutcome, RetestOutcome } from '../support/equality-pairs.ts'
 import assert from 'node:assert/strict'
@@ -8,6 +9,7 @@ import { describe, test } from 'node:test'
 import { formatValue } from '../../src/api/format-value.ts'
 import { looseDifference, NotCompared, refusedKinds, strictDifference } from '../../src/assertions/equality.ts'
 import { pollDelay } from '../../src/assertions/look-until.ts'
+import { pageCheckOf, sentMatchProblem } from '../../src/assertions/sent-check.ts'
 import { containCheck, equalCheck, matchCheck, notComparedBy, sameCheck, strictEqualCheck } from '../../src/assertions/value-checks.ts'
 import { expect } from '../../src/index.ts'
 import { observedItemLimit } from '../../src/protocol/commands.ts'
@@ -568,6 +570,46 @@ describe('negation and page checks', () => {
       assert.deepEqual([plain.passes(at('http://x/', ' Tasks list ')), plain.passes(at('http://x/', null)), negated.passes(at('http://x/', null)), negated.passes(at('http://x/', ''))], [true, false, false, true])
       assert.equal(plain.mismatch(at('http://x/', null)), 'The page was opening another document, so Retest could not read its title.')
       assert.equal(pageCheck({ matcher: 'toHaveTitle', pattern: { pattern: '^Tas', flags: '' } }).passes(at('http://x/', 'Tasks')), true)
+    })
+
+    test('toHaveSent counts the requests that meet every part it names, and a miss lists the closest ones', () => {
+      const base = 'http://127.0.0.1:4173/'
+      const look = {
+        ...at(`${base}shop`, 'Shop', base),
+        requests: [
+          { method: 'GET', url: `${base}shop`, headers: {}, status: 200 },
+          { method: 'POST', url: `${base}api/cart`, headers: { 'x-shop': 'web' }, body: '{"id":"bulb","qty":2,"options":{"tags":["desk","warm"]}}', status: 200 },
+          { method: 'GET', url: `${base}api/search?q=lamp&page=1`, headers: {}, status: 200 },
+          { method: 'POST', url: 'https://pay.test/charge', headers: {}, body: 'card={{card}}' },
+        ],
+      }
+      const sent = (request: Omit<SentMatch, 'url'> & { url?: SentMatch['url'] }, not?: true) => pageCheckOf({ matcher: 'toHaveSent', request: { url: '/api/cart', ...request }, ...(not ? { not } : {}) })
+      assert.deepEqual(
+        [
+          sent({}).passes(look),
+          sent({ method: ['POST'], headers: { 'x-shop': 'web' }, body: { json: '{"options":{"tags":["desk","warm"]}}' } }).passes(look),
+          sent({ body: { json: '{"options":{"tags":["desk"]}}' } }).passes(look),
+          sent({ url: '**/api/search*', query: { q: 'lamp' } }).passes(look),
+          sent({ url: { pattern: 'search\\?q=lamp', flags: '' }, status: [200, 201] }).passes(look),
+          sent({ url: 'https://pay.test/charge', body: { text: 'card={{card}}' } }).passes(look),
+          sent({ url: 'https://pay.test/charge', status: [201] }).passes(look),
+          sent({ method: ['GET'], url: { pattern: '.', flags: '' }, times: 2 }).passes(look),
+          sent({ method: ['DELETE'] }, true).passes(look),
+        ],
+        [true, true, false, true, true, true, false, true, true],
+      )
+      assert.equal(
+        sent({ method: ['POST'], body: { json: '{"id":"lamp"}' } }).mismatch(look),
+        `No request matched POST /api/cart, body {"id":"lamp"}.
+The closest the page sent:
+  POST /api/cart, body "{\\"id\\":\\"bulb\\",\\"qty\\":2,\\"options\\":{\\"tags\\":[\\"desk\\",\\"warm\\"]}}", answered 200
+  POST https://pay.test/charge, body "card={{card}}", no answer yet
+  GET /api/search?q=lamp&page=1, answered 200`,
+      )
+      assert.equal(sent({ method: ['POST'] }, true).mismatch(look).split('\n')[0], '1 request matched POST /api/cart, expected none.')
+      assert.equal(sent({ url: '/api/nothing' }).mismatch({ ...look, requests: [] }), 'No request matched any method /api/nothing. The page sent no request.')
+      assert.deepEqual([sent({ method: ['POST'], times: 1 }).expected, sent({}).actual(look)], ['POST /api/cart, 1 time', '1 matching'])
+      assert.equal(sentMatchProblem({ url: { pattern: '(', flags: '' } }), 'Invalid regular expression: /(/: Unterminated group')
     })
   })
 

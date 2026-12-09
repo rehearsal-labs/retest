@@ -194,6 +194,34 @@ test.describe('after a note a hook saved', () => {
 })
 `
 
+// Each checks only the request the save sent: the first that it was sent, the second that the server kept it.
+const sentTests = `${header}
+test('sends the note', async ({ page }) => {
+  const note = newNote()
+  await add(page, note)
+  await expect(page).toHaveSent({ method: 'POST', url: '/notes/api/inbox', body: { text: note } })
+})
+
+test('sends the note and the server keeps it', async ({ page }) => {
+  const note = newNote()
+  await add(page, note)
+  await expect(page).toHaveSent({ method: 'POST', url: '/notes/api/inbox', body: { text: note }, status: 201 })
+})
+`
+
+// Saves to a secret list, then looks for a save to the inbox that never went.
+const sentSecretTests = `import { expect, secret, test } from 'retest'
+
+test('saves to a secret list', async ({ page }) => {
+  await page.goto('/notes')
+  await page.getByLabel('List').fill(secret('token'))
+  await page.getByLabel('Note', { exact: true }).fill('Tea')
+  await page.getByRole('button', { name: /^Add to / }).click()
+  await expect(page.context()).toHaveSent({ method: 'POST', url: \`/notes/api/\${secret('token')}\`, status: 201, times: 1 })
+  await expect(page).toHaveSent({ method: 'POST', url: '/notes/api/inbox' }, { timeout: 500 })
+})
+`
+
 // Fails its first try and passes its second; and a test on a phone, which verify never runs.
 const retryTests = `import { existsSync, writeFileSync } from 'node:fs'
 import { expect, test } from 'retest'
@@ -219,6 +247,8 @@ async function notesProject(t: TestContext): Promise<Project> {
     'tests/secret.retest.ts': secretTests,
     'tests/secret-fill.retest.ts': secretFillTests,
     'tests/verdicts.retest.ts': verdictTests,
+    'tests/sent.retest.ts': sentTests,
+    'tests/sent-secret.retest.ts': sentSecretTests,
   })
   return { root, env: { ...engine.environment, RETEST_E2E_TOKEN: secretValue } }
 }
@@ -403,4 +433,30 @@ test('a Playwright test file gets the same mutants, and a bad --mutations is a u
   assert.match(refused.stderr, /--mutations takes network-fail and skip-action, not network-down\./)
   assert.equal(empty.exit.code, 2)
   assert.match(empty.stderr, /--mutations takes network-fail and skip-action, not an empty name\./)
+})
+
+test('a test whose only check is toHaveSent is a real check, and network-fail fails it once it names the answer', async (t) => {
+  const run = await verify(t, await notesProject(t), ['tests/sent.retest.ts', '--json'])
+
+  assert.equal(run.exit.code, 1, run.stderr)
+  assert.deepEqual(outcomes(readVerify(run)), {
+    'sends the note': ['network-fail: survived', 'skip-action: killed'],
+    'sends the note and the server keeps it': ['network-fail: killed', 'skip-action: killed'],
+  })
+})
+
+test('toHaveSent matches a secret by its value, and a miss lists the closest requests with the secret hidden', async (t) => {
+  const project = await notesProject(t)
+  const output = join(await scratchFolder(t), 'run')
+  const run = await runCli(t, ['run', 'tests/sent-secret.retest.ts', '--output', output], { cwd: project.root, env: project.env })
+
+  assert.equal(run.exit.code, 1, run.stderr)
+  // The context's check found the save by the secret list's value; the page's check missed and listed what went.
+  assert.match(run.stdout, /\n {2}Checks {2}1 failed · 1 passed\n/)
+  assert.match(
+    run.stdout,
+    /\n {4}No request matched POST \/notes\/api\/inbox\. Looked \d+ times? in 500 ms\.\n {4}The closest the page sent:\n {6}GET \/notes\/api\/inbox, answered 200\n {6}POST \/notes\/api\/\{\{token\}\}, body "\{\\"text\\":\\"Tea\\"\}", answered 201\n {6}GET \/notes, answered 200\n/,
+  )
+  assert.ok(!textHolds(run.stdout + run.stderr, secretValue))
+  assert.deepEqual(filesHolding(output, secretValue), [])
 })

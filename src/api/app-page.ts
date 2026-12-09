@@ -52,6 +52,7 @@ type InputTarget = Omit<LocatorTarget, 'recipe'> & { readonly recipe?: LocatorRe
 
 let readTarget: ((locator: AppLocator) => LocatorTarget) | undefined
 let readPageTarget: ((page: AppPage) => PageTarget) | undefined
+let readContextTarget: ((context: AppContext) => PageTarget) | undefined
 let pageByPlaywrightRules: ((page: AppPage) => AppPage) | undefined
 
 // While another document is on its way the page's title is unknown; `title()` looks again this often until it is known.
@@ -348,6 +349,10 @@ export class AppContext implements BrowserContext {
   readonly request: ApiRequest
   readonly #run: TestRun
   readonly #app: string
+
+  static {
+    readContextTarget = (context) => ({ run: context.#run, app: context.#app })
+  }
 
   constructor(run: TestRun, app: string) {
     this.#run = run
@@ -844,6 +849,11 @@ export function locatorTarget(value: unknown): LocatorTarget | undefined {
 /** The test and app behind a value, when it is an app's page. */
 export function pageTarget(value: unknown): PageTarget | undefined {
   return value instanceof AppPage ? readPageTarget?.(value) : undefined
+}
+
+/** The test and app behind a value, when it is the browser context of an app's page. */
+export function contextTarget(value: unknown): PageTarget | undefined {
+  return value instanceof AppContext ? readContextTarget?.(value) : undefined
 }
 
 /**

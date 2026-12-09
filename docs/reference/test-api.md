@@ -267,6 +267,7 @@ A plain password typed without `secret()` reads as itself. A locator may hold a 
   - `pattern`: Playwright glob (relative paths resolve against `baseUrl`), `RegExp` or `URLPattern`.
   - `answer`: `{ status?, headers?, contentType?, body? }` or `{ abort }` (`aborted`, `accessdenied`, `addressunreachable`, `blockedbyclient`, `blockedbyresponse`, `connectionaborted`, `connectionclosed`, `connectionfailed`, `connectionrefused`, `connectionreset`, `failed`, `internetdisconnected`, `namenotresolved`, `timedout`).
   - `method`: one HTTP method, such as `'POST'`, in any case. The route answers that method alone. A request of another method goes on as if the route were not there.
+- `expect(page).toHaveSent(request)` and `expect(page.context()).toHaveSent(request)` check the requests the page, or every page of the context, sent since the test began ([Matchers](matchers.md)).
 
 ## Secrets and inboxes
 
@@ -281,7 +282,7 @@ Each names why when helpful, names the Retest alternative, and ends with `Raw Pl
 Refusals on `test`, `test.describe` and `test.step` read `<owner>.<member>() is not in Retest` with any alternative and no raw-access line.
 Refusals on `page.on()`, `page.once()` and `page.off()` use `Refused: R8 nothing-unasked` and point to `page.waitForEvent()` and raw access.
 
-- **Page:** `evaluate`, `evaluateHandle`, `waitForFunction`, `addInitScript`, `addScriptTag`, `exposeFunction`, `exposeBinding`, `waitForRequest`, `waitForResponse`, `routeWebSocket`, `routeFromHAR`, `setContent`, `setExtraHTTPHeaders`, `touchscreen` (taps without naming an element; use `locator.tap()`), `addLocatorHandler`, `removeLocatorHandler`, `bringToFront`, `dragAndDrop`, `pdf`, `screenshot`, `opener`, `content`, `innerHTML` (HTML can hide typed secrets; use `toHaveText()`), `emulateMedia`, `frames`, `mainFrame`, `workers`, `waitForSelector`, `waitForNavigation`, `on`/`once`/`off`/`addListener`, `consoleMessages`, and selector-string actions (`page.click(sel)`, etc.; selector-string reads work).
+- **Page:** `evaluate`, `evaluateHandle`, `waitForFunction`, `addInitScript`, `addScriptTag`, `exposeFunction`, `exposeBinding`, `waitForRequest` and `waitForResponse` (use `expect(page).toHaveSent()`), `routeWebSocket`, `routeFromHAR`, `setContent`, `setExtraHTTPHeaders`, `touchscreen` (taps without naming an element; use `locator.tap()`), `addLocatorHandler`, `removeLocatorHandler`, `bringToFront`, `dragAndDrop`, `pdf`, `screenshot`, `opener`, `content`, `innerHTML` (HTML can hide typed secrets; use `toHaveText()`), `emulateMedia`, `frames`, `mainFrame`, `workers`, `waitForSelector`, `waitForNavigation`, `on`/`once`/`off`/`addListener`, `consoleMessages`, and selector-string actions (`page.click(sel)`, etc.; selector-string reads work).
 - **Locator:** `evaluate`, `evaluateAll`, `evaluateHandle`, `elementHandle`, `elementHandles`, `highlight`, `screenshot`, `type`, `innerHTML` (use `toHaveText()`), `dispatchEvent`, `drop`, `contentFrame`, `page`.
 - **Frame locator:** `first`, `last`, `nth`, `owner`.
 - **Context:** `pages`, `clock` (not in Retest; use `page.clock` or raw access), `setExtraHTTPHeaders`, `grantPermissions`, `clearPermissions`, `routeFromHAR`, `routeWebSocket`, `addInitScript`, `exposeFunction`, `exposeBinding`, `on`/`once`/`off`, `newPage`, `close`, `tracing`.

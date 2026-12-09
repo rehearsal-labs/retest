@@ -36,6 +36,7 @@ const listening = 'Retest hears every dialog, window and file picker itself, and
 const listenInstead = 'Wait for one event with page.waitForEvent().'
 const ariaInstead = 'Compare the tree with expect(locator).toMatchAriaSnapshot(), or check what a person sees with toHaveText() or toBeVisible().'
 const diagnosticsInstead = "The run keeps the page's console, its errors and its requests in its diagnostics: read them with retest inspect."
+const sentInstead = 'Check the requests the page sent, and their answers, with expect(page).toHaveSent().'
 const highlight = 'Retest draws nothing on the page it tests'
 const inspector = 'Retest runs no inspector'
 
@@ -55,8 +56,8 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'addScriptTag', why: pageScript },
     { name: 'exposeFunction', why: pageScript },
     { name: 'exposeBinding', why: pageScript },
-    { name: 'waitForRequest', why: 'requests and responses come with raw access only', instead: 'Wait for what the page shows once the answer arrives.' },
-    { name: 'waitForResponse', why: 'requests and responses come with raw access only', instead: 'Wait for what the page shows once the answer arrives.' },
+    { name: 'waitForRequest', why: 'requests and responses come with raw access only', instead: sentInstead },
+    { name: 'waitForResponse', why: 'requests and responses come with raw access only', instead: sentInstead },
     { name: 'routeWebSocket', why: 'a made-up socket answers from the test, outside the record' },
     { name: 'routeFromHAR', instead: 'Answer each request with page.route().' },
     { name: 'setContent', why: 'a page it writes would stand in for the app (R6)', instead: 'Serve the page from the app and open it with page.goto().' },
@@ -93,7 +94,7 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'clearConsoleMessages', instead: diagnosticsInstead },
     { name: 'pageErrors', instead: diagnosticsInstead },
     { name: 'clearPageErrors', instead: diagnosticsInstead },
-    { name: 'requests', why: 'requests and responses come with raw access only', instead: diagnosticsInstead },
+    { name: 'requests', why: 'requests and responses come with raw access only', instead: `${sentInstead} ${diagnosticsInstead}` },
     { name: 'video', instead: 'Turn recording on in retest.config.ts, and Retest keeps a video of each test.' },
     { name: 'screencast', read: true, instead: 'Turn recording on in retest.config.ts, and Retest keeps a video of each test.' },
     { name: 'hideHighlight', why: highlight },

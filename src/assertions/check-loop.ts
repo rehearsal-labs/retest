@@ -13,10 +13,11 @@ import { describeMatches } from '../protocol/commands.ts'
 import { elapsedMs } from '../protocol/deadline.ts'
 import { failure, truncateText, withLocation } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
-import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor, pageCheck } from '../protocol/locator-checks.ts'
+import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { baselineHoldMs, pictureWaits, screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
 import { lookUntil } from './look-until.ts'
+import { pageCheckOf, sentDecided } from './sent-check.ts'
 
 /** A look a check sends: at a locator's elements, at the page, a layout measure, or a picture. */
 type LookCommand = Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
@@ -206,23 +207,28 @@ function steadyTree(passes: (observation: Observation) => boolean, time: RunTime
   }
 }
 
-// A look at the page holds its address and title, and the app's base URL a relative address is read against.
+// A look at the page holds its address and title, and the app's base URL a relative address is read against; for
+// toHaveSent, the requests sent too. Its negation judges what was sent by its first look, without waiting.
 function pagePlan(record: PageCheckRecord): Plan<PageLook> {
-  const check = pageCheck(record)
+  const check = pageCheckOf(record)
+  const sent = record.matcher === 'toHaveSent' ? record : undefined
   return {
-    command: (after) => ({ kind: 'observePage', ...(after === undefined ? {} : { after }), check: true }),
+    command: (after) => ({ kind: 'observePage', ...(after === undefined ? {} : { after }), check: true, ...(sent === undefined ? {} : { requests: sent.scope ?? 'page' }) }),
     read: (result) => {
       if (result.kind !== 'observePage') return undefined
       return result.baseUrl === undefined ? result.observation : { ...result.observation, baseUrl: result.baseUrl }
     },
     settled: check.passes,
-    ambiguous: () => false,
+    ambiguous: (look) => sent !== undefined && sentDecided(sent.request, sent.not === true, look),
     passes: check.passes,
     described: (last) => ({ matcher: check.matcher, expected: truncateText(check.expected), actual: last === undefined ? null : nullableText(check.actual(last)), comparison: check.comparison }),
     unmet: (last, { attempts, timeoutMs }) => {
       if (last === undefined) return noLook(timeoutMs)
       const details = { expected: truncateText(check.expected), received: nullableText(check.actual(last)), attempts, timeoutMs, comparison: check.comparison }
-      return { ...failure('check_failed', `${check.mismatch(last)} ${lookedFor(attempts, timeoutMs)}`), details }
+      // A check decided by one look did not wait, so it says nothing of looking again.
+      const looked = sent !== undefined && sentDecided(sent.request, sent.not === true, last) ? '' : ` ${lookedFor(attempts, timeoutMs)}`
+      const [first, ...lines] = check.mismatch(last).split('\n')
+      return { ...failure('check_failed', [`${first}${looked}`, ...lines].join('\n')), details }
     },
   }
 }
