@@ -58,9 +58,9 @@ export async function scoreUrl(url: string, options: ScoreUrlOptions): Promise<{
 /**
  * Scores test files: verify runs them with `reporters`, and the page each test ends on is graded as its body left it,
  * with what the page threw, logged and got a 5xx answer for while the test ran, once for each origin and path, and only
- * for a test that passed, with how many tests verify reported. Says why when a page could not be graded.
+ * for a test that passed, with how many tests verify left out. Says why when a page could not be graded.
  */
-export async function scoreFiles(options: VerifyOptions, reporters: readonly Reporter[], minScore?: number): Promise<{ readonly ok: true; readonly result: ScoreResult; readonly tests: number } | { readonly ok: false; readonly message: string }> {
+export async function scoreFiles(options: VerifyOptions, reporters: readonly Reporter[], minScore?: number): Promise<{ readonly ok: true; readonly result: ScoreResult; readonly leftOut: number } | { readonly ok: false; readonly message: string }> {
   const audits = new Map<string, { readonly test: string; readonly audit: PageAudit }>()
   const failures: string[] = []
   let redact = (words: string): string => words
@@ -93,7 +93,7 @@ export async function scoreFiles(options: VerifyOptions, reporters: readonly Rep
   const passed = new Set(verified.tests.filter(({ baseline }) => baseline === 'passed' || baseline === 'warned').map(({ testId, variant }) => mutationKey(testId, variant)))
   const result = scoreSuite(verified.tests, [...audits.values()].filter(({ test }) => passed.has(test)).map(({ audit }) => audit), minScore)
   // Once every secret of the run is known, the text is redacted again.
-  return { ok: true, result: { ...result, parts: result.parts.map((part) => ({ ...part, facts: redact(part.facts) })), fixes: result.fixes.map((fix) => ({ ...fix, where: redact(fix.where), what: redact(fix.what) })) }, tests: verified.tests.length }
+  return { ok: true, result: { ...result, parts: result.parts.map((part) => ({ ...part, facts: redact(part.facts) })), fixes: result.fixes.map((fix) => ({ ...fix, where: redact(fix.where), what: redact(fix.what) })) }, leftOut: verified.totals.leftOut }
 }
 
 // A page whose driver reads its controls: the Playwright driver's.

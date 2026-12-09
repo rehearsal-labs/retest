@@ -91,12 +91,12 @@ Arguments may name files or folders. A folder stands for every test file in it a
 
 ## `retest verify` options
 
-`retest verify` takes the same files, config and selection as `retest run`: `--config`, `--browser`, `--base-url`, `--grep`, `--tag`, `--target`, `--last-failed`, `--timeouts`, `--output`, `--playwright`, and `--agent` / `--no-agent`. Its first run is always strict. Two flags are its own:
+`retest verify` takes the same files, config and selection as `retest run`: `--config`, `--browser`, `--base-url`, `--grep`, `--tag`, `--target`, `--last-failed`, `--timeouts`, `--output`, `--playwright`, and `--agent` / `--no-agent`. Its first run is always strict, with no retry. Two flags are its own:
 
 - `--mutations <list>`: comma-separated mutants to run (`network-fail`, `skip-action`; default both).
 - `--json`: print the result as one JSON document. Cannot go with `--agent`.
 
-Exit codes: `0` when every mutant was killed or not applicable, `1` when a mutant survived or a test failed its first run, `2` as for `retest run` (a rule's warning included) or when a mutant's run ended in an error.
+Exit codes: `0` when every mutant was killed or not applicable, `1` when a mutant survived or a test failed its first run, `2` as for `retest run` (a rule's warning included) or when a mutant has no verdict and none survived.
 
 ## `retest inspect`, `report`, `guide`, `session`, `mcp` options
 

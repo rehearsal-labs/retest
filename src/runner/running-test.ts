@@ -432,11 +432,8 @@ export class RunningTest {
     this.#stopNavigation.push(...[...pages].map(([app, page]) => this.#dialogs.watch(app, page)))
     this.#stopNavigation.push(...[...pages].map(([app, page]) => this.#routes.watch(app, page)))
     for (const [app, page] of pages) this.#followAddress(app, page)
-    const { mutation } = this.#options
-    // Verify keeps the write requests sent while the body, not a hook, runs.
-    if (mutation !== undefined) this.#stopNavigation.push(...[...pages.values()].flatMap((page) => page.onWriteRequest?.((sent) => {
-      if (this.#openHooks.size === 0 && this.#report === undefined) mutation.wrote(sent)
-    }) ?? []))
+    // A request a hook or a fixture sent is not the test's own, so verify keeps or fails one only while the body runs.
+    this.#stopNavigation.push(...(this.#options.mutation?.follow(pages, () => this.#openHooks.size === 0 && this.#report === undefined) ?? []))
     process.listen((event) => this.#receive(event))
     // A page whose driver tells its whole address hands it to the test's `page.url()`, redacted, which reads it at once.
     const told = [...pages].flatMap(([app, page]) => (page.address === undefined ? [] : [[app, this.#redact(page.address)] as const]))
@@ -645,7 +642,7 @@ export class RunningTest {
       respond,
       guard: undefined,
       touch: false,
-      skipped: isLook(message.command) || this.#hookSteps.has(message.stepId ?? '') ? undefined : this.#options.mutation?.skipped(message.command),
+      skipped: isLook(message.command) || this.#hookSteps.has(message.stepId ?? '') ? undefined : this.#options.mutation?.skipped(message.command, message.location),
     }
     this.#inFlight.set(message.id, entry)
     void this.#execute(entry, timeoutMs).finally(() => entry.done.resolve())
@@ -750,7 +747,7 @@ export class RunningTest {
   // those checks never saw.
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
-    if (entry.skipped !== undefined) return entry.skipped
+    if (entry.skipped !== undefined) return this.#skip(message, page, entry.skipped, { timeoutMs: budgetMs, signal: stop.signal })
     // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the
     // runner's checks, its look before an action and the driver read it. The test's own records keep the command as the
     // test wrote it, so a look and the assertion on it still name one locator. A native app's test ids are not attributes.
@@ -859,6 +856,12 @@ export class RunningTest {
     return result
   }
 
+  // A step verify skips sends nothing. A secret it would have typed is read all the same, so the run's redactor knows it.
+  async #skip({ command, app }: CommandMessage, page: OwnedPage, skipped: CommandResult, call: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
+    if (command.kind === 'fill' && typeof command.value !== 'string' && 'secret' in command.value && !(page instanceof NativePageAdapter)) await this.#resolveFill(command.locator, command.value, { app, pageUrl: page.url, currentUrl: () => page.url, ...call })
+    return skipped
+  }
+
   // A driver's answer to an action is one of the closed list of the contract; any other is a fault of the driver, and the
   // test ends as Retest's own failure, never as the app's (src/driver/answers.ts). A look keeps its answer as it is.
   async #answered(command: PageCommand, page: OwnedPage, signal: AbortSignal, asking: Promise<CommandResult>, lookedFirst = false): Promise<CommandResult> {
@@ -928,11 +931,12 @@ export class RunningTest {
     entry.reported = true
     // A command answered after the parent stopped the test failed because of that stop, which is already observed.
     if (!result.ok && this.#revocation === undefined) this.#observed.push(result.failure)
+    if (!result.ok) this.#options.mutation?.failed(this.#hookSteps.has(entry.message.stepId ?? ''))
     const timing = callTimeoutMs === undefined ? {} : { timeoutMs: entry.timeoutMs, callTimeoutMs }
-    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt, () => entry.answeredAt ?? monotonicClock()), ...timing }, { guard: entry.guard, touch: entry.touch, named: entry.named })
+    this.#writeAction(entry.message, result, page, { durationMs: elapsedMs(entry.startedAt, () => entry.answeredAt ?? monotonicClock()), ...timing }, { guard: entry.guard, touch: entry.touch, named: entry.named, skipped: entry.skipped !== undefined })
   }
 
-  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, asked: { readonly guard?: InputGuardFacts | undefined; readonly touch?: boolean; readonly named?: ((sequence: number) => void) | undefined } = {}): void {
+  #writeAction(message: CommandMessage, result: CommandResult, page: PageFields, timing: { durationMs: number; timeoutMs?: number; callTimeoutMs?: number }, asked: { readonly guard?: InputGuardFacts | undefined; readonly touch?: boolean; readonly named?: ((sequence: number) => void) | undefined; readonly skipped?: boolean } = {}): void {
     const { command, location, stepId, app } = message
     if (isLook(command)) return
     const { guard } = asked
@@ -953,6 +957,7 @@ export class RunningTest {
       ...actionDetails(command, result, touch),
       ...(timing.timeoutMs === undefined || timing.callTimeoutMs === undefined ? {} : { timeoutMs: timing.timeoutMs, callTimeoutMs: timing.callTimeoutMs }),
       ...guardFields(guard),
+      ...(asked.skipped === true ? { skipped: true as const } : {}),
     }
     this.#options.emit(result.ok ? { type: 'action.completed', ...fields } : { type: 'action.failed', ...fields, failure: result.failure }, undefined, asked.named)
   }
@@ -1297,7 +1302,8 @@ export class RunningTest {
     const owned = hook === undefined
     // A check of a value once a download reached the test checks the file the page gave, as a check of the page does.
     if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy !== 'parent' && !this.#downloaded ? 'value' : owned ? 'page' : 'hooks']++
-    if (recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent') this.#options.mutation?.checked(recorded.durationMs, owned)
+    if (recorded.type === 'assertion.passed') this.#options.mutation?.passed(recorded.durationMs, owned && recorded.judgedBy === 'parent')
+    else this.#options.mutation?.failed(!owned)
     if (owned && recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })
@@ -1441,6 +1447,7 @@ export class RunningTest {
       this.#inboxReads.delete(message.id)
       const answer = read.answer.ok ? read.answer : { ok: false as const, failure: withLocation(read.answer.failure, message.location) }
       if (!answer.ok && this.#revocation === undefined && this.#report === undefined) this.#observed.push(answer.failure)
+      if (answer.ok) this.#options.mutation?.passed(read.waitedMs, false)
       this.#writeInboxRead(message, { ...read, answer })
       if (this.#report === undefined && this.#revocation === undefined) process.send({ type: 'inbox-result', id: message.id, answer })
     })

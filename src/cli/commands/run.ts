@@ -108,11 +108,6 @@ export const runPlanOptions: { config: ValueOption; browser: ValueOption; 'base-
   'no-agent': options['no-agent'],
 }
 
-/** Plans a run as `run` plans it from its command line, for `verify`: `args` hold only `run`'s own options. */
-export function planFromArguments(args: readonly string[], dependencies: CliDependencies): Promise<RunPlan> {
-  return planRun(parseArguments(options, args), dependencies)
-}
-
 export const runCommand: Command = {
   name: 'run',
   usage: '[files...] [options]',
@@ -174,11 +169,15 @@ function watchRunEnd(reporter: Reporter): WatchedReporter {
   }
 }
 
-type RunPlan = { options: RunOptions; reporter: ReporterName; runFolder: string }
+export type RunPlan = { options: RunOptions; reporter: ReporterName; runFolder: string }
 type Parsed = ParsedArguments<typeof options>
 
 // Every check happens here, before the runner starts, so a bad command line never begins a run.
-async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<RunPlan> {
+/** A command line as `planRun` reads it: `run`'s, or `verify`'s, whose options `run` alone has read as not given. */
+type PlanArguments = { positionals: string[]; given: string[]; value(name: string): string | undefined; list(name: string): string[]; flag(name: string): boolean }
+
+/** Plans a run from its command line, for `run` and `verify`. */
+export async function planRun(parsed: PlanArguments, dependencies: CliDependencies): Promise<RunPlan> {
   const { cwd } = dependencies
   const mode = await chooseMode(parsed, dependencies)
   const config = mode.kind === 'config' ? mode.config : undefined

@@ -2,13 +2,14 @@ import type { ExitCode } from '../../protocol/events.ts'
 import type { RunResult } from '../../protocol/result.ts'
 import type { ScorePart, ScoreResult } from '../../runner/score.ts'
 import type { CliDependencies, Command } from '../command.ts'
+import type { RunPlan } from './run.ts'
 import { sanitizeUrl } from '../../diagnostics/sanitize.ts'
 import { plural, printable } from '../../reporters/format.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { flag, parseArguments, value } from '../arguments.ts'
 import { CliError, UsageError } from '../errors.ts'
 import { selectionOptions } from '../selection.ts'
-import { browserChoice, endProjectHolder, planFromArguments, runPlanOptions } from './run.ts'
+import { browserChoice, endProjectHolder, planRun, runPlanOptions } from './run.ts'
 
 // `retest score <url>`: how testable one page is, in a browser of its own and with no config. `retest score [files...]`:
 // how honest a suite's tests are, by retest verify, and how testable the pages they end on are. Each from 0 to 100.
@@ -49,7 +50,7 @@ export const scoreCommand: Command = {
     const minScore = minimum === undefined ? undefined : Number(minimum)
     const [url] = urls
     const shown = { json: parsed.flag('json'), agent: parsed.flag('agent') }
-    if (url === undefined) return scoreTests(args, minScore, shown, dependencies)
+    if (url === undefined) return scoreTests(await planRun(parsed, dependencies), minScore, shown, dependencies)
     // A page takes only its own options.
     parseArguments(pageOptions, args)
     const browser = browserChoice(parsed.value('browser') ?? 'chromium', dependencies.cwd)
@@ -65,9 +66,7 @@ export const scoreCommand: Command = {
 
 // Test files: verify runs them as `run` plans them, then the tests and the pages they end on are graded. Tests left
 // out for their targets get the line verify prints.
-async function scoreTests(args: readonly string[], minScore: number | undefined, shown: { json: boolean; agent: boolean }, dependencies: CliDependencies): Promise<ExitCode> {
-  // `run`'s plan reads `run`'s own flags: score's two are taken out first.
-  const plan = await planFromArguments(args.filter((arg, index) => arg !== '--json' && !arg.startsWith('--min-score') && args[index - 1] !== '--min-score'), dependencies)
+async function scoreTests(plan: RunPlan, minScore: number | undefined, shown: { json: boolean; agent: boolean }, dependencies: CliDependencies): Promise<ExitCode> {
   if (plan.options.apps.kind === 'config') await endProjectHolder(plan.options.apps.config.file, dependencies)
   let baseline: RunResult | undefined
   const keep = { name: 'score', onEvent: () => undefined, onRunEnd: (result: RunResult) => void (baseline = result) }
@@ -78,8 +77,7 @@ async function scoreTests(args: readonly string[], minScore: number | undefined,
   if (own !== undefined && own.class !== 'no_assertions') throw new CliError(`Retest could not score the tests: ${own.message}`)
   if (!scored.ok) throw new CliError(`Retest could not score a page the tests ended on: ${scored.message}`)
   const honesty = scored.result.parts.filter(({ id }) => id === 'strict' || id === 'kill-rate').reduce((sum, { points }) => sum + points, 0)
-  const left = (baseline?.files.flatMap((file) => file.tests).filter((test) => test.setup !== true && test.status !== 'skipped').length ?? 0) - scored.tests
-  const leftOut = left > 0 ? `left out ${plural(left, 'test')} on phone, Mac or Electron targets: verify runs on browser targets only\n` : ''
+  const leftOut = scored.leftOut > 0 ? `left out ${plural(scored.leftOut, 'test')} on phone, Mac or Electron targets: verify runs on browser targets only\n` : ''
   dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : `${card(scored.result, `(test honesty ${honesty}/60, app testability ${scored.result.score - honesty}/40)`, shown.agent)}${leftOut}`)
   return scored.result.exitCode
 }

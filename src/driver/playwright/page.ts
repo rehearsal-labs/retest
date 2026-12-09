@@ -350,12 +350,12 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
     return removeRoutesIn(this.#session, scope, pattern, timeoutMs)
   }
 
-  onWriteRequest(listener: (sent: WriteRequest) => void): () => void {
+  onWriteRequest(listener: (sent: WriteRequest, routed: () => boolean) => void): () => void {
     return onWriteRequest(this.#session, listener)
   }
 
-  failRequests(request: WriteRequest, timeoutMs: number): Promise<RequestResult> {
-    return failRequests(this.#session, request, timeoutMs)
+  failRequests(request: WriteRequest, fails: () => boolean, timeoutMs: number): Promise<RequestResult> {
+    return failRequests(this.#session, request, fails, timeoutMs)
   }
 
   /**

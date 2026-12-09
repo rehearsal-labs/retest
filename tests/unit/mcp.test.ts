@@ -166,13 +166,13 @@ describe('retest mcp', () => {
     assert.equal(served.lines.length, 1)
   })
 
-  test('with no config, score reaches its own command, and verify answers the sentence retest verify gives', async () => {
+  test('with no config, score with a file and verify answer the sentence their commands give', async () => {
     const served = start(project({}))
     served.input.write(lineOf(initialize))
     served.input.write(lineOf({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'score', arguments: { url: 'notes.html' } } }))
     served.input.write(lineOf({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'verify', arguments: {} } }))
     assert.deepEqual((await served.answer(2))['result'], {
-      content: [{ type: 'text', text: 'retest score takes the address of a page, such as retest score http://localhost:3000, and scoring test files is not built yet.' }],
+      content: [{ type: 'text', text: 'No retest.config.ts here. Run npx retest init to write one, or pass --browser chromium, firefox, webkit or a path to run without a config.' }],
       isError: true,
     })
     assert.deepEqual((await served.answer(3))['result'], {
@@ -673,7 +673,7 @@ describe('the tools', () => {
     {
       name: 'verify',
       description:
-        "Prove that each passing test fails when the app breaks. Call it after writing or editing a test, once run says it passed. It closes every screen open in the project and runs the tests strict, as run does. Then each test that passed runs once more for each mutant: network-fail answers its last write request with 500, and skip-action sends nothing for its last input step before a check. The answer is the JSON retest verify --json prints, with each test's mutants: killed, survived or not_applicable. A survivor means the test still passes with the app broken: make it check what the step changes, such as the record after a reload, then verify again. It can take minutes.",
+        "Prove that each passing test fails when the app breaks. Call it after writing or editing a test, once run says it passed. It closes every screen open in the project and runs the tests strict, as run does. Then each test that passed runs once more for each mutant: network-fail answers its last write request with 500, and skip-action sends nothing for its last input step before a check. The answer is the JSON retest verify --json prints, with each test's mutants: killed, survived, not_applicable, or error when a mutant gave no verdict. A survivor means the test still passes with the app broken: make it check what the step changes, such as the record after a reload, then verify again. It can take minutes.",
       inputSchema: {
         type: 'object',
         properties: {
