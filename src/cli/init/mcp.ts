@@ -53,18 +53,21 @@ function jsonSetup(root: string, agent: Exclude<CodingAgent, 'codex'>, launch: {
   const { file, label } = agentFiles[agent]
   const reference = references[agent]
   const env = reference === undefined ? undefined : Object.fromEntries(variables.map((name) => [name, reference(name)]))
-  const entry = env === undefined ? launch : { type: 'stdio', ...launch, env }
+  // Antigravity CLI ends a tool call after 180 seconds unless told otherwise, and a run can take minutes.
+  const entry = env === undefined ? { ...launch, timeoutSeconds: 600 } : { type: 'stdio', ...launch, env }
   const text = readTextIfPresent(join(root, file))
-  const data = text === undefined ? {} : parseObject(text)
+  const parsed = ((): unknown => { try { return JSON.parse(text ?? '{}') } catch { return undefined } })()
+  const data = isPlainObject(parsed) ? parsed : undefined
   const servers = data?.['mcpServers'] ?? {}
   if (data === undefined || !isPlainObject(servers)) {
     return byHand(file, `${file} is not a JSON object of mcpServers, so init left it as is. Add the retest server yourself:`, JSON.stringify({ mcpServers: { retest: entry } }, null, 2))
   }
   const found = isPlainObject(servers['retest']) ? servers['retest'] : {}
-  // The person's own variables and values stay, and the ones the server needs are added after them.
+  // The person's own variables, values and timeout stay, and the ones the server needs are added after them.
   const kept = isPlainObject(found['env']) ? found['env'] : {}
   const added = Object.entries(env ?? {}).filter(([name]) => !Object.hasOwn(kept, name))
-  const next = { ...found, ...entry, ...(env === undefined ? {} : { env: { ...kept, ...Object.fromEntries(added) } }) }
+  const timeout = Object.hasOwn(found, 'timeoutSeconds') ? { timeoutSeconds: found['timeoutSeconds'] } : {}
+  const next = { ...found, ...entry, ...timeout, ...(env === undefined ? {} : { env: { ...kept, ...Object.fromEntries(added) } }) }
   if (JSON.stringify(found) === JSON.stringify(next)) return changed(file, 'left as is', label)
   mkdirSync(dirname(join(root, file)), { recursive: true })
   writeFileSync(join(root, file), `${JSON.stringify({ ...data, mcpServers: { ...servers, retest: next } }, null, /^\{\r?\n([ \t]+)/.exec(text ?? '')?.[1] ?? 2)}\n`)
@@ -93,11 +96,6 @@ function codexSetup(root: string, launch: { command: string; args: string[] }, v
   mkdirSync(dirname(join(root, file)), { recursive: true })
   writeFileSync(join(root, file), `${text ?? ''}${text === undefined || text === '' || text.endsWith('\n') ? '' : '\n'}${(text ?? '').trim() === '' ? '' : '\n'}${table}\n`)
   return changed(file, text === undefined ? 'created' : 'updated', label)
-}
-
-function parseObject(text: string): Record<string, unknown> | undefined {
-  const data = ((): unknown => { try { return JSON.parse(text) } catch { return undefined } })()
-  return isPlainObject(data) ? data : undefined
 }
 
 function changed(path: string, change: FileChange['change'], label: string): McpSetup {

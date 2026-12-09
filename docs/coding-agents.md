@@ -106,7 +106,7 @@ At a terminal, `init` asks which agents to set up. It ticks each agent whose com
 
 `--mcp claude,codex` and `--no-mcp` answer without the question, and `--yes` takes the ticked agents. Run by a coding agent, `init` sets up that agent alone.
 
-The entry runs `npx retest mcp`, or the form of the project's package manager, such as `pnpm exec retest mcp`. It names `PATH`, the temporary folder and each variable of the config's `env()` secrets, never a value. Codex's entry raises the tool timeout to 600 seconds. Antigravity CLI gives the server its own environment, so its entry names no variable.
+The entry runs `npx retest mcp`, or the form of the project's package manager, such as `pnpm exec retest mcp`. It names `PATH`, the temporary folder and each variable of the config's `env()` secrets, never a value. The entries for Codex and Antigravity CLI raise the tool timeout to 600 seconds, and a timeout you set stays. Antigravity CLI gives the server its own environment, so its entry names no variable.
 
 Other servers and settings in the file stay, and an entry that is already right leaves the file as it is. When `init` cannot change a file safely, it leaves the file as is and prints the lines to set by hand. Codex reads `.codex/config.toml` only in a project you trust. Claude Code asks once before it starts a server from `.mcp.json`.
 
@@ -169,7 +169,8 @@ Codex ends a tool call after 60 seconds unless `tool_timeout_sec` says otherwise
   "mcpServers": {
     "retest": {
       "command": "npx",
-      "args": ["retest", "mcp"]
+      "args": ["retest", "mcp"],
+      "timeoutSeconds": 600
     }
   }
 }

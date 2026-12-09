@@ -739,7 +739,8 @@ describe('init and the MCP server', () => {
         '      "timeoutSeconds": 600',
         '    },',
         '    "retest": {',
-        ...indent(6, launch).with(-1, '      ]'),
+        ...indent(6, launch),
+        '      "timeoutSeconds": 600',
         '    }',
         '  }',
         '}',
@@ -750,6 +751,10 @@ describe('init and the MCP server', () => {
     const again = await init(project, all, { config })
     assert.deepEqual(snapshot(project), before)
     assert.equal(again.stdout.match(/ {2}left as is {2}\S+ +retest server for /g)?.length, 4, again.stdout)
+    const mine = '{ "mcpServers": { "retest": { "command": "pnpm", "args": ["exec", "retest", "mcp"], "timeoutSeconds": 1200 } } }\n'
+    writeFileSync(join(project, '.agents/mcp_config.json'), mine)
+    await init(project, ['--no-install', '--mcp', 'antigravity'], { config })
+    assert.equal(read(project, '.agents/mcp_config.json'), mine)
   })
 
   test('a file it cannot change safely is left as is, and the lines to set by hand are printed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
