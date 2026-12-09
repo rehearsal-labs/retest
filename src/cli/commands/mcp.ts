@@ -1,5 +1,8 @@
 import type { Readable } from 'node:stream'
+import type { CommandCall } from '../../mcp/tools.ts'
+import type { AnswerText } from '../../session/answer-text.ts'
 import type { CliDependencies, Command } from '../command.ts'
+import type { Terminal } from '../terminal.ts'
 import type { ConnectSession } from './session.ts'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -8,7 +11,9 @@ import { interruptedExitCode } from '../../runner/outcome.ts'
 import { parseArguments, value } from '../arguments.ts'
 import { defaultConfigFile } from '../config-file.ts'
 import { CliError, UsageError } from '../errors.ts'
+import { scoreCommand } from './score.ts'
 import { configFile } from './session.ts'
+import { verifyCommand } from './verify.ts'
 
 // `retest mcp`: the session commands as a Model Context Protocol server, for a coding agent's MCP client. It reads
 // one message per line from standard input and writes only messages to standard output; its own lines go to standard
@@ -36,8 +41,9 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
     usage: '[options]',
     summary: 'Serve the session commands to a coding agent over MCP',
     description: [
-      'Serves run, open, look, try and close to a coding agent, as an MCP server on standard input and output.',
+      'Serves run, open, look, try, close, verify and score to a coding agent, as an MCP server on standard input and output.',
       'Each tool makes the same call as the command of its name, and answers with the same text.',
+      'verify and score answer the JSON their --json prints. score reads no config.',
       'The skill that retest guide prints is its instructions, and each topic is a resource.',
       "An agent's MCP client starts it in the project's folder, or names the config with --config.",
       "Sessions it opens type the config's secrets from its own environment, when it started the session holder.",
@@ -60,6 +66,7 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
         version: dependencies.version,
         connect: () => parts.connect({ config, env: dependencies.env }),
         checkConfig: () => configProblem(given, dependencies),
+        runCommand: (command, signal) => runHere(command, { ...dependencies, signal }, given),
         send: (line) => {
           dependencies.stdout.write(line)
         },
@@ -87,6 +94,25 @@ function configProblem(given: string | undefined, dependencies: Pick<CliDependen
     if (error instanceof CliError) return error.message
     throw error
   }
+}
+
+const commands: Readonly<Record<CommandCall['command'], Command>> = { verify: verifyCommand, score: scoreCommand }
+
+// verify and score run here, as `retest verify --json` and `retest score --json` run in this folder, with the config
+// the server was given when the command reads one. The answer is what they print: the JSON, then any line they wrote
+// to standard error, such as the run's own failure. A command line they refuse answers the sentence they refuse it with.
+async function runHere({ command, args }: CommandCall, dependencies: CliDependencies, config: string | undefined): Promise<AnswerText> {
+  const run = commands[command]
+  const printed = { stdout: '', stderr: '' }
+  const into = (stream: keyof typeof printed): Terminal => ({ isTTY: false, write: (text: string) => (printed[stream] += text) })
+  const named = config !== undefined && Object.hasOwn(run.options, 'config') ? ['--config', config] : []
+  try {
+    await run.run(['--json', ...named, ...args], { ...dependencies, stdout: into('stdout'), stderr: into('stderr') })
+  } catch (error) {
+    if (error instanceof CliError) return { ok: false, text: error.message }
+    throw error
+  }
+  return { ok: true, text: `${printed.stdout}${printed.stderr}`.trimEnd() }
 }
 
 // Hands each line of `input` to the server until the input ends, the command is interrupted or the server can no

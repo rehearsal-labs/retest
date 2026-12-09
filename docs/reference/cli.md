@@ -19,7 +19,7 @@ Run as `npx retest <command> [options]`. Before installation, `npx --yes retest 
 | `retest report <run-folder>` | Write self-contained `report.html` into a run folder, or merge the run folders of a run's shares with `report merge <folder>...` |
 | `retest guide [topic]` | Print the coding-agent skill, a skill topic, or a documentation page |
 | `retest session <action> [id]` | Drive a persistent browser session (`open`, `look`, `try`, `close`, `list`) |
-| `retest mcp [options]` | Run the MCP stdio server exposing `run`, `open`, `look`, `try` and `close` |
+| `retest mcp [options]` | Run the MCP stdio server exposing `run`, `open`, `look`, `try`, `close`, `verify` and `score` |
 | `retest score <url>` | Grade how testable one page is, from 0 to 100, with a ranked fix list, without a config ([Score a page](../score.md)) |
 | `retest help [command]` | Show help for any command |
 

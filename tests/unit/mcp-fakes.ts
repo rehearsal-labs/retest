@@ -1,5 +1,6 @@
 import type { Guide } from '../../src/mcp/guide.ts'
 import type { RequestId } from '../../src/mcp/messages.ts'
+import type { McpServerOptions } from '../../src/mcp/server.ts'
 import type { CallOptions, ClientAnswer } from '../../src/session/client.ts'
 import type { OpenAnswer, SessionCall } from '../../src/session/wire.ts'
 import assert from 'node:assert/strict'
@@ -38,6 +39,8 @@ export type Served = {
 
 export type ServeOptions = {
   readonly answers?: Answers
+  /** How verify and score are answered. Default: a failure, since a session test runs neither. */
+  readonly runCommand?: McpServerOptions['runCommand']
   readonly configProblem?: string
   readonly guide?: Guide
   readonly now?: () => number
@@ -93,6 +96,7 @@ export function serve(options: ServeOptions = {}): Served {
       },
     }),
     checkConfig: () => options.configProblem,
+    runCommand: options.runCommand ?? (() => Promise.reject(new Error('This test runs no command.'))),
     send: (line) => {
       assert.ok(line.endsWith('\n') && line.indexOf('\n') === line.length - 1, `one message per line: ${JSON.stringify(line)}`)
       const message: unknown = JSON.parse(line)
