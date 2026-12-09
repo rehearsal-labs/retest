@@ -21,16 +21,16 @@ export type Responder = (command: PageCommand, app: string) => CommandResult | P
 export type SentCommand = { app: string; command: PageCommand }
 
 export type InProcessOptions = {
-  /** The apps the parent opened, as its `run` message lists them. Milestone 1's single app by default. */
+  /** The apps the parent opened, as its `run` message lists them. One app by default. */
   apps?: readonly string[]
   timeouts?: Partial<Timeouts>
   /** Where the test's file lives, when it is not in this repository. */
   rootDir?: string
   /** The clock and waits of the run, the host's by default. */
   time?: RunTime
-  /** Lane D9: the test asked for raw Playwright access. */
+  /** The test asked for raw Playwright access. */
   raw?: boolean
-  /** The whole address of each app's page whose driver tells it, as the parent's `run` message gives it (lane D6). */
+  /** The whole address of each app's page whose driver tells it, as the parent's `run` message gives it. */
   addresses?: Readonly<Record<string, string>>
 }
 
@@ -105,7 +105,7 @@ export function inProcessRun(file: string, respond: Responder, options: InProces
     const answer: CheckAnswer = outcome.failure === undefined ? { ok: true } : { ok: false, failure: outcome.failure, ...(outcome.soft ? { soft: true as const } : {}) }
     run.resolveCheck(id, answer)
   }
-  // A read or a wait is made as the parent makes it (lane D6), with the same loop, its looks answered by `respond`.
+  // A read or a wait is made as the parent makes it, with the same loop, its looks answered by `respond`.
   const read = async (message: Extract<ChildMessage, { type: 'read' }>): Promise<void> => {
     const answer = await runRead(message.request, message.timeoutMs, { look: (command) => look(command, message.app), time: options.time ?? hostTime })
     run.resolveRead(message.id, answer)

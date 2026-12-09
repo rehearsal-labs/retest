@@ -6,7 +6,7 @@ import { expect, test, type Download, type FileChooser, type FilePayload, type I
 // page.download() can wait on.
 export const payload: FilePayload = { name: 'notes.txt', mimeType: 'text/plain', content: 'hello' }
 export const bytes: InputFiles = { name: 'a.png', content: new Uint8Array([1, 2, 3]) }
-// Playwright's name for the bytes (lane D3, C-029).
+// Playwright's name for the bytes.
 export const buffered: FilePayload = { name: 'a.bin', mimeType: 'application/octet-stream', buffer: new Uint8Array([1, 2, 3]) }
 export const list: InputFiles = ['./a.png', payload]
 

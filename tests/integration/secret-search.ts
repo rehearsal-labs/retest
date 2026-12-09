@@ -5,11 +5,10 @@ import { gunzipSync } from 'node:zlib'
 import { readZipMember } from '../support/zip-member.ts'
 import { errorCode } from '../../src/shared/error-code.ts'
 
-// The secret gate's search (R1), ported from the door's tests (feat/agent-door): a value looked for whole, in every form a
-// page, a browser or a tool could write it, and in every part of ten characters, in text and in every file under a
-// folder. An archive is opened and each of its members searched as a file of its own, since a value packed inside one
-// is in no byte of the archive as it lies on disk. The step 2 gate (driver-playwright-secrets-gate.test.ts) searches a
-// run the same way.
+// The secret gate's search (R1): a value looked for whole, in every form a page, a browser or a tool could write it,
+// and in every part of ten characters, in text and in every file under a folder. An archive is opened and each of its
+// members searched as a file of its own, since a value packed inside one is in no byte of the archive as it lies on
+// disk.
 
 type Form = { readonly name: string; readonly bytes: Buffer }
 

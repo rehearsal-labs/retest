@@ -186,8 +186,7 @@ export const compatibilityCases: readonly CompatibilityCase[] = [
   },
 
   // The same cases as a Playwright test most often writes them, naming an option by its text alone. Playwright takes
-  // the text as a value or a label, and so does Retest's selectOption on the Playwright driver (lane D3). Retest's own
-  // drivers refuse it by name until they go in this release.
+  // the text as a value or a label, and so does Retest's selectOption on the Playwright driver.
   ...(
     [
       ['F4.1', 'adds a task with a title, notes and a priority, naming the priority by its text'],

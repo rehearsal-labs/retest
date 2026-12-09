@@ -196,10 +196,10 @@ export function differingPixels(left: Luma, right: Luma, threshold = 48): number
 }
 
 /**
- * Pins each video frame to the captured frame the frame map says it shows, as the Phase 1 media proof did: that frame
- * must match it better than every source distinguishable at the unchanged brightness threshold. Equal scores
- * for sources indistinguishable at that threshold are resolved by capture timestamp order. Gives the frame it
- * shows, its difference from it, and the smallest difference from any other frame that is not its twin.
+ * Pins each video frame to the captured frame the frame map says it shows: that frame must match it better than every
+ * source distinguishable at the unchanged brightness threshold. Equal scores for sources indistinguishable at that
+ * threshold are resolved by capture timestamp order. Gives the frame it shows, its difference from it, and the smallest
+ * difference from any other frame that is not its twin.
  */
 export function matchVideo(video: readonly Luma[], frames: readonly Luma[], ids: readonly (string | undefined)[], timing: { readonly timestampsUs: readonly number[]; readonly fps: number }): { readonly matched: { video: number; frame: number; own: number; nearestOther: number | undefined }[]; readonly unmapped: number[] } {
   const matched: { video: number; frame: number; own: number; nearestOther: number | undefined }[] = []

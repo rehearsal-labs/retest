@@ -22,8 +22,7 @@ test('reads the table row by row and finds a member by name', async ({ page }) =
   await expect(page.getByRole('columnheader', { name: 'Role' })).toBeVisible()
 })
 
-// Playwright's role engine names a table row from its cells, so a row is found by its name, as Playwright finds it
-// (D163).
+// Playwright's role engine names a table row from its cells, so a row is found by its name, as Playwright finds it.
 test('a table row is found by its name', async ({ page }) => {
   await page.goto('/workflow/team')
   await expect(page.getByRole('row', { name: secondRow })).toBeVisible()

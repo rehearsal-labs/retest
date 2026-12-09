@@ -110,7 +110,7 @@ export async function openPage(t: TestContext, browser: OwnedBrowser, baseUrl?: 
 }
 
 // An action as the runner sends it: the look before it, and, on a page with a touch screen, a click as a tap, which the
-// runner asks of the page itself (R7, review finding 2).
+// runner asks of the page itself (R7).
 function act(page: OwnedPage, command: BrowserCommand, timeoutMs: number): Promise<CommandResult> {
   return sendAction(page, command, timeoutMs)
 }

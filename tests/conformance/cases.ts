@@ -86,7 +86,7 @@ export type AppCounter = { readonly of: 'saves'; readonly title: string } | { re
  *   how its input reached the page, `null` where the record leaves either out.
  * - `not-completed`: no action with this command completed.
  * - `stayed`: one action with this command completed, and its record says it went nowhere, as a `goBack` or `goForward`
- *   with no page that way does on the Playwright driver (C-065).
+ *   with no page that way does on the Playwright driver.
  * - `sent-nothing`: no action of the test was started at all.
  * - `own-sessions`: every look names its app's session, and no look of one app shows another app's account.
  * - `steps`: the test's steps in order, each with how it finished; a hook's step is named by its hook.
@@ -380,7 +380,7 @@ const navigation: TestCase[] = inFile('Navigation', 'web', 'navigation.retest.ts
     }),
     facts: [{ kind: 'deadline', ms: 300 }],
   },
-  // C-065 and D143: with no page that way, goBack sends nothing, leaves the page where it is and passes, as Playwright's
+  // With no page that way, goBack sends nothing, leaves the page where it is and passes, as Playwright's
   // does, and its step records `stayed`.
   {
     test: 'goBack with no earlier entry sends nothing',
@@ -412,7 +412,7 @@ const locators: TestCase[] = inFile('Locators', 'web', 'locators.retest.ts', 'L'
       { kind: 'afterwards', reads: [['last-deleted', 'none']] },
     ],
   },
-  // C-043: several matches end the check on the look that found them, as Playwright's checks do, not when its time runs out.
+  // Several matches end the check on the look that found them, as Playwright's checks do, not when its time runs out.
   { test: 'a check that needs one element fails as ambiguous on several matches', outcome: fails('toBeChecked', 'ambiguous'), facts: [{ kind: 'at-once', withinMs: 1000 }] },
   {
     test: 'an action on a locator that matches nothing fails as not found when its time runs out',
@@ -1043,7 +1043,7 @@ const workflow: TestCase[] = [
     'f08-lists.retest.ts',
     [
       { test: 'reads the table row by row and finds a member by name', outcome: passes },
-      // D122, D146 and D163: a row is found by its name, and the row shown passes the check.
+      // A row is found by its name, and the row shown passes the check.
       { test: 'a table row is found by its name', outcome: passes },
       { test: 'sorts the table by name one way and then the other', outcome: passes },
       {
