@@ -38,6 +38,7 @@ Run as `npx retest <command> [options]`. Before installation, `npx --yes retest 
 ## `retest doctor` options
 
 - `--config <path>`: config path (default `retest.config.ts`).
+- `--remove-simulators`: delete the iOS simulators Retest keeps between runs, and no others. One that a run is using stays. Runs no check ([Kept simulators](../phones-and-desktop.md#kept-simulators)).
 
 ## `retest install` options
 

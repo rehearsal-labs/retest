@@ -93,7 +93,7 @@ export type LoadedNativeDiagnostics = { readonly logs: 'stdout' | 'none'; readon
  * simulator target that asks for it. An Android target names its device by `device` or by `serial`, never both.
  */
 export type LoadedNativeTarget = { readonly arguments?: readonly string[]; readonly environment?: Readonly<Record<string, string>>; readonly diagnostics?: LoadedNativeDiagnostics; readonly name: string; readonly emulate?: never; readonly proxy?: never; readonly context?: never } & (
-  | { readonly platform: 'ios-simulator'; readonly appPath: string; readonly device: string; readonly runtime: string; readonly driver?: 'agent-device' }
+  | { readonly platform: 'ios-simulator'; readonly appPath: string; readonly device: string; readonly runtime: string; readonly driver?: 'agent-device'; readonly fresh?: true }
   | { readonly platform: 'macos'; readonly appPath: string; readonly driver?: never }
   | { readonly platform: 'android'; readonly appPath: string; readonly package: string; readonly device: { readonly name: string } | { readonly serial: string }; readonly driver: 'agent-device' }
 )

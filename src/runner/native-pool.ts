@@ -64,6 +64,8 @@ export type NativePoolRuntime = Omit<NativeRuntime, 'openSession'> & {
    * runtime that has none, or answers false, is closed when its test ends.
    */
   readonly reusable?: () => boolean
+  /** Cleans the device after its test, before `reusable` is asked; false when it could not. */
+  readonly recycle?: (timeoutMs: number) => Promise<boolean>
 }
 type NativeFactoryContext = { readonly tools: NativeTools; readonly logFolder: string; readonly timeoutMs: number; readonly signal: AbortSignal; readonly redact: (text: string) => string }
 export type StartNative = (target: LoadedNativeTarget, context: NativeFactoryContext) => Promise<{ readonly ok: true; readonly value: { readonly runtime: NativePoolRuntime; readonly close: (timeoutMs: number) => Promise<void> } } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }>
@@ -335,7 +337,7 @@ export class NativeBrowserAdapter implements OwnedBrowser {
     // lease held.
     if (this.#logged !== undefined) failures.push(...(await stopLogged(this.#logged, deadline)))
     // Only a runtime whose app closed without a failure can serve another test; any other closes here.
-    const kept = failures.length === 0 && this.#options.keep?.() === true
+    const kept = failures.length === 0 && (await this.#options.runtime.recycle?.(deadline.commandTimeoutMs)) !== false && this.#options.keep?.() === true
     if (!kept) await this.#options.close(deadline.commandTimeoutMs).catch((error: unknown) => failures.push(errorMessage(error)))
     if (this.#networkLock !== undefined) await endHolder(this.#networkLock).catch((error: unknown) => failures.push(errorMessage(error)))
     // A rejection keeps the lease held. A disconnected pipe is not proof that an app has ended.
@@ -549,7 +551,7 @@ export async function startBuilt(target: LoadedNativeTarget, context: NativeFact
   if (target.platform === 'android') return { ...refused('An Android target runs through agent-device, which builds no executor of Retest\'s.'), idle: true }
   if (target.platform === 'ios-simulator') {
     if (target.device === undefined || target.runtime === undefined) return { ...refused('An iOS target needs a device type and runtime.'), idle: true }
-    const started = await starters.ios({ target: { appPath: target.appPath, device: target.device, runtime: target.runtime }, build, ...context })
+    const started = await starters.ios({ target: { appPath: target.appPath, device: target.device, runtime: target.runtime, fresh: target.fresh }, build, ...context })
     if (!started.ok) return { ok: false, failure: started.failure, ...(started.idle === true ? { idle: true as const } : {}), ...(started.cleaned === true ? { cleaned: true as const } : {}) }
     return { ok: true, value: { runtime: started.runtime, close: (timeoutMs) => started.runtime.close(timeoutMs) } }
   }

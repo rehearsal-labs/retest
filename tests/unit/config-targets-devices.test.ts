@@ -59,7 +59,7 @@ describe('agent-device targets', () => {
       assert.equal(agentDeviceTarget(target)?.driver, 'agent-device')
       assert.equal(nativeRuntimeKey(target), 'iPhone 17 (26.5)')
       assert.equal(resetPolicyFor('ios-simulator', 'agent-device').contract.appData, 'reset')
-      assert.match(resetPolicyFor('ios-simulator', 'agent-device').cleared.map((item) => item.how).join(' '), /agent-device's runner app/)
+      assert.match(resetPolicyFor('ios-simulator', 'agent-device').notIsolated.map((item) => item.state).join(' '), /agent-device's XCTest runner/)
     })
 
     test('an environment and diagnostics are refused by name, since agent-device launches with arguments only', () => {

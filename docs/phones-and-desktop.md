@@ -65,7 +65,36 @@ desk: {
 - **Actions:** `tap` (iOS), `click` (macOS), `fill`, `press`, `scroll`. iOS also exposes `swipe`, `keyboard.wait()`, `keyboard.dismiss()`, `keyboard.dismissFirstRunCard()`, and both expose `alert.accept(label)` and `alert.dismiss(label)` (these helpers are tested against a stand-in only, not yet checked on real targets).
 - **Matchers:** `toBeVisible`, `toBeHidden`, `toBeEnabled`, `toHaveText`, `toHaveValue`, `toBeSelected`, `toHaveCount` (with `.not`), and `toMatchAriaSnapshot` (see below). Text checks on editable fields are refused; use `toHaveValue`.
 - **Secrets:** list the app's exact bundle id in `secretOrigins`. Secret values stay out of native tools and app environments. An iPhone secure field shows the last typed character for a moment; Retest treats the field as hidden.
-- **Isolation:** each iOS test creates and deletes its own fresh simulator. macOS apps keep their app data and keychain; pass `-reset` if your app supports it.
+- **Isolation:** an iOS test runs on a simulator Retest keeps and cleans after each test (see [Kept simulators](#kept-simulators)). macOS apps keep their app data and keychain; pass `-reset` if your app supports it.
+
+### Kept simulators
+
+Retest keeps one simulator for each device type and runtime, such as `retest-kept-1 iPhone 17 (26.5)`.
+It stays on between tests and runs, so a test does not wait for a boot.
+After each test, Retest cleans it for the next test.
+Retest never uses or changes a simulator you made.
+
+| After each test | What Retest does |
+| --- | --- |
+| The app and its data | Removes them; the next test installs the app again |
+| The app's privacy grants | Resets them |
+| Keychain, pasteboard, status bar overrides | Resets them |
+| Photos, contacts, settings, logs, other apps | Keeps them |
+
+Set `fresh: true` on the target to get a new simulator for each test, deleted after it:
+
+```ts
+phone: { platform: 'ios-simulator', appPath: './TaskPhone.app', device: 'iPhone 17', runtime: '26.5', fresh: true },
+```
+
+A kept simulator that does not clean or answer is deleted and made again.
+The run says so in one line: `Retest deleted its kept simulator and made a new one: <reason>`.
+Tests on one device type and runtime take turns on its kept simulator.
+A second Retest process running at the same time keeps its own, such as `retest-kept-2 iPhone 17 (26.5)`.
+Delete the kept simulators with `npx retest doctor --remove-simulators`. One that a run is using stays.
+
+On one Mac with 14 cores and 36 GB, a small test took 11 to 12 s on a kept simulator and 45 to 59 s on a new one.
+On the same Mac, 12 small tests on six device types took 208 s with 1 worker, 122 s with 2, 98 s with 4 and 66 s with 6, and all passed.
 
 ### ARIA snapshots on phones and Mac apps
 
@@ -128,7 +157,7 @@ phone: { platform: 'ios-simulator', driver: 'agent-device', appPath: './TaskPhon
 androidApp: { platform: 'android', appPath: './app-debug.apk', package: 'com.example.tasks', serial: 'emulator-5554' },
 ```
 
-- **iOS simulator through `agent-device`:** checked on iOS 26.5 simulator. Creates and deletes a fresh simulator per test, supports `tap`, `fill` (including `secret()`), `press`, `scroll`, standard native finders/matchers, and failure screenshots through `simctl`. Retest checks only for the software keyboard over an element; other covering views rely on `agent-device`'s snapshot. R8 `dialog` (system alerts) is not enforced and reported in `notEnforced`.
+- **iOS simulator through `agent-device`:** checked on iOS 26.5 simulator. Runs on the same [kept simulator](#kept-simulators) as WebDriverAgent, or a new one for each test with `fresh: true`. Supports `tap`, `fill` (including `secret()`), `press`, `scroll`, standard native finders/matchers, and failure screenshots through `simctl`. Retest checks only for the software keyboard over an element; other covering views rely on `agent-device`'s snapshot. R8 `dialog` (system alerts) is not enforced and reported in `notEnforced`.
 - **Android through `agent-device`:** built and unit-tested against a stand-in only; **not yet checked** on an emulator or real device. Name the device by `device` or by `serial`, not both. `package` must match the application id the APK installs. Because `agent-device` types text on Android through `adb` process arguments, Retest refuses `secret()` on Android under R1.
 - An `agent-device` version other than `0.21.36` fails setup.
 - Not built yet through `agent-device`: `swipe`, keyboard helpers, alerts, element scrolling, recording, diagnostics, launch `environment`, Android launch `arguments`, real devices and Windows.

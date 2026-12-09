@@ -1,5 +1,5 @@
 import type { LoadedConfig } from '../../config/loaded.ts'
-import type { Command } from '../command.ts'
+import type { CliDependencies, Command } from '../command.ts'
 import type { Check } from '../doctor/checks.ts'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -9,13 +9,14 @@ import { retestCommand } from '../../reporters/commands.ts'
 import { plural } from '../../reporters/format.ts'
 import { createStyle, type Style } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
-import { parseArguments, value } from '../arguments.ts'
+import { flag, parseArguments, value } from '../arguments.ts'
 import { defaultConfigFile, findConfig, missingConfig } from '../config-file.ts'
 import { UsageError } from '../errors.ts'
 import { shouldUseColor, terminalMarks } from '../terminal.ts'
 
 const options = {
   config: value({ placeholder: '<path>', description: `Config file. Default: ${defaultConfigFile}` }),
+  'remove-simulators': flag('Delete the iOS simulators Retest keeps between runs, and no others. Runs no check'),
 }
 
 const subjectColumn = 25
@@ -39,6 +40,7 @@ export const doctorCommand: Command = {
   async run(args, dependencies) {
     const parsed = parseArguments(options, args)
     if (parsed.positionals.length > 0) throw new UsageError(`doctor takes no files, received ${parsed.positionals.join(' ')}.`)
+    if (parsed.flag('remove-simulators')) return removeSimulators(dependencies)
     const config = await findConfig({ cwd: dependencies.cwd, given: parsed.value('config') }, dependencies)
     if (config === undefined) throw missingConfig('doctor checks the browsers and apps in a config.')
     const timeouts = mergeTimeouts(defaultTimeouts, config.timeouts)
@@ -53,6 +55,15 @@ export const doctorCommand: Command = {
     dependencies.stdout.write(renderChecks(checks, config, style))
     return problems === 0 ? 0 : 2
   },
+}
+
+// Deletes the simulators Retest keeps, one line each, and names any a run still holds.
+async function removeSimulators(dependencies: CliDependencies): ReturnType<Command['run']> {
+  const [{ removeKeptSimulators }, { systemTools }] = await Promise.all([import('../../native/ios-simulator.ts'), import('../../native/processes.ts')])
+  const { removed, problems } = await removeKeptSimulators(systemTools, { timeoutMs: 120_000, signal: dependencies.signal })
+  const lines = [...removed.map((name) => `Deleted ${name}.`), ...problems]
+  dependencies.stdout.write(`${lines.length === 0 ? 'Retest keeps no simulator.' : lines.join('\n')}\n`)
+  return problems.length === 0 ? 0 : 2
 }
 
 // The logs are kept only when a problem or its fix names a file among them.

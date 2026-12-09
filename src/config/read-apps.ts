@@ -105,7 +105,7 @@ const nativeDiagnostics = s.object({
 })
 const nativeLaunch = { arguments: s.optional(s.array(s.string())), environment: s.optional(s.record(s.string())), diagnostics: s.optional(nativeDiagnostics) }
 const nativeTargetSchema = s.discriminatedUnion('platform', [
-  s.object({ platform: s.literal('ios-simulator'), appPath: s.string(), device: s.string(), runtime: s.string(), driver: s.optional(s.enum(['webdriveragent', 'agent-device'])), ...nativeLaunch }),
+  s.object({ platform: s.literal('ios-simulator'), appPath: s.string(), device: s.string(), runtime: s.string(), driver: s.optional(s.enum(['webdriveragent', 'agent-device'])), fresh: s.optional(s.boolean()), ...nativeLaunch }),
   s.object({ platform: s.literal('macos'), appPath: s.string(), ...nativeLaunch }),
   // Android runs through agent-device alone, and its launch settings and diagnostics are not built yet, so it takes none.
   s.object({ platform: s.literal('android'), appPath: s.string(), package: s.string(), device: s.optional(s.string()), serial: s.optional(s.string()), driver: s.optional(s.literal('agent-device')) }),
@@ -413,12 +413,12 @@ function loadNativeTarget(name: string, target: ParsedNativeTarget, path: Path, 
   if (target.platform === 'macos') return { name, platform: 'macos', appPath, ...launch, ...diagnostics }
   problems.checkFilled([...path, 'device'], target.device, 'a device type such as "iPhone 17"')
   problems.checkFilled([...path, 'runtime'], target.runtime, 'an iOS version such as "26.0"')
-  if (target.driver !== 'agent-device') return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, ...launch, ...diagnostics }
+  if (target.driver !== 'agent-device') return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, ...(target.fresh === true ? { fresh: true as const } : {}), ...launch, ...diagnostics }
   // agent-device launches the app with its arguments and no environment of Retest's, and the app's output and network
   // file are read by Retest's own executor path alone, so an agent-device target refuses both by name.
   if (target.environment !== undefined) problems.add([...path, 'environment'], "the agent-device driver launches the app with arguments only, so it takes no environment yet. Remove environment, or use driver: 'webdriveragent'")
   if (target.diagnostics !== undefined) problems.add([...path, 'diagnostics'], "the agent-device driver keeps no app output or network file yet. Remove diagnostics, or use driver: 'webdriveragent'")
-  return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, driver: 'agent-device', ...(target.arguments === undefined ? {} : { arguments: [...target.arguments] }) }
+  return { name, platform: 'ios-simulator', appPath, device: target.device, runtime: target.runtime, driver: 'agent-device', ...(target.fresh === true ? { fresh: true as const } : {}), ...(target.arguments === undefined ? {} : { arguments: [...target.arguments] }) }
 }
 
 // An Android app names its device one way: by the name agent-device lists, or by its adb serial. Its package is the

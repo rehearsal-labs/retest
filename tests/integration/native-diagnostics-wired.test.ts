@@ -93,7 +93,7 @@ function configSource(service: Service, judgeLog: string): string {
 
 export default defineConfig({
   apps: {
-    phone: { platform: 'ios-simulator', appPath: ${JSON.stringify(taskPhoneApp)}, device: 'iPhone 17', runtime: '26.5', arguments: ['-reset', '-serviceURL', ${JSON.stringify(service.url)}], diagnostics: { network: { path: ${JSON.stringify(service.networkLog)}, client: 'ios' } } },
+    phone: { platform: 'ios-simulator', appPath: ${JSON.stringify(taskPhoneApp)}, device: 'iPhone 17', runtime: '26.5', fresh: true, arguments: ['-reset', '-serviceURL', ${JSON.stringify(service.url)}], diagnostics: { network: { path: ${JSON.stringify(service.networkLog)}, client: 'ios' } } },
     desk: ${desk(`, diagnostics: { network: { path: ${JSON.stringify(service.networkLog)}, client: 'macos' } }`)},
     plain: ${desk('')},
     quiet: ${desk(", diagnostics: { logs: 'none' }")},

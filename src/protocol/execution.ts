@@ -124,7 +124,7 @@ export type NativeExecutionRecord = {
   platform: 'ios-simulator' | 'macos' | 'android'
   app: { bundleId: string; version?: string; build?: string; path: string; sha256: string }
   os: { name: 'iOS' | 'macOS' | 'Android'; version: string; build: string }
-  device?: { name: string; type: string; udid: string }
+  device?: { name: string; type: string; udid: string; replaced?: string }
   android?: { name: string; serial: string; kind: 'emulator' | 'device'; model?: string }
   executor: { name: string; version: string; commit: string; commitVerified: boolean; productsSha256: string; codeDirectoryHash?: string; origin: 'built' | 'adopted' } | { name: 'agent-device'; version: string; package: 'agent-device' }
   xcode?: { version: string; build: string }
@@ -311,7 +311,7 @@ export const nativeExecutionIdentitySchema: Schema<NativeExecutionRecord> = s.ob
   platform: s.enum(['ios-simulator', 'macos', 'android']),
   app: s.object({ bundleId: s.string(), version: s.optional(s.string()), build: s.optional(s.string()), path: s.string(), sha256: hex }),
   os: s.object({ name: s.enum(['iOS', 'macOS', 'Android']), version: s.string(), build: s.string() }),
-  device: s.optional(s.object({ name: s.string(), type: s.string(), udid: s.string() })),
+  device: s.optional(s.object({ name: s.string(), type: s.string(), udid: s.string(), replaced: s.optional(s.string()) })),
   android: s.optional(s.object({ name: s.string(), serial: s.string(), kind: s.enum(['emulator', 'device']), model: s.optional(s.string()) })),
   executor: s.union([
     s.object({ name: s.string(), version: s.string(), commit: s.string(), commitVerified: s.boolean(), productsSha256: hex, codeDirectoryHash: s.optional(s.string()), origin: s.enum(['built', 'adopted']) }),

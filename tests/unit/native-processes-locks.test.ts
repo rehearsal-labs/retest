@@ -1514,8 +1514,8 @@ describe('native executors', { concurrency: 4 }, () => {
     return { webdriveragent, mac2 }
   }
 
-  function ensure(fake: FakeTools, options: { readonly executor: 'webdriveragent' | 'mac2'; readonly sources: { readonly webdriveragent: string; readonly mac2: string }; readonly adoptFrom?: readonly string[] }): ReturnType<typeof ensureExecutorBuild> {
-    return ensureExecutorBuild({ ...options, pins: testPins, cacheRoot: join(fake.root, 'cache'), logFile: join(fake.root, 'build.log'), timeoutMs: 30_000, tools: fake.tools, architecture: 'arm64' })
+  function ensure(fake: FakeTools, options: { readonly executor: 'webdriveragent' | 'mac2'; readonly sources: { readonly webdriveragent: string; readonly mac2: string }; readonly adoptFrom?: readonly string[]; readonly timeoutMs?: number }): ReturnType<typeof ensureExecutorBuild> {
+    return ensureExecutorBuild({ ...options, pins: testPins, cacheRoot: join(fake.root, 'cache'), logFile: join(fake.root, 'build.log'), timeoutMs: options.timeoutMs ?? 30_000, tools: fake.tools, architecture: 'arm64' })
   }
 
   async function builds(fake: FakeTools): Promise<number> {
@@ -1680,19 +1680,25 @@ describe('native executors', { concurrency: 4 }, () => {
     return { end }
   }
 
-  test('a build another live process holds is refused; a lock its dead holder left is taken over', darwinOnly, async (t) => {
+  test('a build another live process holds is waited for, and refused when it is held past the build\'s time; a lock its dead holder left is taken over', darwinOnly, async (t) => {
     const fake = await setUp(t)
     const source = await sources(fake)
     const folder = join(fake.root, 'cache', `webdriveragent-16.13.6-${pinKey(testPins.executors.webdriveragent, testPins.toolchain, 'arm64')}`)
     await mkdir(folder, { recursive: true })
     const holder = await lockHolder(t, join(folder, 'build.lock'))
-    const held = await ensure(fake, { executor: 'webdriveragent', sources: source })
+    const held = await ensure(fake, { executor: 'webdriveragent', sources: source, timeoutMs: 1000 })
     assert.match(!held.ok ? held.failure.message : '', /Another process holds the build lock .*build\.lock: it is building this executor/)
     assert.equal(await builds(fake), 0, 'nothing was built while the lock was held')
+    // A second start of the same executor, as two iOS targets of one run start at once, waits for the first.
+    const waiting = ensure(fake, { executor: 'webdriveragent', sources: source })
+    await sleep(1000)
+    assert.equal(await builds(fake), 0)
     await holder.end()
+    const waited = await waiting
+    assert.equal(waited.ok && waited.action, 'built')
     await writeFile(join(folder, 'build.lock'), '999999')
     const taken = await ensure(fake, { executor: 'webdriveragent', sources: source })
-    assert.equal(taken.ok && taken.action, 'built')
+    assert.equal(taken.ok && taken.action, 'reused')
   })
 
   test('a build lock whose file is still empty, as a holder leaves it before writing anything, is never taken over', darwinOnly, async (t) => {
@@ -1702,7 +1708,7 @@ describe('native executors', { concurrency: 4 }, () => {
     await mkdir(folder, { recursive: true })
     await lockHolder(t, join(folder, 'build.lock'))
     assert.equal(await readFile(join(folder, 'build.lock'), 'utf8'), '')
-    const held = await ensure(fake, { executor: 'webdriveragent', sources: source })
+    const held = await ensure(fake, { executor: 'webdriveragent', sources: source, timeoutMs: 1000 })
     assert.equal(held.ok, false)
     assert.equal(await builds(fake), 0)
   })

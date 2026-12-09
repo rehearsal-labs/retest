@@ -21,39 +21,34 @@ export type NativeResetPolicy = {
 }
 
 /**
- * iOS simulator apps. Each runtime starts on a simulator created for it from the target's device type and runtime and
- * deletes it when it closes, so nothing an app wrote survives into the next runtime. Within one runtime, a relaunch
- * keeps everything the app wrote.
+ * iOS simulator apps. Retest keeps a simulator for each device type and runtime and cleans it after each test, or for a
+ * `fresh` target creates one for each test and deletes it after. Within one test, a relaunch keeps what the app wrote.
  */
 export const iosSimulatorResetPolicy: NativeResetPolicy = {
   platform: 'ios-simulator',
-  boundary: 'One runtime: Retest creates a simulator when the runtime starts and shuts it down and deletes it when the runtime closes. Sessions within one runtime share that simulator.',
+  boundary: 'One test: Retest keeps a simulator for each device type and runtime, on between tests and runs, and cleans it after each test. With fresh: true it creates a simulator for each test and deletes it after.',
   cleared: [
-    { state: "The app's container: its documents, caches and defaults", how: 'The app is installed on a simulator nothing else has used, and the simulator is deleted afterwards.' },
-    { state: 'Keychain items', how: "The new simulator's keychain is empty." },
-    { state: 'Privacy grants such as photos, contacts and location', how: 'The new simulator has granted nothing.' },
-    { state: 'Other apps installed on the device, its settings and its logs', how: 'The new simulator has only what its runtime ships with, and WebDriverAgent.' },
+    { state: "The app's container: its documents, caches and defaults", how: 'The app is removed after each test and installed again for the next, or its new simulator is deleted.' },
+    { state: 'Keychain items', how: "Reset after each test, or the new simulator's keychain is empty." },
+    { state: 'Privacy grants such as photos, contacts and location', how: 'Reset after each test, or the new simulator has granted nothing.' },
+    { state: 'The pasteboard and status bar overrides', how: 'Reset after each test, or the new simulator has none.' },
   ],
-  leftToTheApp: [{ state: 'Anything the app writes while it runs, across a terminate and relaunch within one runtime', how: 'A relaunch keeps it. A test that needs a clean app within one runtime passes the app its own reset switch, or uses a new runtime.' }],
+  leftToTheApp: [{ state: 'Anything the app writes while it runs, across a terminate and relaunch within one test', how: 'A relaunch keeps it. A test that needs a clean app within one test passes the app its own reset switch.' }],
   notIsolated: [
     { state: "The app's backend: accounts, records and sessions on its servers", how: 'Outside the simulator. The host prepares it, for example through a reset route of its service.' },
     { state: 'The Mac: its network, its clock and the simulator runtime itself', how: 'Shared by every simulator on the Mac.' },
     { state: 'The WebDriverAgent build in the executor cache', how: 'Built once for the pinned set and installed into each simulator by xcodebuild.' },
-    { state: "The simulator's pasteboard", how: "Not checked. Simulator.app, while it is open, shares the Mac's pasteboard with a booted simulator." },
+    { state: "Photos, contacts and data of the simulator's own apps, its settings, its logs and other apps on it", how: 'A kept simulator keeps them across tests and runs. With fresh: true each test gets a new simulator.' },
   ],
   contract: { appData: 'reset', keychain: 'reset' },
 }
 
 /**
- * iOS simulator apps driven through agent-device. The simulator is Retest's as with its own driver: created for the
- * runtime and deleted when it closes. What differs is the runner in it, agent-device's own XCTest runner.
+ * iOS simulator apps driven through agent-device. The simulator is handled as with Retest's own driver. What differs is
+ * the runner in it, agent-device's own XCTest runner.
  */
 const agentDeviceIosResetPolicy: NativeResetPolicy = {
   ...iosSimulatorResetPolicy,
-  cleared: [
-    ...iosSimulatorResetPolicy.cleared.slice(0, 3),
-    { state: 'Other apps installed on the device, its settings and its logs', how: "The new simulator has only what its runtime ships with, and agent-device's runner app." },
-  ],
   notIsolated: [
     ...iosSimulatorResetPolicy.notIsolated.filter((item) => !item.state.includes('WebDriverAgent')),
     { state: "agent-device's XCTest runner and its test results", how: 'agent-device builds its runner once into the .agent-device folder of your home folder and keeps it there for every simulator it drives, with the result bundles XCTest writes while it runs.' },

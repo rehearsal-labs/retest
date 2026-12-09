@@ -164,7 +164,7 @@ type NativeTargetSettings = NativeLaunchSettings & { readonly diagnostics?: Nati
 /**
  * An app on an iOS simulator. `appPath` is the app's simulator build, its `.app` bundle, relative to the config's
  * folder. `device` and `runtime` name the simulator's device type and iOS version, such as 'iPhone 17' and '26.0'.
- * Retest creates a simulator of its own for the target and deletes it at the end.
+ * Retest keeps a simulator of its own for each device type and runtime, and cleans it after each test.
  */
 export type IosSimulatorTarget = NativeTargetSettings & {
   readonly platform: 'ios-simulator'
@@ -177,6 +177,8 @@ export type IosSimulatorTarget = NativeTargetSettings & {
    * `environment` and no `diagnostics` yet.
    */
   readonly driver?: 'webdriveragent' | 'agent-device' | undefined
+  /** `true` makes a new simulator for each test and deletes it after, instead of keeping one and cleaning it. */
+  readonly fresh?: boolean | undefined
 }
 
 /**

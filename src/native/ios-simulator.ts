@@ -9,13 +9,15 @@ import type { ScopedSource } from './source-scope.ts'
 import type { ExecutorAppState, ExecutorSession, RequestBounds } from './webdriver-client.ts'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rm } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { imageSize } from '../media/playwright-ffmpeg.ts'
 import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { isPlainObject } from '../protocol/schema.ts'
+import { endHolder, holdKernelLock } from './desktop-lock.ts'
 import { freePort, holdPort, isListening, screenStreamRefused, startExecutor, watchExecutor } from './executor-process.ts'
 import { checkXcode, nativePins, refused } from './executors.ts'
 import { appNames, nativeExecutionIdentity, readAppBundle, runtimeIdentity } from './identity.ts'
@@ -25,9 +27,9 @@ import { NativeAppSession, NativeError, SerialLane } from './session.ts'
 import { makeOwnedFolder } from './temporary-folders.ts'
 import { ExecutorClient } from './webdriver-client.ts'
 
-// The iOS simulator lifecycle through simctl, and WebDriverAgent inside it. Each runtime creates a simulator of its
-// own from the target's device type and runtime, boots it, starts WebDriverAgent in it with xcodebuild, and at the
-// end stops WebDriverAgent, shuts the simulator down and deletes it. It acts on no simulator it did not create, and
+// The iOS simulator lifecycle through simctl, and WebDriverAgent inside it. Each runtime takes the simulator Retest
+// keeps for the target's device type and runtime, or creates one for a `fresh` target, and starts WebDriverAgent in
+// it. At the end it leaves a kept simulator on, or deletes a created one. It acts on no simulator a person made, and
 // every process it starts leads a process group of its own.
 
 /** An installed simulator runtime, as simctl lists it. */
@@ -40,7 +42,7 @@ export type DeviceType = { readonly identifier: string; readonly name: string }
 export type ListedSimulator = { readonly udid: string; readonly name: string; readonly state: string; readonly runtime: string }
 
 /** The iOS target a runtime starts for: the app's simulator build, by absolute path, and the simulator's device type and iOS version. */
-type IosSimulatorTargetSpec = { readonly appPath: string; readonly device: string; readonly runtime: string }
+type IosSimulatorTargetSpec = { readonly appPath: string; readonly device: string; readonly runtime: string; readonly fresh?: boolean | undefined }
 
 /** What starting an iOS simulator runtime needs. */
 export type IosRuntimeOptions = {
@@ -235,8 +237,75 @@ export async function sweepOrphanedSimulators(tools: NativeTools, bounds: Reques
   return { problems }
 }
 
+// A kept simulator is Retest's by its name, one for each device type, runtime and slot. While a runtime uses it, a kernel
+// lock on a file of that name holds it, so two processes never share one.
+const keptName = /^retest-kept-\d+ /
+const keptLock = (name: string): string => join(homedir(), 'Library', 'Caches', 'retest', 'simulators', `${name}.lock`)
+
+/** A simulator Retest keeps between tests and runs, held by this process until `release`. `replaced` says why it is new. */
+export type KeptSimulator = { readonly name: string; readonly udid: string; readonly replaced?: string; readonly release: () => Promise<void> }
+
+/** Takes the first kept simulator no other process holds, booted and cleaned, or makes one. One that does not clean is made again. */
+export async function takeKeptSimulator(tools: NativeTools, spec: { readonly deviceType: DeviceType; readonly runtime: SimulatorRuntime; readonly bundleId: string }, bounds: RequestBounds): Promise<{ readonly ok: true; readonly kept: KeptSimulator } | { readonly ok: false; readonly failure: Failure }> {
+  for (let slot = 1; ; slot++) {
+    const name = `retest-kept-${slot} ${spec.deviceType.name} (${spec.runtime.version})`
+    await mkdir(dirname(keptLock(name)), { recursive: true })
+    const held = await holdKernelLock({ path: keptLock(name), tools, name: 'simulator lock' })
+    if (!held.ok && held.reason === 'held') continue
+    if (!held.ok) return refused(held.reason)
+    const taken = await bootKept(tools, name, spec, bounds)
+    return taken.ok ? { ok: true, kept: { ...taken, name, release: () => endHolder(held.holder) } } : await endHolder(held.holder).then(() => taken)
+  }
+}
+
+async function bootKept(tools: NativeTools, name: string, spec: Parameters<typeof takeKeptSimulator>[1], bounds: RequestBounds): Promise<{ readonly ok: true; readonly udid: string; readonly replaced?: string } | { readonly ok: false; readonly failure: Failure }> {
+  const listed = await listSimulators(tools, bounds)
+  if (!Array.isArray(listed)) return { ok: false, failure: listed }
+  let replaced: string | undefined
+  const found = listed.find((device) => device.name === name)
+  if (found !== undefined) {
+    const problem = (await bootSimulator(tools, found.udid, bounds)) ?? (await cleanSimulator(tools, found.udid, spec.bundleId, bounds))
+    if (problem === undefined) return { ok: true, udid: found.udid }
+    const gone = (await shutdownSimulator(tools, found.udid, bounds)) ?? (await deleteSimulator(tools, found.udid, bounds))
+    if (gone !== undefined) return { ok: false, failure: { ...problem, details: { also: gone.message } } }
+    replaced = problem.message
+  }
+  const created = await createSimulator(tools, { name, deviceType: spec.deviceType.identifier, runtime: spec.runtime.identifier }, bounds)
+  if (!created.ok) return created
+  const booted = await bootSimulator(tools, created.udid, bounds)
+  return booted === undefined ? { ok: true, udid: created.udid, ...(replaced === undefined ? {} : { replaced }) } : { ok: false, failure: booted }
+}
+
 /**
- * An iOS simulator runtime: one simulator created for it, WebDriverAgent running in it, and the app it was started
+ * Cleans a booted simulator for the next test: removes the app with its data, which ends the app, and resets its
+ * privacy grants, the keychain, the pasteboard and status bar overrides. Photos, contacts, settings and other apps stay.
+ */
+export async function cleanSimulator(tools: NativeTools, udid: string, bundleId: string, bounds: RequestBounds): Promise<Failure | undefined> {
+  for (const args of [['uninstall', udid, bundleId], ['privacy', udid, 'reset', 'all', bundleId], ['keychain', udid, 'reset'], ['pbcopy', udid], ['status_bar', udid, 'clear']]) {
+    const result = await simctl(tools, args, bounds)
+    if (result.code !== 0) return simctlFailure(`xcrun simctl ${args[0] ?? ''}`, result)
+  }
+  return undefined
+}
+
+/** Deletes every simulator Retest keeps, and leaves one a run holds. It never touches a person's simulator. */
+export async function removeKeptSimulators(tools: NativeTools, bounds: RequestBounds): Promise<{ readonly removed: readonly string[]; readonly problems: readonly string[] }> {
+  const listed = await listSimulators(tools, bounds)
+  if (!Array.isArray(listed)) return { removed: [], problems: [listed.message] }
+  const removed: string[] = []
+  const problems: string[] = []
+  for (const device of listed.filter((each) => keptName.test(each.name))) {
+    const held = await holdKernelLock({ path: keptLock(device.name), tools, name: 'simulator lock' })
+    const failure = held.ok ? ((await shutdownSimulator(tools, device.udid, bounds)) ?? (await deleteSimulator(tools, device.udid, bounds))) : { message: held.reason === 'held' ? `${device.name} is in use by a run, so it stays.` : held.reason }
+    if (held.ok) await endHolder(held.holder)
+    if (failure === undefined) removed.push(device.name)
+    else problems.push(failure.message)
+  }
+  return { removed, problems }
+}
+
+/**
+ * An iOS simulator runtime: a simulator kept or created for it, WebDriverAgent running in it, and the app it was started
  * for. One session at a time opens in it; a second waits for the first to be disposed.
  */
 export class IosSimulatorRuntime implements NativeRuntime {
@@ -257,6 +326,9 @@ export class IosSimulatorRuntime implements NativeRuntime {
   readonly folder: string
   readonly #lastResort: () => void
   readonly #stopWatch: () => void
+  readonly #kept: KeptSimulator | undefined
+  // Whether a session opened since the kept simulator was last cleaned.
+  #used = false
   #lost: string | undefined
   #closing: Promise<void> | undefined
 
@@ -291,18 +363,23 @@ export class IosSimulatorRuntime implements NativeRuntime {
     }
     const created: Created = { folder, tools: options.tools }
     try {
-      const name = `retest-native-${process.pid}-${randomBytes(4).toString('hex')}`
-      const simulator = await createSimulator(options.tools, { name, deviceType: resolved.deviceType.identifier, runtime: resolved.runtime.identifier }, bounds())
+      let name = `retest-native-${process.pid}-${randomBytes(4).toString('hex')}`
+      const simulator = options.target.fresh === true ? await createSimulator(options.tools, { name, deviceType: resolved.deviceType.identifier, runtime: resolved.runtime.identifier }, bounds()) : await takeKeptSimulator(options.tools, { ...resolved, bundleId: bundle.bundle.bundleId }, bounds())
+      // A kept simulator that could not be taken is let go again, and held by nothing of this process.
+      if (!simulator.ok && !('started' in simulator)) return idle(await failStart(simulator.failure, created, options))
       // An unanswered create may have made a device. Its name permits a warning, never an ownership claim.
       if (!simulator.ok) {
         const failed = await failStart(simulator.failure, created, options, simulator.started ? name : undefined)
         // A create that never ran made no device; with nothing left to clean up, the start left nothing behind.
         return !simulator.started && failed.failure.details?.['also'] === undefined ? idle(failed) : failed
       }
-      created.udid = simulator.udid
-      created.exitHook = simulatorExitHook(simulator.udid, created)
+      const kept = 'kept' in simulator ? simulator.kept : undefined
+      const udid = 'kept' in simulator ? simulator.kept.udid : simulator.udid
+      name = kept?.name ?? name
+      Object.assign(created, { udid, kept })
+      created.exitHook = simulatorExitHook(udid, created)
       process.on('exit', created.exitHook)
-      const booted = await bootSimulator(options.tools, simulator.udid, bounds())
+      const booted = kept === undefined ? await bootSimulator(options.tools, udid, bounds()) : undefined
       if (booted !== undefined) return await failStart(booted, created, options)
       const port = options.port ?? (await freePort())
       // WebDriverAgent's screen stream binds every interface, whatever USE_IP says. Its port is held on every interface
@@ -311,13 +388,13 @@ export class IosSimulatorRuntime implements NativeRuntime {
       const held = await holdPort(streamPort)
       const logFile = join(options.logFolder, `${name}-webdriveragent.log`)
       // The runner app runs inside the simulator, which makes it a process of the Mac under the device's folder.
-      const isRunnerApp = (command: string): boolean => command.includes(`/Devices/${simulator.udid}/`) && command.includes('WebDriverAgentRunner-Runner')
+      const isRunnerApp = (command: string): boolean => command.includes(`/Devices/${udid}/`) && command.includes('WebDriverAgentRunner-Runner')
       let runner: Awaited<ReturnType<typeof startExecutor>>
       try {
         runner = await startExecutor({
           executor: 'webdriveragent',
           build: options.build,
-          destination: `platform=iOS Simulator,id=${simulator.udid}`,
+          destination: `platform=iOS Simulator,id=${udid}`,
           port,
           environment: { TEST_RUNNER_USE_IP: '127.0.0.1', TEST_RUNNER_MJPEG_SERVER_PORT: String(streamPort) },
           logFile,
@@ -337,17 +414,18 @@ export class IosSimulatorRuntime implements NativeRuntime {
       created.runner = runner.process
       if (!(await screenStreamRefused(logFile))) return await failStart({ class: 'setup_failed', message: `WebDriverAgent started its screen stream although its port ${streamPort} was held, so the simulator's screen may be served on every interface. The executor log is ${logFile}.` }, created, options)
       const runnerApps = runner.runnerApps
-      const device: SimulatorDevice = { name, type: resolved.deviceType.name, udid: simulator.udid }
+      const device: SimulatorDevice = { name, type: resolved.deviceType.name, udid, ...(kept?.replaced === undefined ? {} : { replaced: kept.replaced }) }
       const execution = nativeExecutionIdentity({ platform: 'ios-simulator', bundle: bundle.bundle, os: { name: 'iOS', version: resolved.runtime.version, build: resolved.runtime.build }, device, build: options.build })
-      return { ok: true, runtime: new IosSimulatorRuntime({ options, udid: simulator.udid, port, bundle: bundle.bundle, execution, runner: runner.process, runnerApps, xcodebuild: runner.xcodebuild, folder: created.folder, lastResort: created.exitHook }) }
+      return { ok: true, runtime: new IosSimulatorRuntime({ options, udid, kept, port, bundle: bundle.bundle, execution, runner: runner.process, runnerApps, xcodebuild: runner.xcodebuild, folder: created.folder, lastResort: created.exitHook }) }
     } catch (error) {
       return await failStart({ class: 'setup_failed', message: `Starting the iOS simulator runtime failed: ${errorMessage(error)}` }, created, options)
     }
   }
 
-  private constructor(parts: { readonly options: IosRuntimeOptions; readonly udid: string; readonly port: number; readonly bundle: AppBundle; readonly execution: PinnedExecutionIdentity; readonly runner: OwnedProcess; readonly runnerApps: readonly StartedProcess[]; readonly xcodebuild: StartedProcess; readonly folder: string; readonly lastResort: () => void }) {
+  private constructor(parts: { readonly options: IosRuntimeOptions; readonly udid: string; readonly kept: KeptSimulator | undefined; readonly port: number; readonly bundle: AppBundle; readonly execution: PinnedExecutionIdentity; readonly runner: OwnedProcess; readonly runnerApps: readonly StartedProcess[]; readonly xcodebuild: StartedProcess; readonly folder: string; readonly lastResort: () => void }) {
     this.#options = parts.options
     this.udid = parts.udid
+    this.#kept = parts.kept
     this.port = parts.port
     this.#bundle = parts.bundle
     this.#execution = parts.execution
@@ -425,6 +503,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
       turn.release()
       return refused(`WebDriverAgent did not open a session: ${created.status === 'refused' ? `${created.error}: ${created.message}` : created.message}`)
     }
+    this.#used = true
     const driver = new IosAppDriver({ runtime: this, tools: this.#options.tools, executor: created.value, release: () => turn.release() })
     const session = new NativeAppSession(driver, options)
     this.#open.add(session)
@@ -432,10 +511,24 @@ export class IosSimulatorRuntime implements NativeRuntime {
     return { ok: true, session, client: this.#client, executor: created.value }
   }
 
+  /** Whether the runtime can serve its target's next test: one on a kept simulator, cleaned since its last test. */
+  reusable(): boolean {
+    return this.#kept !== undefined && this.connected && !this.#used
+  }
+
+  /** Cleans a kept simulator after a test for the next test of its target. One that does not clean is left to the next start. */
+  async recycle(timeoutMs: number): Promise<boolean> {
+    if (this.#kept === undefined || !this.connected || (await cleanSimulator(this.#options.tools, this.udid, this.#bundle.bundleId, { timeoutMs: Math.min(60_000, timeoutMs) })) !== undefined) return false
+    this.#used = false
+    // A replaced simulator is news to the first test on it alone.
+    if (this.#execution.device !== undefined) this.#execution = { ...this.#execution, device: { name: this.#execution.device.name, type: this.#execution.device.type, udid: this.udid } }
+    return true
+  }
+
   /**
-   * Ends everything the runtime started within `timeoutMs`: its sessions, WebDriverAgent, and the simulator, which is
-   * shut down and deleted. Then it checks that no process of the simulator, no runner and no listening port is left.
-   * Rejects with a `NativeError` naming what is left. A second call waits for the first.
+   * Ends everything the runtime started within `timeoutMs`: its sessions, WebDriverAgent, and a created simulator, which
+   * is shut down and deleted; a kept one stays on. Then it checks that nothing of them is left. Rejects with a
+   * `NativeError` naming what is left. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -448,11 +541,23 @@ export class IosSimulatorRuntime implements NativeRuntime {
     const problems: string[] = []
     for (const session of this.#open) await session.dispose(Math.min(15_000, deadline.commandTimeoutMs)).catch((error: unknown) => problems.push(errorMessage(error)))
     problems.push(...(await stopExecutor(this.#client, this.#runner, deadline, this.#lost !== undefined)))
-    problems.push(...(await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses)))
+    problems.push(...(this.#kept === undefined ? await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses) : await this.#putAway(this.#kept)))
     problems.push(...(await this.#runner.finishOutput(deadline.commandTimeoutMs)))
     process.off('exit', this.#lastResort)
     await rm(this.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Could not remove ${this.folder}: ${errorMessage(error)}`))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
+  }
+
+  // A kept simulator stays on without the runner, and goes to the next start, which cleans it if its last test did not.
+  async #putAway(kept: KeptSimulator): Promise<string[]> {
+    const problems: string[] = []
+    for (const entry of this.#executorProcesses) {
+      const problem = endProblem(entry, await endRecorded(this.#options.tools, entry, 5000))
+      if (problem !== undefined) problems.push(`WebDriverAgent: ${problem}`)
+    }
+    if (await isListening('127.0.0.1', this.port)) problems.push(`Something still listens on 127.0.0.1:${this.port}.`)
+    await kept.release().catch((error: unknown) => problems.push(errorMessage(error)))
+    return problems
   }
 
   #lose(reason: string): void {
@@ -464,7 +569,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
   }
 }
 
-type Created = { folder: string; tools: NativeTools; udid?: string; runner?: OwnedProcess; runnerApps?: readonly RecordedProcess[]; exitHook?: () => void }
+type Created = { folder: string; tools: NativeTools; udid?: string; kept?: KeptSimulator | undefined; runner?: OwnedProcess; runnerApps?: readonly RecordedProcess[]; exitHook?: () => void }
 
 // Undoes a start that did not finish, within its own time: a stopped start still removes what it made.
 async function failStart(failure: Failure, created: Created, options: IosRuntimeOptions, orphanName?: string): Promise<{ readonly ok: false; readonly failure: Failure; readonly cleaned?: true }> {
@@ -482,6 +587,7 @@ async function failStart(failure: Failure, created: Created, options: IosRuntime
     else if (listed.some((device) => device.name === orphanName)) problems.push('The unanswered simulator creation left a device whose id was never recorded; Retest did not shut it down or delete it.')
   }
   if (created.exitHook !== undefined) process.off('exit', created.exitHook)
+  await created.kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
   await rm(created.folder, { recursive: true, force: true }).catch(() => undefined)
   // Only the recorded device's verified removal proves the runtime is free. An unanswered creation or a command
   // with unproved process cleanup still holds ownership, even if no simulator is listed by a later read.
@@ -549,6 +655,8 @@ async function leftProcesses(tools: NativeTools, udid: string, deadline: Deadlin
 function simulatorExitHook(udid: string, created: Created): () => void {
   return () => {
     killRecordedNow(created.runnerApps ?? [], created.tools)
+    // A kept simulator stays. Its lock goes with this process, and the next start cleans it.
+    if (created.kept !== undefined) return
     try {
       const env = childEnvironment(undefined, created.tools.hiddenVariables)
       spawnSync(created.tools.xcrun, ['simctl', 'shutdown', udid], { stdio: 'ignore', timeout: 30_000, env })

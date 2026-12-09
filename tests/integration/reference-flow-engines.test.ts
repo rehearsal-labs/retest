@@ -160,7 +160,7 @@ function configSource(service: string, engine: WebEngine): string {
 
 export default defineConfig({
   apps: {
-    phone: { platform: 'ios-simulator', appPath: ${JSON.stringify(taskPhoneApp)}, device: 'iPhone 17', runtime: '26.5', arguments: ['-reset', '-serviceURL', ${JSON.stringify(service)}] },
+    phone: { platform: 'ios-simulator', appPath: ${JSON.stringify(taskPhoneApp)}, device: 'iPhone 17', runtime: '26.5', fresh: true, arguments: ['-reset', '-serviceURL', ${JSON.stringify(service)}] },
     web: ${engine.target(service)},
     desk: { platform: 'macos', appPath: ${JSON.stringify(taskDeskApp)}, arguments: ['-reset', '-windowFrame', '20,60,700,480', '-serviceURL', ${JSON.stringify(service)}] },
   },

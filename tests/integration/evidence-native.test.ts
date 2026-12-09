@@ -53,7 +53,7 @@ test(`recorded evidence on real ${target}, with matching recording-off verdicts`
   const loader = observationLoader(observed)
   const fake = fileURLToPath(new URL('../support/fake-evaluator.ts', import.meta.url))
   const native = target === 'ios-simulator'
-    ? `{platform:'ios-simulator',appPath:${JSON.stringify(taskPhoneApp)},device:'iPhone 17',runtime:'26.5',arguments:['-reset','-serviceURL',${JSON.stringify(service.url)}]}`
+    ? `{platform:'ios-simulator',appPath:${JSON.stringify(taskPhoneApp)},device:'iPhone 17',runtime:'26.5',fresh:true,arguments:['-reset','-serviceURL',${JSON.stringify(service.url)}]}`
     : `{platform:'macos',appPath:${JSON.stringify(taskDeskApp)},arguments:['-reset','-windowFrame','20,60,700,480','-serviceURL',${JSON.stringify(service.url)}]}`
   const make = async (record: boolean) => writeProject(t, {
     'retest.config.ts': configSource(`{ apps:{${app}:${native}}, secrets:{value:env('RETEST_EVIDENCE_SECRET')}, secretOrigins:{value:[${JSON.stringify(bundle)}]}, recording:{record:${record},fps:10,size:{width:320,height:240}}, evaluation:{judges:{fake:{adapter:${JSON.stringify(fake)},accepts:['images']}}} }`),
