@@ -350,7 +350,7 @@ describe('diagnostics policy and attempt reporting', () => {
       const makeTest = (items: DiagnosticsSummary[]) => ({
         testId: 't', name: 't', file: 'a.retest.ts', location: { file: 'a.retest.ts', line: 1, column: 1 }, attemptId: 'a', status: 'passed' as const, durationMs: 1, assertionCount: 1, evidence: [], diagnostics: items,
       })
-      assert.deepEqual(diagnosticsTotals([makeTest(summaries)]), ['1 page not captured'])
+      assert.deepEqual(diagnosticsTotals([makeTest(summaries)]), ['1 popup not captured'])
       const evidence = testEvidence(makeTest(summaries), [], new ArtifactFiles(tmpdir())).status
       assert.equal(evidence.state, 'partial', 'the report never calls this evidence complete')
       assert.deepEqual(evidence.reasons.filter((reason) => reason.includes('popups')), ['the console capture is not captured: popups are not captured', 'the network capture is not captured: popups are not captured'])

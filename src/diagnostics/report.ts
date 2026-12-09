@@ -39,7 +39,7 @@ export function diagnosticsCardLines(summaries: readonly DiagnosticsSummary[], r
 /**
  * The run's diagnostics in a few counts, across every test: what the pages did that is worth a look (runtime errors,
  * console errors, HTTP error responses, failed requests), the sessions whose capture was partial or unavailable, the
- * pages Retest does not capture, such as popups, and the records cut to their limit. Undefined when there is nothing to
+ * popups, the only pages Retest does not capture, and the records cut to their limit. Undefined when there is nothing to
  * tell, so a run whose every capture is complete and quiet prints nothing here, and one whose driver collects nothing
  * says so.
  *
@@ -68,7 +68,7 @@ export function diagnosticsTotals(tests: readonly TestResult[]): string[] | unde
     counted(totals.failed, 'failed request', 'failed requests'),
     counted(totals.partial, 'partial capture', 'partial captures'),
     counted(totals.unavailable, 'unavailable capture', 'unavailable captures'),
-    counted(totals.notCaptured, 'page not captured', 'pages not captured'),
+    counted(totals.notCaptured, 'popup not captured', 'popups not captured'),
     counted(totals.cut, 'record cut', 'records cut'),
   ].flat()
   return parts.length === 0 ? undefined : parts

@@ -182,7 +182,7 @@ diagnostics: {
 
 - Matching a `strict` rule fails a passing test with `host_check_failed` (exit 1) and points to the record ids in the diagnostics file.
 - If a capture a strict rule reads is `partial` or `unavailable`, or if `requireComplete: true` and a capture Retest takes is not `complete`, the test ends `error` (`reporting_failed`, exit 2).
-- Retest does not capture popups. Their state is `not_captured`, which fails no strict rule and no `requireComplete` check. Summaries count each as a page not captured, and `report.html` does not call that evidence complete.
+- Retest does not capture popups. Their state is `not_captured`, which fails no strict rule and no `requireComplete` check. Summaries count each as a popup not captured, and `report.html` does not call that evidence complete.
 - Set `diagnostics: { capture: false }` to turn capture off.
 
 ## Run folder layout
