@@ -12,9 +12,8 @@ declaration per engine and system, and one for Electron. Every page and browser 
 `capabilities`, and the runner reads it before it calls: a command or a request whose capability is not declared never
 reaches the driver and fails with the one error, `notSupported`, "Not supported: <capability>", who cannot, and what to
 do instead. Firefox declares no phone layout, since Playwright takes `isMobile` there and does nothing with it; WebKit
-on macOS declares no proxy; only Chromium declares a tap, since Playwright's Firefox and WebKit report
-`navigator.maxTouchPoints` 0 on a page with a touch screen and the driver taps only where a page reports touch points;
-Electron declares no emulated screen, touch screen, tap, proxy or popup blocker. Where the driver declares a capability and cannot do it for one element or one case, such as a date field it
+on macOS declares no proxy; every engine declares a tap, since the driver taps where Retest opened the context with a
+touch screen, whatever the page reports of its touch points; Electron declares no emulated screen, touch screen, tap, proxy or popup blocker. Where the driver declares a capability and cannot do it for one element or one case, such as a date field it
 would set by script, a made-up redirect on WebKit, or a second proxy in one WebKit browser on Windows, it answers with
 the same error, naming the capability. Its answers to an action are read as the closed list of `src/driver/answers.ts`.
 
@@ -39,7 +38,7 @@ element that look judged (`finders-identity.ts`). What follows is the driver's o
    option keeps them (`details.choice`). On a touch screen the runner sends a click as a `tap`, and a check or an uncheck
    with `tap: true`; the driver taps or clicks as told.
 3. `call.handOver` (`call.ts`) hands the action to Playwright with `call.limits`: the time left as `timeout` and the
-   command's `signal`. Playwright's own wait for the element runs inside that time (V5).
+   command's `signal`. Playwright's own wait for the element runs inside that time.
 4. From the hand-over the input counts as `unknown` (R4). A failure after it stays `unknown` unless
    `inputAfterFailure` (`input-state.ts`) proves nothing went: it reads "not sent" from the action's call
    log, when the log lacks the line of the action's input and every line in it is one Playwright logs before any
@@ -64,7 +63,8 @@ whether input went. In this order: the command was stopped (`commandStopped`), t
 the time ran out (`timedOut`), or the browser said why. Playwright's message never goes into a failure whole: its call
 log names whole addresses, queries included. Only `playwrightErrorText`, its first line with every address cut to origin
 and path, may be quoted. Playwright tells only a timeout apart by class; `errors.ts` reads its other errors by their
-name and the words of release 1.65.1, and the unit tests in `tests/unit/driver-playwright-errors.test.ts` hold those words.
+name and the words of release 1.65.1, and the unit tests in `tests/unit/driver-playwright-actions-errors.test.ts` and
+`tests/unit/driver-playwright-runtime.test.ts` hold those words.
 
 ### A locator recipe
 
@@ -206,26 +206,25 @@ The rules of actions, beside the conventions above:
   in `dragTo`.
 - On Chromium, Playwright hears that the page began an HTML drag through a `dragstart` listener of its own, and throws
   the drag away when it hears none. A page whose own listener stops every `dragstart` first therefore gets no drop, and
-  the drag fails by name: the guard heard the drag begin, and no drag event reached the target. Retest
-  0.5.2 carried such a drag to its drop.
+  the drag fails by name: the guard heard the drag begin, and no drag event reached the target.
 
 ### Network and records
 
 Routes are Playwright's `page.route` and `context.route`, each with one matcher that asks Retest's own table
 (`RouteTable`), so the latest route answers first and the records can name it. Which route matches is decided by
-Playwright's own rules, ported from release 1.65.1 (`network-patterns.ts`, C-041) and held to Playwright's `urlMatches`
-by `tests/unit/driver-playwright-patterns.test.ts`: a glob of Playwright's syntax, read against the page's base address
+Playwright's own rules, ported from release 1.65.1 (`network-patterns.ts`) and held to Playwright's `urlMatches`
+by `tests/unit/driver-playwright-capture-events.test.ts`: a glob of Playwright's syntax, read against the page's base address
 when it starts with neither `*` nor a scheme, a regular expression, and a URL pattern by its parts. A page's route
-answers the page and every frame in it, of its own site or another (C-040), and no popup, which has routes of its own;
-a route of the context (C-042) answers every page of the context, a popup's first document included, after a
+answers the page and every frame in it, of its own site or another, and no popup, which has routes of its own;
+a route of the context answers every page of the context, a popup's first document included, after a
 page's own, as Playwright asks them. A request a service worker answers, and a redirect's later hop, are never routed,
 as in Playwright. A context gets its route only when a test asks for one, since Playwright answers none of a routed
 context's requests from the cache. A refusal's name goes to Playwright as it is. Chromium has an error of its own for each name; Firefox
 fails five names as `NS_ERROR_FAILURE` and `addressunreachable` as `NS_ERROR_UNKNOWN_HOST`; WebKit fails every name as
 "Blocked by Web Inspector". The page's code reads each one as a failed request.
 
-The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds
-(C-080): a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
+The proxy is a context option: its server, and the bypass rules joined with commas. Playwright's loopback rule holds:
+a loopback address goes through the proxy unless the bypass rules name a loopback host. A proxy's user name
 and password are never passed, and a failure names the proxy by its address alone. A `goto` the proxy failed, rather
 than the site, is `setup_failed` naming the proxy (`throughProxy`), in each engine's own words. Two WebKit limits are
 refused by name (`networkRefusal`): on macOS WebKit puts a page's proxy in place only after its first requests have
@@ -242,7 +241,7 @@ each capture names is `playwrightScope` in `network-records.ts`.
 ## Waits set up before their action
 
 The page declares `waitsForEvents`, so the runner takes a wait for a dialog, a popup, a file picker or a download that
-`page.waitForEvent()` set up before its action (C-032). Nothing of the arming changes: `armDialog`, `armPopup`
+`page.waitForEvent()` set up before its action. Nothing of the arming changes: `armDialog`, `armPopup`
 and the file pickers and downloads arm the page synchronously as the request arrives, before the test's next command,
 and a popup wait takes only a window that input sent after it began let through.
 
@@ -270,20 +269,20 @@ Playwright serves through a proxy of its own that makes the browser accept every
 
 ## Navigation and page reads
 
-`goto`, `reload`, `goBack` and `goForward` take Playwright's `waitUntil`, and `goto` its `referer` (C-065). A move through
+`goto`, `reload`, `goBack` and `goForward` take Playwright's `waitUntil`, and `goto` its `referer`. A move through
 history with no entry that way stays where it is and passes, as Playwright's does, and its answer says `stayed`. Each new
 document's navigation carries the HTTP status of the response it came from. The page tells its whole address, as
 Playwright's `page.url()` gives it, as `address`, and each time it changes through `onAddress`, a new query or fragment
-alone included, which is no navigation; the runner hands it, redacted, to the test's `page.url()` (C-066).
+alone included, which is no navigation; the runner hands it, redacted, to the test's `page.url()`.
 
-A read of the test's (C-069) is a look like any other, through the look engine, with the facts it needs asked for in the
+A read of the test's is a look like any other, through the look engine, with the facts it needs asked for in the
 same selector and read in the same task, in Playwright's own world: an attribute, `textContent`, `innerText`, a field's
 value, every match's text. Only an element's box is Playwright's own measure, `boundingBox()`, taken right after the
 look, since it is relative to the main frame's viewport whatever frame the element is in. The waits are the runner's;
 the driver keeps one of them, a load state of the page's document, with Playwright's `waitForLoadState`, which the
 runner sends once no other document is on its way.
 
-`focus()` goes only where a person could put the focus (R7, C-070b): the readiness read actions use, in
+`focus()` goes only where a person could put the focus (R7): the readiness read actions use, in
 Playwright's own world, waits until the element is visible, enabled and not covered at its centre; then one more such
 read checks it again, moves the focus in the same task and reads that the element kept it. `blur()` and
 `scrollIntoViewIfNeeded()` are Playwright's own. None of these goes through the guard on input, since none clicks or
@@ -306,13 +305,13 @@ Given a binary, Playwright adds none of these, so Retest does (`electron-launch.
 - **The sandbox on.** `chromiumSandbox: true`; Playwright turns Chromium's sandbox off on Linux unless asked.
 - **Chromium's fake keychain on macOS** (`--use-mock-keychain`), so the app's safe storage never reaches the login
   keychain, and **its basic password store on Linux** (`--password-store=basic`), so it never reaches the person's
-  keyring either. Electron on Linux is not part of 0.6.0 (C-099), so no run proves the Linux line yet.
+  keyring either. Retest does not support Electron on Linux, so no run proves the Linux line.
 - **Refusals before anything starts.** A binary whose files name no Electron release and which holds no Electron fuses
   is not Electron. A build whose `EnableNodeCliInspectArguments` fuse is off cannot be launched this way, since
   Playwright drives the app through its Node inspector, which that fuse closes. A packaged app, one that carries its
   own app (`app.asar` or an `app` folder among the resources beside its binary), runs that app in place of `appPath`,
-  and testing one stays out of 0.6.0 (C-099). On Linux, which stays out too (C-099), every Electron app is refused, and
-  the target runs on macOS and Windows. Each is refused by name, at once, as a launch error.
+  and Retest does not support testing one. On Linux, which Retest does not support either, every Electron app is
+  refused, and the target runs on macOS and Windows. Each is refused by name, at once, as a launch error.
 - **A hold on the app's start.** Retest writes a small file of its own, in a folder only this user can open, and loads
   it into the app's main process before the app's code (`-r`). It keeps the app from its `ready` until Retest listens to
   its windows and has put the guard on input into the app's context, then Retest lets it go. So every window's first
@@ -328,9 +327,8 @@ Given a binary, Playwright adds none of these, so Retest does (`electron-launch.
 
 ### The two ports, and who can reach them
 
-Playwright starts the app with `--inspect=0` and `--remote-debugging-port=0`, so the app listens on two TCP ports where
-Retest 0.5.2 used a private pipe. Measured by `tests/integration/driver-playwright-electron.test.ts` on macOS
-and Windows (Linux has no Electron run yet):
+Playwright starts the app with `--inspect=0` and `--remote-debugging-port=0`, so the app listens on two TCP ports.
+Measured by `tests/integration/driver-playwright-electron.test.ts` on macOS and Windows:
 
 - Both listen on `127.0.0.1` only, and neither answers on the machine's network address. Both close with the app.
 - **The Node inspector of the app's main process.** A program that knows its address can run any code in the main
@@ -340,8 +338,7 @@ and Windows (Linux has no Electron run yet):
 - **Chromium's debugging port.** It answers any program on the machine while the app runs, another user included
   (measured as `nobody` on macOS), and its lists give the address of every window. Through it a program can read and
   drive every window: what a page shows, what a test typed into a field, the app's storage. Nothing on Playwright's
-  launcher closes it: Playwright needs the port, and Retest found no switch of Chromium's that hides its lists. This is the weakening
-  the move to Playwright brings, against today's pipe.
+  launcher closes it: Playwright needs the port, and Retest found no switch of Chromium's that hides its lists.
 
 ### Windows
 
@@ -358,30 +355,30 @@ it is kept, recorded, and goes to a wait by the rule a main-process window follo
 tells of a window only once it has set it up, which can be after the next action began, so a main-process window is
 placed in time by the number Electron gives each window it makes (`electron-windows.ts`): it goes to a wait only when
 it was made after the first action since the wait began. A window made earlier, or on a timer while the test did
-nothing, stays the app's, unreachable, as today. Several windows of an app may wait at once.
+nothing, stays the app's, unreachable. Several windows of an app may wait at once.
 
-`goto` opens an address in a window, as on a browser's page (C-090); R1's origin rule, held in the runner, still decides
+`goto` opens an address in a window, as on a browser's page; R1's origin rule, held in the runner, still decides
 where a secret is typed. Frames, made-up responses, console and network records and the recorder are a page's, so
 they reach Electron windows too.
 
 ### What stays out of a test's reach
 
 `electronApplication.evaluate`, `evaluateHandle`, `browserWindow` and `process`, and the app's native dialogs and
-menus: the runtime holds the `ElectronApplication`, and no member of the contract reaches it. Raw Playwright access stays
-refused for Electron this round: the Electron declaration leaves `raw` out. Retest itself reads, in the main process, its process id, its Electron and Chromium
+menus: the runtime holds the `ElectronApplication`, and no member of the contract reaches it. Raw Playwright access is
+refused for Electron: the Electron declaration leaves `raw` out. Retest itself reads, in the main process, its process id, its Electron and Chromium
 releases and user agent, the number of its newest window and of a window, and whether a window is in the default
 session; and it lets the app go from its hold. Nothing it runs there acts on the app.
 
 ### Sign-in state, downloads, closing, records
 
-- A saved sign-in state stays out of 0.6.0 (C-096): the Electron declaration lists no `savedState`, so the runner refuses
+- Retest does not support a saved sign-in state for Electron: the Electron declaration lists no `savedState`, so the runner refuses
   a page that would start from one with the one error, in the app's words ("an app that keeps its own storage", with
   `userDataDir` as what to do instead), and the driver refuses it the same way before anything is restored. The runner
   refuses a setup on an Electron app before it runs.
 - Downloads are Playwright's (`acceptDownloads`): the driver saves each into the session's folder. A first window in a
-  session of its own, as a partition makes, refuses a wait for one by name, as today. Before a page names a folder, or
+  session of its own, as a partition makes, refuses a wait for one by name. Before a page names a folder, or
   with none, a download lands in Playwright's own temporary folder of the launch, which Playwright removes as the app
-  quits; Retest 0.5.2 refused it.
+  quits.
 - Closing is Playwright's `close()`, which asks the main process to quit, within Retest's close grace; then whatever is
   left of the app is ended: its process group on macOS and Linux, and on Windows, where Playwright starts the app
   through a shell, the shell's whole tree and the main process. Retest's data folder goes once they have.
@@ -417,10 +414,3 @@ where each is held.
   tell the guard that a key or text no arming of Retest's is behind goes on, since it is the test's own typing. A raw
   test that never calls `page.raw()` keeps R7 whole. Armed input is guarded as ever.
 - The driver declares `raw` on Chromium, Firefox and WebKit on every system; its Electron declaration does not.
-
-## Running it
-
-On GitHub: `gh workflow run ci.yml --ref <branch> -f ref=<branch> -f suite=integration -f platform=linux-x64 -f files="tests/integration/browser-navigation.test.ts"`.
-The Linux image holds Playwright's Chromium, Firefox and WebKit builds. Chromium runs at `RETEST_TEST_BROWSER`.
-`tests/integration/firefox-browser-navigation.test.ts` and the other per-engine files run a shared suite on Firefox or
-WebKit, on every system.
