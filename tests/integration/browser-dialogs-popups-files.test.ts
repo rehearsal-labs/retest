@@ -335,7 +335,7 @@ test('a second wait on a page that already waits is refused', async (t) => {
   assert.equal((await first.opened).ok, false)
 })
 
-test('Firefox and WebKit arm for a dialog (C-031)', async (t) => {
+test('Firefox and WebKit arm for a dialog', async (t) => {
   for (const [engine, label] of [['firefox', 'Firefox'], ['webkit', 'WebKit']] as const) {
     await t.test(label, async (t) => {
       const previous = process.env['RETEST_TEST_ENGINE']

@@ -15,6 +15,7 @@ import { defaultAppPixelRules } from '../../src/media/policy.ts'
 import { isPlainObject } from '../../src/protocol/schema.ts'
 import { maxTimeout } from '../../src/protocol/timeouts.ts'
 import { tempProject } from '../support/project.ts'
+import { escapePattern } from './builds-fixtures.ts'
 import { fakeCli, playing } from './cli-fixtures.ts'
 import { browserPath, file, passingRun, projectFolder } from './reporters-fixtures.ts'
 
@@ -40,11 +41,6 @@ function problems(value: unknown): string[] {
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 function sameType<A, B>(check: Same<A, B>): void {
   assert.equal(check, true)
-}
-
-// A path inside a pattern: a Windows path's backslashes and a folder's dots are literal.
-function escapePattern(text: string): string {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 describe('defineConfig and app', () => {

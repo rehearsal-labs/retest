@@ -90,6 +90,15 @@ export function engineUnderTest(): TestEngine {
 }
 
 /**
+ * The engine of that name, whatever RETEST_TEST_ENGINE says.
+ *
+ * @example engineNamed('webkit').label // 'WebKit'
+ */
+export function engineNamed(name: EngineName): TestEngine {
+  return engines[name]
+}
+
+/**
  * Ends the browser of the engine under test at once, as a crash would.
  *
  * @example await crashBrowser(browser)

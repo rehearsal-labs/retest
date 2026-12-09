@@ -1,9 +1,8 @@
-// A page for the finders of phase D (lane D1): getByRole's states and description, alt text and titles, a list that
-// XPath, filters, and(), or() and chained choices find in, copies of a control only one of which is shown, for
-// filter({ visible }), and a frame for frameLocator(). Each element a finder should
-// find carries text or an attribute of its own, so a check can tell which one it found. Near misses sit beside each
-// match, a word in another case, a part of the text and the text with more around it, so a finder that matched a part or
-// ignored case would count them too (R9).
+// A page for the finders: getByRole's states and description, alt text and titles, a list that XPath, filters, and(),
+// or() and chained choices find in, copies of a control only one of which is shown, for filter({ visible }), and a
+// frame for frameLocator(). Each element a finder should find carries text or an attribute of its own, so a check can
+// tell which one it found. Near misses sit beside each match, a word in another case, a part of the text and the text
+// with more around it, so a finder that matched a part or ignored case would count them too (R9).
 
 const dot = 'data:image/gif;base64,R0lGODlhAQABAAAAACw='
 
@@ -109,7 +108,7 @@ export const FINDING_FRAME: string = String.raw`<!doctype html>
 `
 
 /**
- * A page for C-004 and C-005, served at `/test-ids`: test ids in `data-test`, the attribute its project's config names,
+ * The page served at `/test-ids`: test ids in `data-test`, the attribute its project's config names,
  * beside one in `data-testid` and near misses in another case and as a part, and a submit button found by its value.
  */
 export const TEST_ID_PAGE: string = String.raw`<!doctype html>

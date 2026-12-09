@@ -1,10 +1,10 @@
 import { createSecretKey } from 'node:crypto'
 
-// Lane D2, C-051 and D167: pairs of values compared by `toEqual` and `toStrictEqual`, each with the outcome Playwright
-// Test gives and the one Retest gives. Playwright's column was measured on 1 December 2026 with `playwright` 1.65.1, the
-// release Retest pins (whose `playwright/test` is what `@playwright/test` 1.65.1 exports), on linux-x64 in Retest's
-// image. No Retest file imports Playwright Test: the outcomes are kept here as data. Where the two columns differ,
-// Retest refuses the value by name, and only the kinds in `refusedKinds` are refused.
+// Pairs of values compared by `toEqual` and `toStrictEqual`, each with the outcome Playwright Test gives and the one
+// Retest gives. Playwright's column was measured on 1 December 2026 with `playwright` 1.65.1, the release Retest pins
+// (whose `playwright/test` is what `@playwright/test` 1.65.1 exports), on linux-x64 in Retest's image. No Retest file
+// imports Playwright Test: the outcomes are kept here as data. Where the two columns differ, Retest refuses the value
+// by name, and only the kinds in `refusedKinds` are refused.
 
 /** What Playwright Test 1.65.1 gave: the values equal, not equal, or the matcher threw. */
 export type PlaywrightOutcome = 'equal' | 'unequal' | 'throws'
@@ -275,7 +275,7 @@ export const equalityPairs: readonly EqualityPair[] = [
   { name: 'two functions', values: () => [() => 1, () => 1], playwright: [u, u], retest: [u, u] },
   { name: 'BigInts alike', values: () => [1n, 1n], playwright: [e, e], retest: [e, e] },
   { name: 'null and undefined', values: () => [null, undefined], playwright: [u, u], retest: [u, u] },
-  // Review 3, finding 4: objects whose state is internal, proxies, cloned values and the own symbols of an iterable.
+  // Objects whose state is internal, proxies, cloned values and the own symbols of an iterable.
   { name: 'Temporal-style dates that differ', values: () => [new PlainDate('2026-12-01'), new PlainDate('2027-01-01')], playwright: [e, e], retest: [r, r] },
   { name: 'Intl.DateTimeFormat of two locales', values: () => [new Intl.DateTimeFormat('en-US'), new Intl.DateTimeFormat('de-DE')], playwright: [e, e], retest: [r, r] },
   { name: 'Intl.NumberFormat of two styles', values: () => [new Intl.NumberFormat('en', { style: 'percent' }), new Intl.NumberFormat('en')], playwright: [e, e], retest: [r, r] },

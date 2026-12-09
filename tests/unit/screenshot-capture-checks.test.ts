@@ -116,7 +116,7 @@ describe('screenshot checks and baselines', () => {
     assert.match(refusal(readScreenshotCall('chart', { timeout: 0 }, readMask)), /^The timeout option of toHaveScreenshot\(\) must be a whole number of milliseconds from 1 to/)
   })
 
-  // Lane D7, C-060 and C-061: how the picture is taken.
+  // How the picture is taken.
   test("toHaveScreenshot takes mask, maskColor, animations, caret and scale, and refuses Playwright's rarer options by name", () => {
     const locator = { by: 'testId', value: 'clock' } as const
     assert.deepEqual(readScreenshotCall('chart', { mask: [locator], maskColor: '#0A0', animations: 'allow', caret: 'initial', scale: 'device' }, readMask), {

@@ -15,9 +15,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { isPlainObject, parse } from '../../src/protocol/schema.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { listAnswerSchema } from '../../src/session/wire.ts'
-import { errorCode } from '../../src/shared/error-code.ts'
 import { browserPath } from '../support/test-browser.ts'
-import { configSource, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { browserGone, configSource, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
 type Command = { code: number | null; stdout: string; stderr: string }
@@ -109,17 +108,6 @@ function retest(project: Project, args: readonly string[], withinMs = commandWit
       resolve({ code, stdout, stderr })
     })
   })
-}
-
-function browserGone(pid: number): boolean {
-  if (isRunning(pid)) return false
-  if (process.platform === 'win32') return true
-  try {
-    process.kill(-pid, 0)
-    return false
-  } catch (error) {
-    return errorCode(error) === 'ESRCH'
-  }
 }
 
 // --- Session secrets across engines (session-secrets) ---

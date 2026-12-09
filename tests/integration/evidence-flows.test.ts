@@ -29,13 +29,14 @@ import { nativeCapturesInside, nativeObservationLoader } from './evidence-native
 import { browserPath } from '../support/test-browser.ts'
 import { ffmpeg, observations, preserveReport, proofRoot, secretAbsent, verifyVideo } from './evidence-support.ts'
 
-// The reference flow of the cross-platform fixture once per web engine: TaskPhone on an iOS 26.5 simulator, the web
-// front end in Chrome, then Firefox, then WebKit, and TaskDesk on this Mac, one test on all three against one fixture
-// service, as tests/integration/reference-flow.test.ts runs it on Chrome. For each engine the same test file runs twice:
-// on a service whose sync works, where it passes, and on one started with `--broken-sync=web:macos`, where the desk sees
-// the phone's task but never the web's change to it, and the test fails at the desk's state check, naming the task.
-// Each run records the engine that drove the web, its product, version and build, and the test checks them. Every run
-// takes the simulator and the desktop, so the file runs only under the heavy-gate lock.
+// The reference flow of the cross-platform fixture with recording on, as tests/integration/reference-flow-engines.test.ts
+// runs it without: TaskPhone on an iOS 26.5 simulator, the web front end on the one engine `RETEST_TEST_ENGINE` names
+// (Chrome by default), and TaskDesk on this Mac, one test on all three against one fixture service. The same test file
+// runs twice: on a service whose sync works, where it passes, and on one started with `--broken-sync=web:macos`, where
+// the desk sees the phone's task but never the web's change to it, and the test fails at the desk's state check, naming
+// the task. Each run checks the engine that drove the web, decodes every app's recording on its own, and finds the
+// password in no run file and no output. Every run takes the simulator and the desktop, so the file runs only under the
+// heavy-gate lock.
 
 
 const unverified = (await nativeSkipReason('ios-simulator')) ?? (await nativeSkipReason('macos'))

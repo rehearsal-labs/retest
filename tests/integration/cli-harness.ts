@@ -793,6 +793,18 @@ export function isRunning(pid: number): boolean {
   }
 }
 
+/** Whether a browser has ended: its main process, and on macOS and Linux every process of the group it leads. */
+export function browserGone(pid: number): boolean {
+  if (isRunning(pid)) return false
+  if (process.platform === 'win32') return true
+  try {
+    process.kill(-pid, 0)
+    return false
+  } catch (error) {
+    return errorCode(error) === 'ESRCH'
+  }
+}
+
 /** Starts `retest inspect` and returns the run result it prints with `--json`. */
 export async function inspectJson(t: TestContext, output: string): Promise<{ exit: Exit; result: RunResult; stderr: string }> {
   const retest = await RetestProcess.start(t, { args: ['inspect', output, '--json'] })

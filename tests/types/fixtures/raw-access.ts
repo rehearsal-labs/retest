@@ -2,8 +2,8 @@ import type { Page as PlaywrightPage } from 'playwright'
 import type { Same } from './support/same.ts'
 import { expect, test, type ElectronPage, type Page } from 'retest'
 
-// page.raw() gives Playwright's own Page, typed with Playwright's own declarations, in a test that asks for raw
-// access with { raw: true }. An Electron page refuses it in its type, as the run refuses it.
+// page.raw() gives Playwright's own Page, typed with Playwright's own declarations, in a test that asks for raw access
+// with { raw: true }. An Electron page refuses it in its type, as the run refuses it.
 export const rawIsPlaywrights: Same<Awaited<ReturnType<Page['raw']>>, PlaywrightPage> = true
 
 test('reads the cart total', { raw: true }, async ({ page }) => {

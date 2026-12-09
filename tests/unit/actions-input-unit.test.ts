@@ -1021,7 +1021,7 @@ describe('pointer options', () => {
     })
   })
 
-  describe('on a touch screen the runner sends a click as a tap (R7, lane C2)', () => {
+  describe('on a touch screen the runner sends a click as a tap (R7)', () => {
     const driver = playwrightCapabilities('chromium', 'linux')
     const instead = 'On a touch screen a click is a tap: give this target a screen with touch false, or leave the option out.'
 

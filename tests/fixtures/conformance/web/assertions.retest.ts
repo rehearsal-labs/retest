@@ -36,7 +36,7 @@ test('text, value and count compare the whole text with spaces read as one, and 
 
 test('regular expressions match text, a value, the address and the title', async ({ page }) => {
   await page.goto('/lookup/states')
-  await expect(page.getByTestId('status')).toHaveText(/^Saved\s+\d tasks$/) // a RegExp meets the text as the page has it, its three spaces included (C-045)
+  await expect(page.getByTestId('status')).toHaveText(/^Saved\s+\d tasks$/) // a RegExp meets the text as the page has it, its three spaces included
   await expect(page.getByTestId('status')).toContainText(/\d tasks/)
   await expect(page.getByTestId('release')).toHaveValue(/^Release \d$/)
   await expect(page).toHaveURL(/\/lookup\/states$/)

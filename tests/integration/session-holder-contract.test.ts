@@ -16,9 +16,8 @@ import { endGroup } from '../../src/driver/playwright/runtime.ts'
 import { isPlainObject, parse } from '../../src/protocol/schema.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { closeAnswerSchema, lastHolderSchema, listAnswerSchema, openAnswerSchema } from '../../src/session/wire.ts'
-import { errorCode } from '../../src/shared/error-code.ts'
 import { awaitPosts, browserPath, byTestId, closeMs, groupExists, openApp, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { answersAt, configSource, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { answersAt, browserGone, configSource, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 
 // Posts to /pressed with a synchronous request, so the server knows the press arrived, then never returns.
 const FREEZE_ON_PRESS = `<!doctype html><button data-testid="freeze" style="width: 200px; height: 60px">Freeze</button><script>
@@ -146,18 +145,6 @@ function refusalOf(command: Command): { refused: unknown; message: unknown } {
   assert.ok(isPlainObject(printed) && printed['ok'] === false && isPlainObject(printed['failure']), command.stdout)
   const failure = printed['failure']
   return { refused: isPlainObject(failure['details']) ? failure['details']['refused'] : undefined, message: failure['message'] }
-}
-
-// Whether a browser has ended: its main process, and on macOS and Linux every process of the group it leads.
-function browserGone(pid: number): boolean {
-  if (isRunning(pid)) return false
-  if (process.platform === 'win32') return true
-  try {
-    process.kill(-pid, 0)
-    return false
-  } catch (error) {
-    return errorCode(error) === 'ESRCH'
-  }
 }
 
 // After the test, whatever this test's holder and browser left running is ended, so a failure leaves nothing behind.

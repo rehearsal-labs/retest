@@ -1,7 +1,7 @@
 import type { Route } from './route.ts'
 import { HTML_TYPE, respondWith } from './route.ts'
 
-// Lane D6's pages: what a test reads of an element and of the page, what it waits for, and where the focus goes. Every
+// Pages for what a test reads of an element and of the page, what it waits for, and where the focus goes. Every
 // element has a test id, and a status line says what the page heard, so a test checks it on the page.
 
 /** The title of the reads page, longer than the 300 code units Retest's records keep, with its end marked. */

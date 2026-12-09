@@ -1,7 +1,8 @@
 import { expect, secret, test, type ElectronPage } from 'retest'
 
-// page.mouse, page.clock and page.request take Playwright's own arguments, and so do the page and locator reads. A secret goes in a request's headers, form or query parameters, and an Electron app's page has
-// none of the three calls. The context's cookies and storage, and the page's local and session storage, take no secret.
+// page.mouse, page.clock and page.request take Playwright's own arguments, and so do the page and locator reads. A
+// secret goes in a request's headers, form or query parameters, and an Electron app's page has none of the three calls.
+// The context's cookies and storage, and the page's local and session storage, take no secret.
 
 test('moves and presses the mouse at points, and turns its wheel', async ({ page }) => {
   await page.mouse.move(10, 20, { steps: 5 })

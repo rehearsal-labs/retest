@@ -773,7 +773,7 @@ export function fakeLauncher(options: FakeOptions = {}): { launch: LaunchBrowser
 }
 
 // The test id a recipe finds by, when it is plain text: the fake page knows its elements by test id, never by a pattern
-// or another attribute (C-004).
+// or another attribute.
 function plainTestId(recipe: LocatorRecipe): string | undefined {
   return recipe.by === 'testId' && typeof recipe.value === 'string' ? recipe.value : undefined
 }

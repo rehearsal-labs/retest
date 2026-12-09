@@ -13,8 +13,7 @@ import { agentVariables } from '../../src/cli/agent-detection.ts'
 import { isPlainObject, parse } from '../../src/protocol/schema.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { closeAnswerSchema, listAnswerSchema } from '../../src/session/wire.ts'
-import { errorCode } from '../../src/shared/error-code.ts'
-import { answersAt, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { answersAt, browserGone, environmentOutsideJob, freePort, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { engineUnderTest } from './engines.ts'
 import { filesHolding, textHolds } from './secret-search.ts'
 
@@ -210,17 +209,6 @@ function answerOf<T>(command: Command, schema: Schema<T>): T {
   const read = parse(schema, printed['answer'])
   assert.ok(read.ok, read.ok ? '' : JSON.stringify(read.issues))
   return read.value
-}
-
-function browserGone(pid: number): boolean {
-  if (isRunning(pid)) return false
-  if (process.platform === 'win32') return true
-  try {
-    process.kill(-pid, 0)
-    return false
-  } catch (error) {
-    return errorCode(error) === 'ESRCH'
-  }
 }
 
 function holderPid(shop: Shop): number | undefined {

@@ -197,22 +197,6 @@ export async function runEngine(t: TestContext, engine: Engine, options: RunEngi
   }
 }
 
-/**
- * Judges a group's kept run again, as `runEngine` judges it after the run, with the task app's counts given by
- * `counterKey`: every case of the group and its run facts but those that ask a live app or server. For reading a kept
- * run folder again, and for showing what a changed record makes a case say.
- *
- * @example await judgeGroupRecord('workflow', ended, new Map([['sign-ups:Ada Lovelace', 1]]), 'chrome')
- */
-export async function judgeGroupRecord(name: GroupName, ended: EndedRun, counts: ReadonlyMap<string, number>, engine: Engine): Promise<CaseReport[]> {
-  const group = groups.find((each) => each.name === name)
-  if (group === undefined) throw new Error(`No conformance group is named ${name}`)
-  const run: GroupRun = { group, ended, baseUrl: '', problems: [], runFacts: new Map(), counts }
-  for (const runCase of runCasesOf(name)) run.runFacts.set(runCase.id, await checkRunFact(runCase.fact, run))
-  const reports = conformanceCases.filter((each) => each.group === name).map((each) => caseReport(each, run, engine))
-  return reports.map((report) => withPremises(report, reports, new Map([[name, run]]), engine))
-}
-
 function notAvailable(engine: Engine, availability: Availability): EngineReport {
   return { engine, availability, browsers: [], groups: [], cases: [] }
 }

@@ -65,7 +65,7 @@ alerts, which its sessions name.
 
 The Playwright driver serves Chromium, Chrome, Edge, Firefox, WebKit and Electron, each with a declaration of its own:
 Firefox lays no page out as a phone does, and WebKit on macOS takes no proxy. The native drivers keep their own waiting
-and matching this round.
+and matching.
 
 ## 4. A run
 

@@ -214,8 +214,8 @@ test('a page reads the same languages, user agent, client hints, window, permiss
   assert.equal(new Set(resultOf(run).browsers?.map((browser) => browser.version)).size, 1, "Playwright's Chromium and the shell are of one release")
   const [full, shellReading] = [served.reports.get('full'), served.reports.get('shell')]
   assert.ok(full !== undefined && shellReading !== undefined, 'both pages reported')
-  // C-146 deletes the code that made the shell read as Chrome: on the Playwright driver the shell keeps Playwright's own
-  // languages, user agent, client hints, permissions and window, so the two are not held to read the same there.
+  // Retest does not make the shell read as Chrome: the shell keeps Playwright's own languages, user agent, client hints,
+  // permissions and window, so the two are not held to read the same.
 })
 
 test('the shell draws text and form controls as Chrome does, so Chrome\'s baseline holds for it', { skip }, async (t) => {
@@ -231,7 +231,7 @@ test('a window the page opens has the same fate on the shell as on Chrome, and o
   const served = await serve(t)
   const root = await project(t, served)
   const run = await runProject(t, root, { timeouts: budgets(), args: ['--grep', '/window/'] })
-  // Retest closes every window with no input of its own behind it, the same on both (decision D48).
+  // Retest closes every window with no input of its own behind it, the same on both.
   const blocked = "The page opened a window without a click, a tap or a key press behind it. A person's browser blocks such a window, so Retest closed it, and no page opened."
   const recorded = /the page opened http:\/\/127\.0\.0\.1:\d+\/opened-unasked without a click, a tap or a key press behind it; Retest closed it/
   for (const app of ['full', 'shell']) {
@@ -244,8 +244,7 @@ test('a window the page opens has the same fate on the shell as on Chrome, and o
     assert.match(browserLog(run, app), recorded, `${app}: the browser's log records the window`)
   }
   const unasked = served.asked.filter((path) => path.startsWith('/opened-unasked'))
-  // D62: on the Playwright driver a blocked window reaches the server once before Retest closes it; on Retest's own
-  // driver it asks for nothing.
+  // A blocked window reaches the server once before Retest closes it.
   assert.deepEqual(unasked, [...new Set(unasked)], 'a blocked window asks the server once at most, on Chrome and on the shell')
   assert.doesNotMatch(browserLog(run, 'shell'), /Retest could not (hold|refuse|let|close)|asked for no document within/, 'Retest held, refused and closed every blocked window in time')
 })

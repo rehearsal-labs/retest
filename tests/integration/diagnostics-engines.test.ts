@@ -4,7 +4,7 @@ import type { ConsoleRecord, DiagnosticKind, DiagnosticLine, DiagnosticRecord, D
 import type { EventBody } from '../../src/protocol/events.ts'
 import type { TestResult } from '../../src/protocol/result.ts'
 import type { FinishedRun } from './cli-harness.ts'
-import type { EngineName, TestEngine } from './engines.ts'
+import type { TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -21,24 +21,13 @@ import { createHumanReporter } from '../../src/reporters/human.ts'
 import { Redactor } from '../../src/runner/redactor.ts'
 import { assertOk, closeMs, goto, observeUntil, openApp, setupMs } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, finishRun, runProject, startRun, testNamed, writeProject } from './cli-harness.ts'
-import { engineUnderTest } from './engines.ts'
+import { engineNamed } from './engines.ts'
 
 // Batched cross-engine diagnostics verification on Firefox and WebKit (Chromium's full suite lives in
 // diagnostics.test.ts). Each engine runs a single batched conformance run (all record kinds, cross-origin travel,
 // two apps at once, quiet page, secret redaction and report rendering), one strict-policy + precedence run, one
 // pooled multi-file + limits run, one SIGINT interruption run, and one shared direct-driver browser test (context
 // isolation, ended silence, closed-page unavailable and browser-gone partial capture).
-
-function engineNamed(name: EngineName): TestEngine {
-  const saved = process.env['RETEST_TEST_ENGINE']
-  process.env['RETEST_TEST_ENGINE'] = name
-  try {
-    return engineUnderTest()
-  } finally {
-    if (saved === undefined) delete process.env['RETEST_TEST_ENGINE']
-    else process.env['RETEST_TEST_ENGINE'] = saved
-  }
-}
 
 const cases: readonly TestEngine[] = [engineNamed('firefox'), engineNamed('webkit')]
 const webAreas: readonly ScopeArea[] = ['top_level_document', 'same_process_frames', 'out_of_process_frames', 'dedicated_workers', 'shared_workers', 'service_workers']

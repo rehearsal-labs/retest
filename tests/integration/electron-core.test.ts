@@ -34,7 +34,7 @@ const unverified =
     : false
 const reachUnverified =
   process.platform === 'linux'
-    ? 'unverified: Electron on Linux is not part of 0.6.0 (C-099), so no Electron app was run'
+    ? 'unverified: Retest refuses every Electron app on Linux, so no Electron app was run'
     : unverified
 const missingBinary = `No Electron binary at ${electronBinary}. Unpack the darwin-arm64 release of Electron ${electronVersion} into its dist folder with ditto -x -k, or set RETEST_TEST_ELECTRON to an Electron binary.`
 const fixtureApp = join(repositoryRoot, 'tests/fixtures/electron')
@@ -468,7 +468,7 @@ test("what the app prints of a typed secret reaches its log as the placeholder, 
   assert.equal(log.includes('The list holds 1 task.'), false)
 })
 
-// Electron reach boundaries (C-094, C-095, C-098).
+// Electron reach boundaries.
 
 const deskMain = `import { app, BrowserWindow } from 'electron'
 import { fileURLToPath } from 'node:url'

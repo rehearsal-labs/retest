@@ -218,7 +218,7 @@ describe('describeLocator', () => {
     for (const recipe of recipes) assert.deepEqual(readBack(describeLocator(recipe)), recipe, JSON.stringify(recipe))
   })
 
-  test("phase D's forms are written as the calls that make them, and read back exactly", () => {
+  test('role options, alt text, titles, XPath, filters, and(), or() and picks are written as the calls that make them, and read back exactly', () => {
     const items = { by: 'role', role: 'listitem' } as const
     const cases: [LocatorRecipe, string][] = [
       [{ by: 'role', role: 'heading', level: 2 }, "getByRole('heading', { level: 2 })"],
@@ -266,14 +266,14 @@ describe('locatorProblem', () => {
       ],
       [{ by: 'testId', value: 'x', within: [{ by: 'role', role: 'list', pick: 0.5 }] }, 'nth() takes a whole number, counted from 0, received 0.5.'],
     ]
-    // R9's refusals of Playwright's text forms carry the rule in their details too (lane C4).
+    // R9's refusals of Playwright's text forms carry the rule in their details too.
     for (const [recipe, message] of cases) assert.deepEqual(locatorProblem(recipe), { class: 'usage', message, ...(message.startsWith('Refused: R9') ? { details: { rule: 'R9' } } : {}) }, JSON.stringify(recipe))
     for (const fine of [{ by: 'css', selector: 'a[href*="x=1"]' }, { by: 'text', text: { pattern: 'x', flags: 'gi' } }, { by: 'role', role: 'button', name: 'Save', exact: false }] as const) {
       assert.equal(locatorProblem(fine), undefined, JSON.stringify(fine))
     }
   })
 
-  test("refuses by name what stays out of Retest, saying raw Playwright access has it, and phase D's forms that are not whole", () => {
+  test("refuses by name what stays out of Retest, saying raw Playwright access has it, and filters, and(), or() and picks that are not whole", () => {
     const items = { by: 'role', role: 'listitem' } as const
     const cases: [LocatorRecipe, string][] = [
       [
@@ -307,7 +307,7 @@ describe('locatorProblem', () => {
         'getByRole() takes exact only with text. A RegExp says itself how it matches, so leave exact out.',
       ],
     ]
-    // R9's refusals of Playwright's text forms carry the rule in their details too (lane C4).
+    // R9's refusals of Playwright's text forms carry the rule in their details too.
     for (const [recipe, message] of cases) assert.deepEqual(locatorProblem(recipe), { class: 'usage', message, ...(message.startsWith('Refused: R9') ? { details: { rule: 'R9' } } : {}) }, JSON.stringify(recipe))
     const fine: LocatorRecipe[] = [
       { by: 'xpath', selector: '//li[@title=">>"]' },
@@ -371,8 +371,8 @@ describe("the forms Retest's own drivers do not find", () => {
   })
 })
 
-// Phase review, finding 1: Playwright's parser reads a selector string as more than CSS in ways 0.5.2's check missed. Each
-// string of the finding is refused by name, and each near miss, plain CSS that only looks like one, goes on as CSS.
+// Playwright's parser reads a selector string as more than CSS in ways a plain CSS check misses. Each such string is
+// refused by name, and each near miss, plain CSS that only looks like one, goes on as CSS.
 describe('a CSS step that Playwright would read as more than CSS', () => {
   test('is refused by name, whatever spelling reaches another engine', () => {
     const refused: [string, RegExp][] = [
@@ -440,8 +440,8 @@ describe('a CSS step that Playwright would read as more than CSS', () => {
     }
   })
 
-  // Second review, finding 1: Playwright's tokenizer decodes escapes inside a name and drops comments before a token, so
-  // each of these reaches its text engine unless Retest reads the CSS as tokens too.
+  // Playwright's tokenizer decodes escapes inside a name and drops comments before a token, so each of these reaches
+  // its text engine unless Retest reads the CSS as tokens too.
   test("Playwright's own pseudo-classes are found as its tokenizer reads them: escaped, after a comment, in any case", () => {
     const refused: [string, string][] = [
       ['li:has\\-text("Saved")', 'has-text'],
@@ -545,7 +545,7 @@ describe('readSelector', () => {
   })
 })
 
-// C-004: a test id read from the attribute the config names, and a pattern.
+// A test id read from the attribute the config names, and a pattern.
 describe('a test id', () => {
   test('takes its attribute only as a plain name, so nothing reaches the selector it goes into', () => {
     for (const name of ['data-testid', 'data-test', 'data-cy', 'data-qa', 'data-test-id', 'testid', 'data_qa']) assert.equal(testIdAttributeProblem(name), undefined, name)
