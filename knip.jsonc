@@ -17,7 +17,6 @@
   "ignore": [
     "tests/support/**/*.retest.ts",
     "tests/types/fixtures/**",
-    "tests/native/**",
     "tests/fixtures/**"
   ],
   "ignoreDependencies": [

@@ -39,7 +39,7 @@ declare module 'retest' {
 
 ## Browser targets
 
-- `chromium({ executablePath?, headless?, viewport?, emulate?, proxy?, ...context })`: runs Playwright's headless shell when headless, or full Chromium when `headless: false` or `--headed` (or `executablePath` when set).
+- `chromium({ executablePath?, headless?, viewport?, emulate?, proxy?, ...context })`: runs Playwright's headless shell when headless, or full Chromium when `headless: false` or `--headed` (or `executablePath` when set). `npx retest install chromium` installs the headless shell, and `npx retest install --headed chromium` adds full Chromium.
 - `chrome({ channel?, headless?, viewport?, emulate?, proxy?, ...context })`: Google Chrome (`stable`, `beta`, `dev`, `canary`).
 - `edge({ channel?, headless?, viewport?, emulate?, proxy?, ...context })`: Microsoft Edge (`stable`, `beta`, `dev`, `canary`).
 - `firefox({ headless?, viewport?, emulate?, proxy?, ...context })` or `{ browser: 'firefox', ... }`: Playwright's Firefox. Refuses `isMobile: true`.

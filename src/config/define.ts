@@ -46,8 +46,8 @@ export function app<const App extends AppConfig>(options: App & NoExtraKeys<App,
 }
 
 /**
- * Chromium: Playwright's own build, which `retest install chromium` installs, whose headless build Playwright picks for
- * a headless run; or the browser at `executablePath`.
+ * Chromium: Playwright's own build, whose headless shell `retest install chromium` installs for a headless run, and
+ * whose full browser `retest install --headed chromium` adds for a shown one; or the browser at `executablePath`.
  *
  * @example chromium({ emulate: 'Pixel 9' })
  * @example chromium({ executablePath: '/opt/chromium/chrome' })

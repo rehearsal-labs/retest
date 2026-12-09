@@ -43,7 +43,7 @@ A selection that matches nothing, or only skipped tests, exits 2.
 
 Configure browser targets in `retest.config.ts`:
 
-- `chromium({ executablePath?, headless?, emulate?, viewport?, proxy? })`: runs Playwright's Chromium, using Playwright's headless shell when headless. With `--headed` or `headless: false`, runs full Playwright Chromium. The headless shell has no PDF viewer, no Widevine and no `window.chrome`. Use `chrome()`, or Chromium with a window, for those tests.
+- `chromium({ executablePath?, headless?, emulate?, viewport?, proxy? })`: runs Playwright's Chromium, using Playwright's headless shell when headless. With `--headed` or `headless: false`, runs full Playwright Chromium, which `npx retest install --headed chromium` installs. The headless shell has no PDF viewer, no Widevine and no `window.chrome`. Use `chrome()`, or Chromium with a window, for those tests.
 - `chrome({ channel?, ... })`: runs installed Google Chrome (`stable`, `beta`, `dev`, `canary`). Only `chrome()` stable is checked in Retest's suite; beta, dev and canary are not yet checked.
 - `edge({ channel?, ... })`: runs installed Microsoft Edge. Only launching the stable channel is checked (where Edge is installed on macOS and Windows); running tests on Edge, Linux and preview channels are not yet checked.
 - `firefox({ ... })` and `webkit({ ... })`: run Playwright's Firefox and WebKit builds on macOS, Linux and Windows.

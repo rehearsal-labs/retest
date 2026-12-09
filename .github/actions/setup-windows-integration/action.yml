@@ -80,7 +80,7 @@ runs:
       shell: bash
       env:
         CARGO_NET_OFFLINE: 'true'
-      run: node dist/cli/main.js install supervisor chromium firefox webkit
+      run: node dist/cli/main.js install --headed supervisor chromium firefox webkit
     - name: Save Playwright browser cache
       if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

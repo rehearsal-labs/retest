@@ -44,7 +44,7 @@ export function configSource(answers: InitAnswers): string {
     ...(start === undefined ? [] : [`      start: { command: ${jsString(start)}, ready: ${jsString(url)} },`]),
   ]
   const imports = [browser, 'defineConfig'].sort()
-  const chromiumNote = browser === 'chromium' ? ["    // chromium() runs Playwright's Chromium, which npx retest install chromium installs, unless you add executablePath."] : []
+  const chromiumNote = browser === 'chromium' ? ["    // chromium() runs Playwright's Chromium headless shell, which npx retest install chromium installs, unless you add executablePath."] : []
   return [
     `import { ${imports.join(', ')} } from '${packageName}'`,
     '',

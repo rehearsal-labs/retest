@@ -7,7 +7,7 @@
       "app": "TaskPhone on the iOS simulator",
       "source": "simulator-display",
       "shows": "TaskPhone signed in as ada, after creating a task: id task-8143c3f6119d, title Proof task 2026-10-05T17-57-56Z, state Open",
-      "madeBy": "tests/native/interaction.ts, run 2026-10-05T17-57-56Z",
+      "madeBy": "tests/native/interaction.ts, a hand-run script since removed, run 2026-10-05T17-57-56Z",
       "original": "~/Library/Caches/retest-proofs/artifacts/interaction/2026-10-05T17-57-56Z/proof-phone-launch1-o34-created-simulator-display.png"
     },
     {
@@ -16,7 +16,7 @@
       "app": "TaskPhone on the iOS simulator",
       "source": "simulator-display",
       "shows": "TaskPhone's sign-in form, empty account and password fields, the keyboard up",
-      "madeBy": "tests/native/interaction.ts, run 2026-10-05T17-57-56Z",
+      "madeBy": "tests/native/interaction.ts, a hand-run script since removed, run 2026-10-05T17-57-56Z",
       "original": "~/Library/Caches/retest-proofs/artifacts/interaction/2026-10-05T17-57-56Z/proof-phone-launch1-o3-keyboard-simulator-display.png"
     },
     {
@@ -34,7 +34,7 @@
       "app": "TaskDesk on macOS",
       "source": "window-crop",
       "shows": "TaskDesk's window with its sign-in form: Account and Password fields, a Sign in button",
-      "madeBy": "tests/native/lifecycle.ts on macOS, run 2026-10-03T19-45-27Z",
+      "madeBy": "tests/native/lifecycle.ts on macOS, a hand-run script since removed, run 2026-10-03T19-45-27Z",
       "original": "~/Library/Caches/retest-proofs/artifacts/lifecycle/2026-10-03T19-45-27Z/proof-desk-launch1-o1-window-crop.png"
     }
   ]

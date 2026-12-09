@@ -61,7 +61,7 @@ runs:
         key: retest-playwright-macos-arm64-${{ hashFiles('package-lock.json') }}
     - name: Install Playwright's browsers
       shell: bash
-      run: node dist/cli/main.js install chromium firefox webkit
+      run: node dist/cli/main.js install --headed chromium firefox webkit
     - name: Save Playwright browser cache
       if: ${{ steps.playwright-cache.outputs.cache-hit != 'true' }}
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

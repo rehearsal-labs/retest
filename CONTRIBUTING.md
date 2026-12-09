@@ -32,7 +32,7 @@ The integration tests launch real browsers and never skip a missing one:
 
 - `RETEST_TEST_BROWSER` is the first browser, or Google Chrome where macOS installs it.
 - `RETEST_TEST_SECOND_BROWSER` is a second, different Chromium build, such as Playwright's Chromium.
-- `RETEST_TEST_HEADLESS_SHELL` is Playwright's headless shell, which a headless `chromium()` target runs, and `RETEST_TEST_PLAYWRIGHT_CHROMIUM` Playwright's Chromium of the same release; the shell's comparison with Chromium runs when both are set. `node dist/cli/main.js install chromium` installs both, and `node scripts/ci/playwright-paths.ts` names them in CI. The Linux image and the macOS and Windows CI set both.
+- `RETEST_TEST_HEADLESS_SHELL` is Playwright's headless shell, which a headless `chromium()` target runs, and `RETEST_TEST_PLAYWRIGHT_CHROMIUM` Playwright's Chromium of the same release; the shell's comparison with Chromium runs when both are set. `node dist/cli/main.js install --headed chromium` installs both, and `node scripts/ci/playwright-paths.ts` names them in CI. The Linux image and the macOS and Windows CI set both.
 - The Firefox and WebKit files run Playwright's Firefox and WebKit, which `node dist/cli/main.js install firefox webkit` installs.
 - On Windows, the integration files also need the supervisor: run `node dist/cli/main.js install supervisor`, or set `RETEST_SUPERVISOR_BINARY` to a build of `crates/supervisor/`.
 - The iOS simulator and macOS files need Xcode, the simulator runtime, Automation Mode and Screen Recording. They put windows on your screen, so leave the desktop alone while they run.

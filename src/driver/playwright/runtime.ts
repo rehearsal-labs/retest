@@ -36,7 +36,7 @@ import { holdChromeSession } from './chrome-capture.ts'
 import { closedReason, connectionEnded, connectionRefused, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal, noteContextOptions } from './runtime-context.ts'
-import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
+import { firefoxPreferences } from './runtime-firefox.ts'
 import { withoutConsole } from './runtime-console.ts'
 import { holdsProfile, launchingInto, makeLaunchFolder, removeAtExit, removeLaunchFolder, removeSingletonFolder, singletonFolder, sweepLaunchFolders } from './runtime-folders.ts'
 import { giveFixedFont, needsFixedFont } from './runtime-fonts.ts'
@@ -217,10 +217,6 @@ export async function startBrowser(options: PlaywrightLaunch, timeoutMs: number,
   try {
     const browser = await type.connect(server.wsEndpoint(), { timeout: budget.commandTimeoutMs })
     const reading = await readBrowser(browser, options.engine, budget)
-    // The page that reading opened and closed set off Firefox's first session save; every later one waits out the run.
-    if (options.engine === 'firefox' && !(await firstSessionSave(child.spawnargs, Math.min(firstSaveWaitMs, budget.remainingMs)))) {
-      note(`Firefox's session store made no first save within ${firstSaveWaitMs} ms of the launch, so a later save could write the addresses of pages a test closed into its profile.`)
-    }
     // A channel's program, and Chromium's, which may be its headless shell, are the ones Playwright found and started.
     const started = options.channel !== undefined || options.engine === 'chromium'
     const executablePath = options.executablePath ?? (started ? child.spawnfile : type.executablePath())
@@ -535,7 +531,7 @@ const processExit = /<process did exit: exitCode=(-?\d+|null), signal=(\w+|null)
 // A browser that is not installed says how to install it, with retest install, which runs the installer of
 // the Playwright release the driver runs, since each release starts the builds of its own. A program named by its path
 // that ended before it answered as a browser is named.
-function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined }, explained?: StartFailureExplanation): string {
+function launchFailure(named: string, error: unknown, timeoutMs: number, launch: { readonly channel?: string | undefined; readonly executablePath?: string | undefined; readonly headless?: boolean }, explained?: StartFailureExplanation): string {
   if (isTimeout(error)) return `${named} did not start on the Playwright driver within ${timeoutMs} ms.`
   if (explained !== undefined) return `${named} did not start on the Playwright driver: ${explained.text}`
   const exited = launch.executablePath === undefined ? null : processExit.exec(error instanceof Error ? error.message : String(error))
@@ -546,7 +542,7 @@ function launchFailure(named: string, error: unknown, timeoutMs: number, launch:
   const missing = /Executable doesn't exist|distribution '[^']+' is not found/.test(playwrightErrorText(error))
   // Playwright ends a missing channel's first line with its own "Failed to launch browser", which the advice replaces.
   const said = missing ? playwrightErrorText(error).replace(/\s*Failed to launch browser\.?$/, '') : playwrightErrorText(error)
-  const install = missing ? ` ${installAdvice(named, launch.channel, process.env['PLAYWRIGHT_BROWSERS_PATH'])}` : ''
+  const install = missing ? ` ${installAdvice(named, launch.channel, process.env['PLAYWRIGHT_BROWSERS_PATH'], launch.headless)}` : ''
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
 }
 
@@ -571,12 +567,13 @@ export function startedChannel(engine: WebEngine, channel: string | undefined, e
  * What to run to install a browser the Playwright driver starts: `retest install`, which runs Playwright's installer, for
  * Playwright's own build of an engine and for the stable releases of Chrome and Edge. Their other channels come from
  * Google's and Microsoft's own downloads. A folder `PLAYWRIGHT_BROWSERS_PATH` names, other than 0, is where Retest
- * looked for Playwright's own build.
+ * looked for Playwright's own build. A shown Chromium is the full browser, which `--headed` installs.
  *
  * @example installAdvice('Firefox', undefined) // 'Install it with npx retest install firefox.'
  */
-export function installAdvice(named: string, channel: string | undefined, browsersPath?: string): string {
+export function installAdvice(named: string, channel: string | undefined, browsersPath?: string, headless: boolean = true): string {
   const looked = browsersPath === undefined || ['', '0'].includes(browsersPath) ? '' : `; Retest looked in ${browsersPath}, the folder PLAYWRIGHT_BROWSERS_PATH names`
+  if (channel === undefined && !headless && named === 'Chromium') return `A shown Chromium is the full browser. Install it with npx retest install --headed chromium${looked}.`
   if (channel === undefined) return `Install it with npx retest install ${named.toLowerCase()}${looked}.`
   if (channel === 'chrome' || channel === 'msedge') return `Install it with npx retest install ${channel}.`
   return `Install it from ${channel.startsWith('msedge') ? "Microsoft's" : "Google's"} own download page; retest install installs the stable release of Chrome and Edge alone.`

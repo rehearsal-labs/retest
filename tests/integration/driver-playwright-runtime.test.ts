@@ -18,7 +18,7 @@ import { launchPlaywright, playwrightExecutable } from '../../src/driver/playwri
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { socketFolders } from '../../src/driver/playwright/raw.ts'
 import { endGroup, groupAlive } from '../../src/driver/playwright/runtime.ts'
-import { firefoxPreferences, firstSessionSave } from '../../src/driver/playwright/runtime-firefox.ts'
+import { firefoxPreferences } from '../../src/driver/playwright/runtime-firefox.ts'
 import { OwnedProcessGroup } from '../../src/shared/process-ownership.ts'
 import { jobSystem } from '../../src/shared/process-supervisor.ts'
 import { heldLaunches, launchesHeldByJob } from '../../src/shared/process-system.ts'
@@ -29,7 +29,7 @@ import { recordingSkip } from './recording-harness.ts'
 // Playwright driver runtime contracts across Chromium, Firefox, and WebKit:
 // 1. Non-destructive runtime suites (navigation 204/download, atomic readPage, screen emulation,
 //    Firefox mobileLayout refusal, WebKit macOS proxy refusal) sharing one browser per engine.
-// 2. Firefox session-store R1 profile contract (firefoxPreferences + firstSessionSave + kill).
+// 2. Firefox session-store R1 profile contract (firefoxPreferences + kill).
 // 3. Browser/content-process loss & freeze contracts (R4).
 // 4. Outright SIGKILL cleanup for recorded runs (all 3 engines), raw runs (Chromium), and Electron.
 
@@ -260,7 +260,7 @@ function profileFilesHolding(profile: string, marker: string): string[] {
   return found
 }
 
-test('firefox: driver preferences, launch first-session save, and kill keep URL markers out of profile files', { timeout: 60_000 }, async (t) => {
+test('firefox: driver preferences and kill keep the address of a page opened after the first session save out of profile files', { timeout: 60_000 }, async (t) => {
   const site = await servePages(t, { '/': '<!doctype html><title>Store</title><p>Store</p>' })
   const { firefox } = await loadPlaywright()
   const server = await firefox.launchServer({ headless: true, firefoxUserPrefs: { ...firefoxPreferences } })
@@ -270,9 +270,10 @@ test('firefox: driver preferences, launch first-session save, and kill keep URL 
   const launchContext = await browser.newContext()
   await launchContext.newPage()
   await launchContext.close()
-  const started = performance.now()
-  assert.ok(await firstSessionSave(server.process().spawnargs, 10_000), "Firefox's session store made its first save")
-  t.diagnostic(`Firefox's first session save came ${Math.round(performance.now() - started)} ms after the launch's page closed`)
+  // Firefox's session store saves once, two seconds after the launch's page; the marker's page opens after that save.
+  const firstSave = join(profile, 'sessionstore-backups', 'recovery.jsonlz4')
+  for (const end = performance.now() + 10_000; !existsSync(firstSave) && performance.now() < end; ) await delay(50)
+  assert.ok(existsSync(firstSave), "Firefox's session store made its one save")
 
   const context = await browser.newContext()
   const opened = await context.newPage()
