@@ -31,6 +31,8 @@ Run as `npx retest <command> [options]`. Before installation, `npx --yes retest 
 - `--ci <name>`: write a CI workflow (`github` writes `.github/workflows/retest.yml`, asking for Node `^24.12`, adding an AppArmor step for Chromium, and naming each `env()` variable from `retest.config.ts` for secrets and judges' credentials as commented `env:` lines, or one example line without a readable config; not yet run on GitHub).
 - `--install` / `--no-install`: run or skip package manager installation.
 - `--no-skill`: skip installing `.agents/skills/retest` and `.claude/skills/retest`.
+- `--mcp <names>`: set up the `retest mcp` server for these agents, with commas between: `claude` (`.mcp.json`), `codex` (`.codex/config.toml`), `grok-build` (`.cursor/mcp.json`) and `antigravity` (`.agents/mcp_config.json`). Run by a coding agent, `init` sets up that agent alone ([Coding agents](../coding-agents.md#set-it-up-with-retest-init)).
+- `--no-mcp`: set up the MCP server for no agent.
 - `--yes`: accept defaults for all prompts without flags.
 
 ## `retest doctor` options
@@ -134,7 +136,7 @@ A dead app server in the same run as an unrelated failed test exits 1, not 2. Fo
 | Variable | Purpose |
 | --- | --- |
 | `CI` | Refuses `test.only` unless `--allow-only` is passed (any value except empty, `0`, `false`) |
-| `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT` | Auto-select compact agent terminal output unless `--reporter` or `--no-agent` is set |
+| `CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `ANTIGRAVITY_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT` | Auto-select compact agent terminal output unless `--reporter` or `--no-agent` is set |
 | `GITHUB_ACTIONS` | Prints a `::error file=...,line=...::...` annotation for each failed check (and `::warning` for an unsteady test) when the reporter is not `jsonl` |
 | `GITHUB_STEP_SUMMARY` | Appends a Markdown run summary table (with `Unsteady` when any test is unsteady and `Setups` when the run has setups) and failed or unsteady test list to this file |
 | `GITHUB_WORKSPACE` | Makes GitHub Actions annotation file paths relative to this folder |

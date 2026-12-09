@@ -17,7 +17,7 @@ npx retest init
 
 - `score` rates how testable a web page is, out of 100, and lists the fixes worth the most points. Given test files, it grades the suite.
 - `verify` runs each passing test again with its last write request failing, then with its last input step skipped, and names every test that still passes. With a `retest.config.ts` it needs neither flag.
-- `init` writes a config, an example test, and the skill that teaches Claude Code, Codex and Cursor to use Retest.
+- `init` writes a config, an example test, the skill that teaches coding agents Retest, and the MCP server entry for Claude Code, Codex, Grok Build and Antigravity CLI.
 
 ## What Retest refuses to pass
 

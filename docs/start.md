@@ -26,6 +26,7 @@ Once your app answers at `http://localhost:3000` (or `start` is set in `retest.c
 - `package.json` updates: adds `test:e2e` and `typecheck:e2e` scripts and dev dependencies (`retest`, `typescript`, `@types/node`).
 - `.gitignore`: adds `.retest/`.
 - Coding-agent skills in `.agents/skills/retest` and `.claude/skills/retest`, updated when they differ from the installed version. Pass `--no-skill` to omit them.
+- The `retest mcp` server in the file each coding agent you pick reads: `.mcp.json` for Claude Code, `.codex/config.toml` for Codex, `.cursor/mcp.json` for Grok Build and `.agents/mcp_config.json` for Antigravity CLI. Other servers in the file stay ([Set it up with `retest init`](coding-agents.md#set-it-up-with-retest-init)).
 - `.github/workflows/retest.yml` when you pass `--ci github`.
 
 `init` asks questions only at an interactive terminal with no coding agent detected. Every answer has a flag:
@@ -35,6 +36,7 @@ npx --yes retest init \
   --app web=http://localhost:3000 \
   --start "npm run dev" \
   --browser chromium \
+  --mcp claude \
   --install
 ```
 
