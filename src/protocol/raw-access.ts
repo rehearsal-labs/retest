@@ -103,16 +103,16 @@ export function rawAccessStamp(): RawAccessRecord {
 export const rawAccessTitle = 'raw Playwright access used'
 
 const lossWords: Readonly<Record<RawAccessLoss, string>> = {
-  R7: "R7's guard let the test's own typing through Playwright reach the page",
-  R8: 'R8 is not enforced for the dialogs, windows and file pickers the test took itself',
-  calls: 'Retest recorded what the page did, not each call the test made through Playwright',
-  secrets: 'the test was typed no secret',
+  R7: "R7's guard lets typing through Playwright reach the page",
+  R8: 'R8 does not cover dialogs, windows and file pickers handled through Playwright',
+  calls: 'Retest records what the page did, not each Playwright call',
+  secrets: 'no secret can be used',
 }
 
 /**
  * What a test that used raw access lost, in one sentence for a report.
  *
- * @example describeRawAccess(rawAccessStamp()) // "R7's guard let the test's own typing through Playwright reach the page; R8 is not enforced for the dialogs, windows and file pickers the test took itself; Retest recorded what the page did, not each call the test made through Playwright; and the test was typed no secret."
+ * @example describeRawAccess(rawAccessStamp()) // "R7's guard lets typing through Playwright reach the page; R8 does not cover dialogs, windows and file pickers handled through Playwright; Retest records what the page did, not each Playwright call; and no secret can be used."
  */
 export function describeRawAccess(record: RawAccessRecord): string {
   const words = record.loses.map((loss) => lossWords[loss])

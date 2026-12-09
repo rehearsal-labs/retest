@@ -245,7 +245,7 @@ describe('the stamp a result carries', () => {
     assert.equal(parse(rawAccessRecordSchema, { loses: ['R9'] }).ok, false)
     assert.equal(
       describeRawAccess(stamp),
-      "R7's guard let the test's own typing through Playwright reach the page; R8 is not enforced for the dialogs, windows and file pickers the test took itself; Retest recorded what the page did, not each call the test made through Playwright; and the test was typed no secret.",
+      "R7's guard lets typing through Playwright reach the page; R8 does not cover dialogs, windows and file pickers handled through Playwright; Retest records what the page did, not each Playwright call; and no secret can be used.",
     )
   })
 
