@@ -4,7 +4,7 @@ import type { LoadedConfig, LoadedTarget, LoadedWebTarget } from '../config/load
 import type { Failure } from '../protocol/failures.ts'
 import type { OpenArgs } from './wire.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { playwrightChannel } from '../runner/browser-pool.ts'
+import { engineOf, playwrightChannel } from '../runner/browser-pool.ts'
 import { listWords } from '../shared/list-words.ts'
 import { refusal } from './wire.ts'
 
@@ -130,12 +130,8 @@ export async function findWebTarget(app: string, target: LoadedWebTarget): Promi
 const engineWords: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
 /** Whether a config target runs in a browser: not an Electron app, and not a native one. */
-export function isWebTarget(target: LoadedTarget): target is LoadedWebTarget {
+function isWebTarget(target: LoadedTarget): target is LoadedWebTarget {
   return !('platform' in target) && target.browser !== 'electron'
-}
-
-function engineOf(target: LoadedWebTarget): WebEngine {
-  return target.browser === 'firefox' || target.browser === 'webkit' ? target.browser : 'chromium'
 }
 
 function targetKey(app: string, target: string): string {

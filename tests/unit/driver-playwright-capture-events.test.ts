@@ -181,11 +181,11 @@ describe('in-process media recording and frame routing', () => {
         writeFileSync(path, `#!/bin/sh\n${before}exec cat > /dev/null\n`, { mode: 0o755 })
         return path
       }
-      const ready: EncoderProbe = { state: 'ready', version: 'stand-in', codec: 'vp9', container: 'webm', encoder: 'libvpx-vp9', encodedInput: ['jpeg'], probeMs: 0 }
+      const ready: EncoderProbe = { state: 'ready', version: 'stand-in', codec: 'vp9', container: 'webm', encoder: 'libvpx-vp9', probeMs: 0 }
       const start = (name: string): StartRecording => ({ recordingId: name, identity: { runId: 'run', attemptId: 'k3v9q0x2mb', testId: 'test', app: 'web', sessionId: 'k3v9q0x2mb:web' }, width: 64, height: 48, fps: 10, output: join(folder, name), deadlineMs: 1000 })
       const ends = new PlaywrightMedia(encoder('ends', ''), ready)
       assert.equal((await ends.record(start('ends'), 1000)).kind, 'started')
-      assert.deepEqual(await ends.close(2000), { code: 0, signal: null, forced: true, bye: { type: 'bye', stopped: 1 } })
+      assert.deepEqual(await ends.close(2000), { code: 0, signal: null, forced: true })
       const holds = new PlaywrightMedia(encoder('holds', `sleep 30 &\necho $! > '${held}'\n`), ready)
       assert.equal((await holds.record(start('holds'), 1000)).kind, 'started')
       while (!existsSync(held)) await delay(10)

@@ -34,7 +34,7 @@ export type CapturedFrame = { readonly identity: RecordIdentity; readonly timest
  * Frames use host arrival time. A target clock is never silently substituted for the run clock. Screencasts bound
  * each read by the previous acknowledgement, or the capture start for the first frame; screenshot loops use the request.
  */
-export type CaptureClockMapping = { readonly timestamp: 'run-arrival'; readonly targetClock: 'not-used'; readonly imageRead: 'request-to-arrival' | 'since-start' | 'previous-delivery-to-arrival' | 'previous-acknowledgement-to-arrival' }
+type CaptureClockMapping = { readonly timestamp: 'run-arrival'; readonly targetClock: 'not-used'; readonly imageRead: 'request-to-arrival' | 'since-start' | 'previous-delivery-to-arrival' | 'previous-acknowledgement-to-arrival' }
 
 /** Whether a source can capture, and how; or why it cannot, in words a report can show. */
 export type CaptureAvailability = { readonly available: true; readonly mode: CaptureMode } | { readonly available: false; readonly reason: string }
@@ -47,7 +47,7 @@ export type CaptureStart = { readonly ok: true; readonly mode: CaptureMode } | {
  * process keeps beside the recording. `capture_failed`: the source asked for captures and the target failed them.
  * `target_lost`: the target stopped answering or went away before capture stopped.
  */
-export type CaptureGapReason = 'capture_failed' | 'target_lost'
+type CaptureGapReason = 'capture_failed' | 'target_lost'
 
 /** A stretch of the run's clock, in whole microseconds, in which capture handed over no frame, and why. */
 export type SourceGap = { readonly fromUs: number; readonly toUs: number; readonly reason: CaptureGapReason }
@@ -103,7 +103,7 @@ export type CaptureStats = {
 }
 
 /** How long captures took, in milliseconds rounded to a tenth: how many, the shortest, the mean and the longest. */
-export type CaptureLatency = { readonly count: number; readonly minMs: number; readonly meanMs: number; readonly maxMs: number }
+type CaptureLatency = { readonly count: number; readonly minMs: number; readonly meanMs: number; readonly maxMs: number }
 
 /**
  * What a session exposes so the media process can record it. One source captures one session, names itself and the
@@ -479,7 +479,7 @@ export type RecordSourceOptions = {
   readonly height: number
   readonly fps: number
   readonly deadlineMs: number
-  readonly limits?: Pick<StartRecording, 'queueFrames' | 'queueBytes' | 'maxGapMs' | 'maxDurationMs' | 'stallMs' | 'keepFrames' | 'frameStoreBytes' | 'encodedFormat'>
+  readonly limits?: Pick<StartRecording, 'queueFrames' | 'queueBytes' | 'maxGapMs' | 'maxDurationMs' | 'stallMs' | 'keepFrames' | 'frameStoreBytes'>
   readonly clock: () => number
   readonly startTimeoutMs: number
   readonly stopTimeoutMs: number
@@ -498,7 +498,7 @@ export type RecordSourceOptions = {
  * to start. `outOfOrder`: earlier than the frame before it. `outOfRange`: later than the recording's longest duration
  * after its first frame. `tooLarge`: more bytes than a frame may have. `empty`: no bytes at all.
  */
-export type RefusedFrames = { identity: number; timestamp: number; clock: number; outOfOrder: number; outOfRange: number; tooLarge: number; empty: number }
+type RefusedFrames = { identity: number; timestamp: number; clock: number; outOfOrder: number; outOfRange: number; tooLarge: number; empty: number }
 
 /**
  * Every frame the source delivered while the recording took frames, and what became of it: `sent` into the pipe to
@@ -508,7 +508,7 @@ export type RefusedFrames = { identity: number; timestamp: number; clock: number
  * `ended.frames.received`. Each frame is sent with a frame id, its place in the order the source delivered it from 1,
  * so a frame id missing from the recording's frame map is a frame counted here.
  */
-export type FrameTally = { delivered: number; sent: number; dropped: number; notSent: number; refused: RefusedFrames }
+type FrameTally = { delivered: number; sent: number; dropped: number; notSent: number; refused: RefusedFrames }
 
 /**
  * Every stretch without frames that reached the recording or was meant to: `reported` by the source; `sent` to the media process as a capture gap; `notSent` because capture had not begun, more were held
@@ -868,15 +868,15 @@ function sameSession(frame: RecordIdentity, source: RecordIdentity): boolean {
   return frame.testId === source.testId && frame.attemptId === source.attemptId && frame.app === source.app && frame.sessionId === source.sessionId
 }
 
-// The recording's identity: the run, and the source's own test, attempt, app and session. The look is per frame.
-function recordingIdentity(runId: string, identity: RecordIdentity): RecordingIdentity {
-  return { runId, attemptId: identity.attemptId, testId: identity.testId, app: identity.app, sessionId: identity.sessionId }
-}
-
 // An id the media process takes in a frame header: one to `MAX_FRAME_ID_CHARACTERS` characters, no control character.
 function protocolId(value: string): boolean {
   const length = [...value].length
   return length >= 1 && length <= MAX_FRAME_ID_CHARACTERS && !/[\u0000-\u001f\u007f-\u009f]/u.test(value)
+}
+
+// The recording's identity: the run, and the source's own test, attempt, app and session. The look is per frame.
+function recordingIdentity(runId: string, identity: RecordIdentity): RecordingIdentity {
+  return { runId, attemptId: identity.attemptId, testId: identity.testId, app: identity.app, sessionId: identity.sessionId }
 }
 
 function emptyTally(): FrameTally {
@@ -909,17 +909,13 @@ function final(report: SourceRecording): SourceRecording {
 }
 
 function frozenEnding(ended: Frozen<Ended>): Frozen<Ended> {
-  const { encoder } = ended
   return Object.freeze({
     ...ended,
     identity: Object.freeze({ ...ended.identity }),
     frames: Object.freeze({ ...ended.frames }),
     gaps: Object.freeze(ended.gaps.map((gap) => Object.freeze({ ...gap }))),
-    queue: Object.freeze({ ...ended.queue }),
-    captureGaps: Object.freeze(ended.captureGaps.map((gap) => Object.freeze({ ...gap }))),
     evidence: Object.freeze({ ...ended.evidence, reasons: Object.freeze([...ended.evidence.reasons]) }),
     frameMap: Object.freeze(ended.frameMap.map((entry) => Object.freeze({ ...entry }))),
-    ...(encoder === undefined ? {} : { encoder: Object.freeze({ ...encoder, stderr: Object.freeze([...encoder.stderr]) }) }),
   })
 }
 

@@ -79,7 +79,7 @@ function browsersFolder(env: Readonly<Record<string, string | undefined>>, coreF
 }
 
 /** How a run of ffmpeg ended, what it wrote to its output, and the lines of its error stream. */
-export type FfmpegRun = { readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly stdout: Buffer; readonly stderr: string; readonly problem?: string }
+type FfmpegRun = { readonly code: number | null; readonly signal: NodeJS.Signals | null; readonly stdout: Buffer; readonly stderr: string; readonly problem?: string }
 
 /**
  * Runs ffmpeg to its end with `input` on its standard input, within `timeoutMs`, after which it is killed. Its
@@ -88,7 +88,7 @@ export type FfmpegRun = { readonly code: number | null; readonly signal: NodeJS.
  *
  * @example await runFfmpeg(path, ['-hide_banner', '-version'], undefined, 5000)
  */
-export function runFfmpeg(path: string, args: readonly string[], input: Uint8Array | undefined, timeoutMs: number): Promise<FfmpegRun> {
+function runFfmpeg(path: string, args: readonly string[], input: Uint8Array | undefined, timeoutMs: number): Promise<FfmpegRun> {
   return new Promise((settle) => {
     const out: Buffer[] = []
     const err: Buffer[] = []
@@ -162,7 +162,7 @@ function lastLines(text: string): string {
 }
 
 /** The highest bit rate of a recording: 600 kbit/s (decision D39). */
-export const recordingBitrate = '600k'
+const recordingBitrate = '600k'
 
 /**
  * The arguments that encode a Matroska stream of JPEG frames on standard input, one frame per tick at `fps`, into VP9

@@ -20,10 +20,10 @@ import { longestMessage, readRequest, refusal, writeReply } from './wire.ts'
 export type Served = { readonly ok: true; readonly closed: Promise<HolderEnding> } | { readonly ok: false; readonly kind: 'lost' } | { readonly ok: false; readonly kind: 'failed'; readonly message: string }
 
 /** How long a caller has to send its call once connected. */
-export const requestWithinMs = 10_000
+const requestWithinMs = 10_000
 
 /** How often an ending holder renews the mark on its record, so a client waits for it for as long as it ends. */
-export const endingMarkEveryMs = 5000
+const endingMarkEveryMs = 5000
 
 // How long a starting holder waits for the holder already at the address to say who it is.
 const helloWithinMs = 5000

@@ -38,7 +38,7 @@ export type PinnedLicense = {
  * A file under a licence of its own that is compiled into an executor: its leading comment, which carries the
  * copyright and the licence grant, is copied beside every build.
  */
-export type HeaderNotice = { readonly from: ExecutorName; readonly path: string; readonly copiedAs: string; readonly spdx: string }
+type HeaderNotice = { readonly from: ExecutorName; readonly path: string; readonly copiedAs: string; readonly spdx: string }
 
 /** One executor as the pin names it, and how it is built. */
 export type ExecutorPin = {
@@ -241,7 +241,7 @@ export type EnsureBuildOptions = {
 }
 
 /** A build that is ready, how it came to be (found in the cache, taken over from an earlier build, or built now), and the tested Xcode it is keyed by. */
-export type EnsuredBuild = { readonly ok: true; readonly build: ExecutorBuild; readonly action: 'reused' | 'adopted' | 'built'; readonly folder: string; readonly toolchain: ToolchainPin }
+type EnsuredBuild = { readonly ok: true; readonly build: ExecutorBuild; readonly action: 'reused' | 'adopted' | 'built'; readonly folder: string; readonly toolchain: ToolchainPin }
 
 /** The answer of `ensureExecutorBuild`: a ready build, or the setup failure that says why there is none. */
 export type EnsureBuildResult = EnsuredBuild | { readonly ok: false; readonly failure: Failure }

@@ -22,7 +22,7 @@ export const wireVersion = 1
 export const longestMessage: number = 4 * 1024 * 1024
 
 /** Every call the wire names. */
-export const callNames = ['hello', 'open', 'close', 'list', 'run', 'end', 'look', 'try'] as const
+const callNames = ['hello', 'open', 'close', 'list', 'run', 'end', 'look', 'try'] as const
 
 export type CallName = (typeof callNames)[number]
 
@@ -99,7 +99,7 @@ export type CallAnswer = { readonly ok: true; readonly answer: unknown } | { rea
 /** What a holder says of itself. `config` is the config it read, null before its first open. */
 export type HolderFacts = { pid: number; startedAt: string; retest: string; project: string; config: string | null; sessions: number }
 
-export type BrowserFacts = { product: string; version: string; processIds: number[] }
+type BrowserFacts = { product: string; version: string; processIds: number[] }
 
 /** How a session ended, as `AgentSession` says it. */
 export type EndingKind = 'ended' | 'held_too_long' | 'caller_silent' | 'stopped' | 'lost' | 'run'
@@ -140,7 +140,7 @@ export type LastHolder =
 export type OpenAnswer = { session: SessionFacts; withheld: string[]; holder: HolderFacts }
 
 /** A session a close ended, and how it ended. */
-export type ClosedSession = { id: string; ending: EndingKind }
+type ClosedSession = { id: string; ending: EndingKind }
 
 /** `close`'s answer: the session and how it ended, what went wrong closing it, and whether the holder now ends. */
 /**
@@ -244,7 +244,7 @@ export type TryAnswer = {
 const engines = ['chromium', 'firefox', 'webkit'] as const
 const endingSchema = s.enum(['ended', 'held_too_long', 'caller_silent', 'stopped', 'lost', 'run'])
 
-export const holderFactsSchema: Schema<HolderFacts> = s.object({
+const holderFactsSchema: Schema<HolderFacts> = s.object({
   pid: s.number({ integer: true, min: 1 }),
   startedAt: s.string(),
   retest: s.string(),
@@ -253,11 +253,11 @@ export const holderFactsSchema: Schema<HolderFacts> = s.object({
   sessions: s.number({ integer: true, min: 0 }),
 })
 
-export const browserFactsSchema: Schema<BrowserFacts> = s.object({ product: s.string(), version: s.string(), processIds: s.array(s.number({ integer: true, min: 0 })) })
+const browserFactsSchema: Schema<BrowserFacts> = s.object({ product: s.string(), version: s.string(), processIds: s.array(s.number({ integer: true, min: 0 })) })
 
 const keptFromSchema: Schema<KeptFrom> = s.object({ runFolder: s.string(), file: s.string(), line: s.number({ integer: true, min: 1 }) })
 
-export const sessionFactsSchema: Schema<SessionFacts> = s.object({
+const sessionFactsSchema: Schema<SessionFacts> = s.object({
   id: s.string(),
   app: s.string(),
   target: s.string(),
@@ -271,7 +271,7 @@ export const sessionFactsSchema: Schema<SessionFacts> = s.object({
   kept: s.optional(keptFromSchema),
 })
 
-export const endedSessionSchema: Schema<EndedSession> = s.object({ id: s.string(), app: s.string(), ending: endingSchema, message: s.optional(s.string()) })
+const endedSessionSchema: Schema<EndedSession> = s.object({ id: s.string(), app: s.string(), ending: endingSchema, message: s.optional(s.string()) })
 
 export const lastHolderSchema: Schema<LastHolder> = s.discriminatedUnion('kind', [
   s.object({ kind: s.literal('died'), pid: s.number({ integer: true, min: 1 }), startedAt: s.string() }),
@@ -492,7 +492,7 @@ export function refusedAs(problem: Failure): string | undefined {
 }
 
 /** Whether a name is one of the wire's calls. */
-export function isCallName(name: string): name is CallName {
+function isCallName(name: string): name is CallName {
   return callNames.some((each) => each === name)
 }
 

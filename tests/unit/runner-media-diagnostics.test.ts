@@ -385,17 +385,17 @@ describe('evidence status and recording records', () => {
   const recordingIdentity = { runId: 'run-1', ...identity }
 
   const started: Started = {
-    type: 'started', recordingId: place.recordingId, identity: recordingIdentity, codec: 'h264', container: 'mp4', encoder: 'libx264', encoderVersion: '9.0.2',
+    recordingId: place.recordingId, identity: recordingIdentity, codec: 'h264', container: 'mp4',
     encoderPid: 4242, path: '/runs/r/artifacts/k3v9q0x2mb/web-1/recording-1.mp4', route: 'decoded', width: 1280, height: 720, fps: 10,
-    queueFrames: 60, queueBytes: 67108864, maxGapMs: 1800000, maxDurationMs: 1800000, stallMs: 10000,
+    maxDurationMs: 1800000,
   }
 
   function ended(overrides: Partial<Ended> = {}): Ended {
     return {
-      type: 'ended', recordingId: place.recordingId, identity: recordingIdentity, status: 'ok', message: 'Wrote the video.', path: started.path,
+      identity: recordingIdentity, status: 'ok', message: 'Wrote the video.', path: started.path,
       frames: { received: 30, shown: 26, superseded: 4, dropped: 0, outOfOrder: 0, outOfRange: 0, undecodable: 0, duplicate: 0, unprocessed: 0, resized: 30 },
-      firstTimestampUs: 80_239, framesBeforeFirst: 0, gaps: [], gapsShortened: 0, endClipped: false, outputFrames: 30, durationUs: 3_000_000, bytesReceived: 1000,
-      bytesToEncoder: 1000, queue: { peakFrames: 2, peakBytes: 2000, saturated: 0 }, captureGaps: [], captureGapsReported: 0, evidence: { status: 'complete', reasons: [] },
+      firstTimestampUs: 80_239, gaps: [], gapsShortened: 0, outputFrames: 30, durationUs: 3_000_000,
+      captureGapsReported: 0, evidence: { status: 'complete', reasons: [] },
       frameMapEntries: 30, frameMapOmitted: 0, frameMap: [], ...overrides,
     }
   }

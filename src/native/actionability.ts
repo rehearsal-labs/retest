@@ -75,7 +75,7 @@ export type ActionTarget = { readonly element: NativeElement; readonly tree: Nat
  * What an element picked from a tree is: the one element; none yet, with why when the picker knows; or a refusal that
  * ends the action at once, as for several matches.
  */
-export type Picked =
+type Picked =
   | { readonly kind: 'found'; readonly element: NativeElement }
   | { readonly kind: 'missing'; readonly emptyStep?: EmptyStep; readonly unverified?: UnverifiedIdentifiers; readonly detail?: string }
   | { readonly kind: 'refused'; readonly failure: Failure }
@@ -355,7 +355,7 @@ type Resolution =
  * is never taken. The executor's count must equal the tree's at each step, or the element is not taken; an element with
  * no plan is refused by name.
  */
-export async function resolveElement(port: NativePort, tree: NativeTree, element: NativeElement, bounds: RequestBounds, signal: AbortSignal): Promise<Resolution> {
+async function resolveElement(port: NativePort, tree: NativeTree, element: NativeElement, bounds: RequestBounds, signal: AbortSignal): Promise<Resolution> {
   const plan = resolutionPlan(tree, element)
   if (plan === undefined) {
     return { kind: 'refused', failure: { class: 'not_actionable', message: `Retest cannot name ${describeElement(element, tree.platform)} to the executor: other elements of its type share its label and none of its ancestors sets it apart. Give it an accessibility identifier.`, details: { check: 'resolved' } } }
@@ -401,7 +401,7 @@ type IdentityCheck = { readonly kind: 'ok' } | { readonly kind: 'refused'; reado
  * Reads the identifier back from the element the executor resolved, when the tree gave it one: on macOS its
  * `identifier`, on iOS its `name`, which must still differ from its `label`.
  */
-export async function readBackIdentity(port: NativePort, element: NativeElement, executorElement: string, bounds: RequestBounds, signal: AbortSignal): Promise<IdentityCheck> {
+async function readBackIdentity(port: NativePort, element: NativeElement, executorElement: string, bounds: RequestBounds, signal: AbortSignal): Promise<IdentityCheck> {
   const expected = identifierOf(element, port.platform)
   if (expected.kind !== 'verified') return { kind: 'ok' }
   const read = await port.elements.elementAttribute(executorElement, port.platform === 'macos' ? 'identifier' : 'name', bounds)
@@ -436,7 +436,7 @@ export function describeFrame(frame: Rect): string {
  *
  * @example describeNativeAction({ verb: 'tap', enabled: true }, "getByTestId('save-task')") // "tap getByTestId('save-task')"
  */
-export function describeNativeAction(needs: ActionNeeds, subject: string): string {
+function describeNativeAction(needs: ActionNeeds, subject: string): string {
   return `${needs.verb} ${subject}`
 }
 

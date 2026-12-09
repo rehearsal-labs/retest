@@ -662,7 +662,7 @@ function definedTimeouts(timeouts: Partial<AgentTimeouts> | undefined): Partial<
  *
  * @example const own = new TeachingRedactor(all); own.learn('password', 'hunter2'); all.redact('hunter2') // '{{password}}'
  */
-export class TeachingRedactor extends Redactor {
+class TeachingRedactor extends Redactor {
   readonly #also: Redactor
 
   constructor(also: Redactor) {

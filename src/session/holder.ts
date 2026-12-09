@@ -54,7 +54,7 @@ import { refusal, startVariable } from './wire.ts'
 export const holderSessionLimit = 4
 
 /** How long a holder that has served no call waits for its first before it ends. */
-export const emptyHolderMs = 10_000
+const emptyHolderMs = 10_000
 
 // What the holder's sessions count against in the session budget, and what they are for.
 const owner = 'door'
@@ -71,7 +71,7 @@ const rememberedEndings = 64
  * nothing: the failure of an open that never opened may name a server's log there, so that folder waits for the next
  * holder of the project to remove it.
  */
-export type HolderDependencies = {
+type HolderDependencies = {
   readonly loadConfig: (path: string) => Promise<ConfigResult>
   readonly fingerprint: (path: string) => Promise<string>
   readonly findTarget: FindTarget

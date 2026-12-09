@@ -12,7 +12,7 @@
  * Where a new frame goes. `first` starts the video. `supersedes`: it falls on the same tick as the frame on screen and
  * replaces it. `advances`: the frame on screen fills `repeat` ticks, then the new frame takes over.
  */
-export type Placement = { readonly kind: 'first' } | { readonly kind: 'supersedes' } | { readonly kind: 'advances'; readonly repeat: number }
+type Placement = { readonly kind: 'first' } | { readonly kind: 'supersedes' } | { readonly kind: 'advances'; readonly repeat: number }
 
 /** Where a frame went, and by how many microseconds the pause before it was shortened, zero when it was not. */
 export type Placed = { readonly placement: Placement; readonly shortenedUs: number }
@@ -84,16 +84,6 @@ export class Timeline {
   /** The length of `frames` ticks in whole microseconds. */
   durationUs(frames: number): number {
     return Math.floor((frames * 1_000_000) / this.#fps)
-  }
-
-  /** The most ticks a recording of `durationUs` can fill: every tick it covers, and the last frame's own. */
-  ticksWithin(durationUs: number): number {
-    return Math.floor((durationUs * this.#fps) / 1_000_000) + 1
-  }
-
-  /** The video time, in whole microseconds, at which tick `tick` starts. */
-  tickStartUs(tick: number): number {
-    return this.durationUs(tick)
   }
 
   #tick(timestampUs: number): number {

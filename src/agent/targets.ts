@@ -77,6 +77,6 @@ export function runtimeIdentity(browser: OwnedBrowser, engine: WebEngine): WebRu
 }
 
 /** Whether a browser is a web runtime, which states its identity. */
-export function isWebRuntime(browser: OwnedBrowser): browser is WebRuntime {
+function isWebRuntime(browser: OwnedBrowser): browser is WebRuntime {
   return 'identity' in browser && isPlainObject(browser.identity) && browser.identity['kind'] === 'web'
 }

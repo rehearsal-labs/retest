@@ -1,7 +1,7 @@
 import type { NativeRuntime, NativeRuntimeIdentity, ResetPolicy } from '../driver/contract.ts'
 import type { FrameFormat } from '../media/protocol.ts'
 import type { Failure, FailureClass } from '../protocol/failures.ts'
-import type { DesktopLock } from './desktop-lock.ts'
+import type { DesktopLock, DesktopLockRefusal } from './desktop-lock.ts'
 import type { ExecutorBuild, NativePinSet } from './executors.ts'
 import type { AppBundle, OperatingSystem, PinnedExecutionIdentity } from './identity.ts'
 import type { NativeTools, RecordedProcess, StartedProcess } from './processes.ts'
@@ -15,7 +15,7 @@ import { Deadline } from '../protocol/deadline.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
 import { windowImageGraceMs } from './capture.ts'
-import { defaultDesktopLock, takeDesktopLock } from './desktop-lock.ts'
+import { defaultDesktopLock, refused as idle, takeDesktopLock } from './desktop-lock.ts'
 import { freePort, isListening, startExecutor, watchExecutor } from './executor-process.ts'
 import { checkXcode, nativePins, refused } from './executors.ts'
 import { appNames, nativeExecutionIdentity, readAppBundle, readMacosVersion, runtimeIdentity } from './identity.ts'
@@ -102,7 +102,7 @@ export class MacosDesktop {
    * macOS runner already runs on this Mac, then starts it on a port of its own, bound to 127.0.0.1. A refusal that
    * comes before the runner was started, with the desktop lock let go again, says it is `idle`.
    */
-  static async start(options: MacosDesktopOptions): Promise<{ readonly ok: true; readonly desktop: MacosDesktop } | DesktopRefusal> {
+  static async start(options: MacosDesktopOptions): Promise<{ readonly ok: true; readonly desktop: MacosDesktop } | DesktopLockRefusal> {
     options = { ...options, tools: { ...options.tools, hiddenVariables: options.hiddenVariables ?? options.tools.hiddenVariables, redact: options.redact ?? options.tools.redact } }
     const pins = options.pins ?? nativePins
     const deadline = new Deadline(options.timeoutMs)
@@ -121,7 +121,7 @@ export class MacosDesktop {
     return started
   }
 
-  static async #start(options: MacosDesktopOptions, pins: NativePinSet, deadline: Deadline): Promise<{ readonly ok: true; readonly desktop: MacosDesktop } | DesktopRefusal> {
+  static async #start(options: MacosDesktopOptions, pins: NativePinSet, deadline: Deadline): Promise<{ readonly ok: true; readonly desktop: MacosDesktop } | DesktopLockRefusal> {
     // Both checks run short tools that hold nothing of the desktop.
     const xcode = await checkXcode(options.tools, pins.toolchain, 'mac2', options.signal)
     if (!xcode.ok) return { ok: false, failure: xcode.failure, idle: true }
@@ -140,7 +140,7 @@ export class MacosDesktop {
     // Whether xcodebuild may have been started; until then a refusal that lets the lock go has left nothing behind.
     let launching = false
     // A start that could not end what it recorded keeps the lock, which names those processes for the next start.
-    const fail = async (failure: Failure, folder?: string, leftRunning: readonly RecordedProcess[] = [], startIdle = false): Promise<DesktopRefusal> => {
+    const fail = async (failure: Failure, folder?: string, leftRunning: readonly RecordedProcess[] = [], startIdle = false): Promise<DesktopLockRefusal> => {
       if (folder !== undefined) await rm(folder, { recursive: true, force: true })
       if (leftRunning.length > 0) return { ok: false, failure }
       process.off('exit', exitHook)
@@ -734,11 +734,4 @@ function failedCapture(message: string, kind: { readonly class?: FailureClass; r
 // A capture whose deadline is reached starts no further command, as each one may run its kill grace past its time.
 function outOfTime(deadline: Deadline, step: string): DriverAnswer<Uint8Array> | undefined {
   return deadline.reached ? failedCapture(`The capture used its ${deadline.budgetMs} ms before ${step}. Retest captured nothing.`, { class: 'timeout' }) : undefined
-}
-
-/** A refusal to start the desktop's runner. `idle` says the start left nothing running and holds no lock. */
-export type DesktopRefusal = { readonly ok: false; readonly failure: Failure; readonly idle?: true }
-
-function idle(message: string): DesktopRefusal {
-  return { ok: false, failure: { class: 'setup_failed', message }, idle: true }
 }

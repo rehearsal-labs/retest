@@ -61,7 +61,7 @@ export type AgentDevicePort = {
 }
 
 /** What closing the in-process daemon left behind, in words; empty when it reported nothing left. */
-export type AgentDeviceShutdown = { readonly ok: true; readonly leftovers: readonly string[] } | { readonly ok: false; readonly problem: string }
+type AgentDeviceShutdown = { readonly ok: true; readonly leftovers: readonly string[] } | { readonly ok: false; readonly problem: string }
 
 /** A daemon of agent-device's running inside this process, and its client. */
 export type AgentDeviceHost = {

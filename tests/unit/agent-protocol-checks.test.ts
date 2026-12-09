@@ -340,7 +340,7 @@ describe('the session extras that stay out of 0.6.0', () => {
   test("C-115: a proxy or emulation on a session's open request is refused by name, and nothing is launched", async (t) => {
     const emulation = 'emulation for an agent session is not in Retest. A session opens on the viewport its request names'
     assert.equal(openProblem(request({ proxy: { server: 'http://proxy.test:3128' } }), targets)?.message, 'The open request: proxy: a proxy for an agent session is not in Retest.')
-    for (const key of ['emulation', 'isMobile', 'hasTouch', 'deviceScaleFactor', 'userAgent', 'locale', 'timezoneId', 'colorScheme']) {
+    for (const key of ['isMobile', 'hasTouch', 'deviceScaleFactor', 'userAgent', 'locale', 'timezoneId', 'colorScheme']) {
       assert.equal(openProblem(request({ [key]: true }), targets)?.message, `The open request: ${key}: ${emulation}.`, key)
     }
     assert.equal(openProblem(request({ colour: 'blue' }), targets)?.message, 'The open request: colour: unknown key.')
@@ -363,7 +363,7 @@ describe('the session extras that stay out of 0.6.0', () => {
       return shoot()
     }
     const oneFrame = 'a frame is one PNG of the page as the driver encoded it'
-    for (const option of ['format', 'quality', 'maxWidth', 'type', 'scale', 'fullPage', 'clip']) {
+    for (const option of ['type', 'scale', 'fullPage', 'clip']) {
       const refused = await answeredFailure(session, 'frame', [{ [option]: 1 }])
       assert.deepEqual(refused, { class: 'unsupported', message: `session.frame({ ${option} }) is not in Retest: ${oneFrame}.`, details: { option } }, option)
     }
@@ -376,24 +376,8 @@ describe('the session extras that stay out of 0.6.0', () => {
     assert.equal(shots, 1)
   })
 
-  test('C-118: downloads in a session are refused by name, at open and as a member, never a TypeError', async (t) => {
-    const instead = 'A test catches a download with page.download().'
-    for (const key of ['downloads', 'acceptDownloads']) {
-      assert.equal(openProblem(request({ [key]: key === 'downloads' ? '/tmp/downloads' : true }), targets)?.message, `The open request: ${key}: a download folder for an agent session is not in Retest. ${instead}`, key)
-    }
-    const { session } = await openSession(t)
-    assert.deepEqual(await answeredFailure(session, 'downloads', []), { class: 'unsupported', message: `session.downloads() is not in Retest. ${instead}`, details: { member: 'session.downloads' } })
-    assert.ok(!Object.keys(session).includes('downloads'))
-  })
-
-  test('C-119: diagnostics() in a session is refused by name and points to the look, never a TypeError', async (t) => {
-    const { session } = await openSession(t)
-    assert.deepEqual(await answeredFailure(session, 'diagnostics', []), {
-      class: 'unsupported',
-      message: "session.diagnostics() is not in Retest. A look through retest session look or retest mcp shows the page's console errors and failed requests.",
-      details: { member: 'session.diagnostics' },
-    })
-    assert.equal(session.state, 'open')
+  test("C-118: acceptDownloads on a session's open request is refused by name", () => {
+    assert.equal(openProblem(request({ acceptDownloads: true }), targets)?.message, 'The open request: acceptDownloads: a download folder for an agent session is not in Retest. A test catches a download with page.download().')
   })
 })
 

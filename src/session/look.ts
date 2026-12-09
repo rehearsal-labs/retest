@@ -23,7 +23,7 @@ import { refusal } from './wire.ts'
 // the look's records and the reason. Every text is redacted with every value the session knows as a secret.
 
 /** The most elements of the page a look lists. */
-export const treeLimit = 60
+const treeLimit = 60
 
 // The most lines a look lists of text and rows and the test ids under them, and the characters it shows of each.
 const textLimit = 40

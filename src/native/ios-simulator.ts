@@ -40,7 +40,7 @@ export type DeviceType = { readonly identifier: string; readonly name: string }
 export type ListedSimulator = { readonly udid: string; readonly name: string; readonly state: string; readonly runtime: string }
 
 /** The iOS target a runtime starts for: the app's simulator build, by absolute path, and the simulator's device type and iOS version. */
-export type IosSimulatorTargetSpec = { readonly appPath: string; readonly device: string; readonly runtime: string }
+type IosSimulatorTargetSpec = { readonly appPath: string; readonly device: string; readonly runtime: string }
 
 /** What starting an iOS simulator runtime needs. */
 export type IosRuntimeOptions = {
@@ -86,7 +86,7 @@ export async function listSimulatorRuntimes(tools: NativeTools, bounds: RequestB
  *
  * @example (await listDeviceTypes(systemTools, { timeoutMs: 30_000 }))
  */
-export async function listDeviceTypes(tools: NativeTools, bounds: RequestBounds): Promise<DeviceType[] | Failure> {
+async function listDeviceTypes(tools: NativeTools, bounds: RequestBounds): Promise<DeviceType[] | Failure> {
   const listed = await simctlJson(tools, ['list', 'devicetypes'], bounds)
   if (!listed.ok) return listed.failure
   const types = isPlainObject(listed.value) ? listed.value['devicetypes'] : undefined

@@ -43,7 +43,6 @@ export type StartRecording = {
   stallMs?: number
   keepFrames?: boolean
   frameStoreBytes?: number
-  encodedFormat?: FrameFormat
 }
 
 /**
@@ -72,19 +71,18 @@ export type FrameSequenceRequest = {
 }
 
 /** How the binary was built: its source revision when the build knew it, the target triple and the profile. */
-export type BuildIdentity = { revision?: string; dirty?: boolean; target: string; profile: string }
+type BuildIdentity = { revision?: string; dirty?: boolean; target: string; profile: string }
 
 /**
  * What the encoder can do. `probing`: the process is still asking it. `ready`: recordings will use `codec` in
- * `container` through `encoder`, and `encodedInput` names the image formats it reads undecoded. `unavailable`: it
- * runs but lacks a complete route, named in `missing`. `failed`: it could not be asked, did not answer as ffmpeg,
- * or was not safe to use.
+ * `container` through `encoder`. `unavailable`: it runs but lacks a complete route. `failed`: it could not be asked,
+ * did not answer as ffmpeg, or was not safe to use.
  */
 export type EncoderProbe =
   | { state: 'probing' }
-  | { state: 'ready'; version: string; codec: 'h264' | 'vp8' | 'vp9'; container: 'mp4' | 'webm'; encoder: 'libx264' | 'libvpx' | 'libvpx-vp9'; encodedInput: FrameFormat[]; probeMs: number }
-  | { state: 'unavailable'; version: string; missing: string; message: string; probeMs: number }
-  | { state: 'failed'; message: string; exit?: EncoderExit; probeMs: number }
+  | { state: 'ready'; version: string; codec: 'h264' | 'vp8' | 'vp9'; container: 'mp4' | 'webm'; encoder: 'libx264' | 'libvpx' | 'libvpx-vp9'; probeMs: number }
+  | { state: 'unavailable'; version: string; message: string; probeMs: number }
+  | { state: 'failed'; message: string; probeMs: number }
 
 /** The recorder's greeting: its version and build, the ffmpeg it records with, and what that ffmpeg can do. */
 export type Hello = { type: 'hello'; protocol: number; version: string; build: BuildIdentity; ffmpeg: string; encoder: EncoderProbe }
@@ -95,31 +93,22 @@ export type Hello = { type: 'hello'; protocol: number; version: string; build: B
  * finished video is copied to `path` with `.copying` added and renamed into place, so a process killed during the
  * copy leaves that file, never a partial video at `path`. If exclusive rename is unavailable, publication uses
  * link-then-unlink; a filesystem supporting neither operation is refused with the partial named. `encoderPid` is the encoder's process id.
- * `route` is `encoded` when frames of `encodedFormat` reach the encoder undecoded, `decoded` when every frame is
+ * `route` is `encoded` when JPEG frames reach the encoder undecoded, `decoded` when every frame is
  * decoded to raw pixels first. `framesPath` is where the kept frames are, when they are kept.
  */
 export type Started = {
-  type: 'started'
   recordingId: string
   identity: RecordingIdentity
   codec: 'h264' | 'vp8' | 'vp9'
   container: 'mp4' | 'webm'
-  encoder: string
-  encoderVersion: string
   encoderPid: number
   path: string
   route: 'decoded' | 'encoded'
-  encodedFormat?: FrameFormat
   framesPath?: string
-  frameStoreBytes?: number
   width: number
   height: number
   fps: number
-  queueFrames: number
-  queueBytes: number
-  maxGapMs: number
   maxDurationMs: number
-  stallMs: number
 }
 
 /**
@@ -150,14 +139,8 @@ export type FrameCounts = {
   resized: number
 }
 
-/** How the encoder process ended, the last lines it printed, and how many lines it printed in all. */
-export type EncoderExit = { exitCode: number | null; signal: number | null; stderr: string[]; lines: number }
-
 /** A pause longer than the recording's maximum gap, shortened in the video by `shortenedByUs`. */
 export type Gap = { captureUs: number; shortenedByUs: number }
-
-/** The deepest the recording's queue was, and how many frames arrived to a full queue and let an older one go. */
-export type QueueStats = { peakFrames: number; peakBytes: number; saturated: number }
 
 /** What a recording's frame became, as `FrameCounts` counts it. */
 export type FrameFate = 'shown' | 'superseded' | 'dropped' | 'out_of_order' | 'out_of_range' | 'undecodable' | 'duplicate' | 'unprocessed'
@@ -192,20 +175,17 @@ export type EvidenceReason =
  * the process. `partial`: a video exists and `reasons` names what it lacks. `unavailable`: there is no video, and
  * `reasons` names why. Superseded frames are not a loss: the frame rate shows one frame per tick.
  */
-export type RecordingEvidence = { status: 'complete' | 'partial' | 'unavailable'; reasons: EvidenceReason[] }
+type RecordingEvidence = { status: 'complete' | 'partial' | 'unavailable'; reasons: EvidenceReason[] }
 
 /**
  * The one message every recording ends with. Video time zero is the capture time `firstTimestampUs`; a frame
  * captured at `t` appears at `t - firstTimestampUs`, less every `shortenedByUs` of the gaps up to it, rounded to
- * the nearest frame. `gaps` lists the first 64 shortened gaps and `gapsShortened` counts them all.
- * `framesBeforeFirst` counts frames received before the first that are not in the video. `frameMap` says where
- * every frame went, by its id, in the order frames arrived, at most 200 000 of them and 64 MiB of JSON;
- * `frameMapOmitted` counts the rest. `captureGaps` lists the first 64 capture gaps the client reported;
- * `captureGapsReported` counts them all. `placedBy` says how the finished file was put at `path`: a hard link, or a copy where the filesystem has none.
+ * the nearest frame. `gaps` lists the first 64 shortened gaps and `gapsShortened` counts them all. `frameMap` says
+ * where every frame went, by its id, in the order frames arrived, at most 200 000 of them and 64 MiB of JSON;
+ * `frameMapOmitted` counts the rest. `captureGapsReported` counts the capture gaps the client reported. `placedBy`
+ * says how the finished file was put at `path`: a hard link, or a copy where the filesystem has none.
  */
 export type Ended = {
-  type: 'ended'
-  recordingId: string
   identity: RecordingIdentity
   status: EndStatus
   message: string
@@ -214,22 +194,15 @@ export type Ended = {
   placedBy?: 'link' | 'copy'
   frames: FrameCounts
   firstTimestampUs?: number
-  framesBeforeFirst: number
   gaps: Gap[]
   gapsShortened: number
-  endClipped: boolean
   outputFrames: number
   durationUs: number
-  bytesReceived: number
-  bytesToEncoder: number
-  queue: QueueStats
-  captureGaps: CaptureGap[]
   captureGapsReported: number
   evidence: RecordingEvidence
   frameMapEntries: number
   frameMapOmitted: number
   frameMap: FrameMapEntry[]
-  encoder?: EncoderExit
   finalizeMs?: number
 }
 
@@ -288,12 +261,8 @@ export type FrameSequenceStatus = 'ok' | 'not_kept' | 'released' | 'busy' | 'sto
  * frame left out by the caps is no sign of what the screen showed.
  */
 export type FrameSequence = {
-  type: 'frames'
-  requestId: string
-  recordingId: string
   status: FrameSequenceStatus
   message?: string
-  recording: 'running' | 'ended'
   fromUs: number
   toUs: number
   storedThroughUs?: number
@@ -322,8 +291,6 @@ export type LeftoverFile = { path: string; kind: 'video_partial' | 'frame_store'
  * uses that output, so nothing was touched. `skipped` names paths that are not regular files, left alone.
  */
 export type Leftovers = {
-  type: 'leftovers'
-  requestId: string
   status: 'ok' | 'in_use' | 'invalid'
   message?: string
   output: string
@@ -331,6 +298,3 @@ export type Leftovers = {
   removed: boolean
   skipped: string[]
 }
-
-/** What the recorder's close says: how many recordings it stopped. */
-export type Bye = { type: 'bye'; stopped: number; repliesDropped?: number }

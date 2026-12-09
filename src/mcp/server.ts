@@ -49,7 +49,7 @@ type Params = Readonly<Record<string, unknown>>
 const ttlMs = 0
 
 /** How long the server waits, as it ends, for the sessions it opened to close. */
-export const closeOnEndWithinMs = 15_000
+const closeOnEndWithinMs = 15_000
 
 const capabilities = { tools: {}, resources: {} }
 

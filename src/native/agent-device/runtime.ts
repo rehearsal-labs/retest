@@ -19,6 +19,7 @@ import { maxTimeout } from '../../protocol/timeouts.ts'
 import { sha256Hex } from '../../shared/sha256.ts'
 import { nativePins } from '../executors.ts'
 import { readAppBundle, runtimeIdentity } from '../identity.ts'
+import { worst } from '../input.ts'
 import { bootSimulator, createSimulator, deleteSimulator, installOnSimulator, resolveSimulatorTarget, shutdownSimulator, simulatorAppProcesses, simulatorScreenshot, sweepOrphanedSimulators } from '../ios-simulator.ts'
 import { childEnvironment, describeCommand, listProcesses, runCommand } from '../processes.ts'
 import { NativeError } from '../session.ts'
@@ -269,7 +270,7 @@ export class AgentDeviceRuntime {
     // An uninstall that says the app was not there changed nothing on the device.
     const removal: InputDispatch = typeof removed.value === 'object' && removed.value !== null && Reflect.get(removed.value, 'wasInstalled') === false ? 'not_sent' : 'sent'
     const answer = await this.#port.call('apps.install', { ...device, session: this.#session, app: this.#bundle.bundleId, appPath: build.appPath }, within())
-    if (answer.status !== 'answered') return failed(`agent-device did not install the APK: ${describeAnswer(answer)}`, worse(removal, inputOf(answer)))
+    if (answer.status !== 'answered') return failed(`agent-device did not install the APK: ${describeAnswer(answer)}`, worst(removal, inputOf(answer)))
     const installed = installedPackage(answer.value)
     if (installed !== this.#bundle.bundleId) return { result: { ok: false, failure: { class: 'setup_failed', message: this.#options.redact(`The APK installed ${installed === undefined ? 'a package agent-device did not name' : installed}, not ${this.#bundle.bundleId}, the package the target names, so Retest launches nothing.`) } }, input: 'sent' }
     this.#stopped = true
@@ -466,7 +467,7 @@ type ListedAndroid = { readonly name: string; readonly serial: string; readonly 
  *
  * @example await findAndroidDevice(host, { serial: 'emulator-5554' }, { timeoutMs: 30_000 })
  */
-export async function findAndroidDevice(host: AgentDeviceHost, wanted: Extract<AgentDeviceTargetConfig, { readonly platform: 'android' }>['device'], bounds: RequestBounds): Promise<{ readonly ok: true; readonly device: ListedAndroid } | { readonly ok: false; readonly problem: string }> {
+async function findAndroidDevice(host: AgentDeviceHost, wanted: Extract<AgentDeviceTargetConfig, { readonly platform: 'android' }>['device'], bounds: RequestBounds): Promise<{ readonly ok: true; readonly device: ListedAndroid } | { readonly ok: false; readonly problem: string }> {
   const answer = await host.port.call('devices.list', { platform: 'android' }, bounds)
   if (answer.status !== 'answered') return { ok: false, problem: `agent-device did not list the Android devices: ${describeAnswer(answer)}` }
   const listed = Array.isArray(answer.value) ? answer.value.flatMap((entry) => readAndroidDevice(entry)) : []
@@ -503,12 +504,6 @@ function readAndroidDevice(entry: unknown): ListedAndroid[] {
 // proves it did not.
 function inputOf(answer: Exclude<AgentDeviceAnswer, { readonly status: 'answered' }>): InputDispatch {
   return answer.status === 'refused' || (answer.status === 'stopped' && answer.dispatched === 'no') ? 'not_sent' : 'unknown'
-}
-
-// The less certain of two steps' inputs, as one request that took both reports it.
-function worse(first: InputDispatch, second: InputDispatch): InputDispatch {
-  if (first === 'unknown' || second === 'unknown') return 'unknown'
-  return first === 'sent' || second === 'sent' ? 'sent' : 'not_sent'
 }
 
 // An APK's bytes, as Node reads them.

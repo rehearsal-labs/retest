@@ -46,7 +46,7 @@ import { timerMs } from '../runner/timer.ts'
 import { checkIdentity, recordedCheck, runPageCheck } from './checks.ts'
 import { readSessionFiles, sessionFilePaths } from './files.ts'
 import { hasElementIdentity } from './identity.ts'
-import { frameOptionsProblem, refuseLeftOutSessionMembers } from './left-out.ts'
+import { frameOptionsProblem } from './left-out.ts'
 import { changedMatches, describeElementRef, elementRecipe, isElementRef, sameMatches, SessionLooks } from './looks.ts'
 import { durableRecipeProblem, keyedRecipeProblem } from './recipes.ts'
 import { hasFrameSource } from '../runner/run-media.ts'
@@ -59,10 +59,10 @@ import { hasFrameSource } from '../runner/run-media.ts'
 // that every call renews: a caller that goes silent for the whole lease loses the session, as a worker that died would.
 
 /** Where an action goes: a durable recipe, or an element a current look listed. */
-export type Locating = { readonly locator: LocatorRecipe; readonly ref?: undefined } | { readonly ref: ElementRef; readonly locator?: undefined }
+type Locating = { readonly locator: LocatorRecipe; readonly ref?: undefined } | { readonly ref: ElementRef; readonly locator?: undefined }
 
 /** Where an action that may go to the page's keyboard or viewport goes, when it names an element. */
-export type Placing = Locating | { readonly locator?: undefined; readonly ref?: undefined }
+type Placing = Locating | { readonly locator?: undefined; readonly ref?: undefined }
 
 /**
  * An action an agent sends: the commands a test's page takes, each with a durable `locator` or a look's `ref` where it
@@ -933,9 +933,6 @@ export class AgentSession {
   }
 }
 
-// C-118 and C-119: a session's downloads() and diagnostics() answer a refusal by name, never a TypeError.
-refuseLeftOutSessionMembers(AgentSession.prototype)
-
 /**
  * Reads an action as an agent sent it, from JSON as much as from code: one of the commands a test's page takes, with a
  * durable `locator` or a look's `ref` where it acts on an element, never both. The rest is read against the page
@@ -995,7 +992,7 @@ function shapedAction(kind: string, rest: Record<string, unknown>): { ok: true; 
  *
  * @example withLocator({ kind: 'click', locator: stand-in }, { by: 'role', role: 'button', pick: 1 }).kind // 'click'
  */
-export function withLocator(command: PageCommand, locator: LocatorRecipe): PageCommand {
+function withLocator(command: PageCommand, locator: LocatorRecipe): PageCommand {
   switch (command.kind) {
     case 'fill':
     case 'click':

@@ -396,7 +396,7 @@ function isMine(path: string, record: DesktopLockRecord): boolean {
   }
 }
 
-// A refusal that holds no lock and started nothing that is still running.
-function refused(message: string): DesktopLockRefusal {
+/** A refusal that holds no lock and started nothing that is still running. */
+export function refused(message: string): DesktopLockRefusal {
   return { ok: false, failure: { class: 'setup_failed', message }, idle: true }
 }

@@ -48,7 +48,7 @@ export const iosSimulatorResetPolicy: NativeResetPolicy = {
  * iOS simulator apps driven through agent-device. The simulator is Retest's as with its own driver: created for the
  * runtime and deleted when it closes. What differs is the runner in it, agent-device's own XCTest runner.
  */
-export const agentDeviceIosResetPolicy: NativeResetPolicy = {
+const agentDeviceIosResetPolicy: NativeResetPolicy = {
   ...iosSimulatorResetPolicy,
   cleared: [
     ...iosSimulatorResetPolicy.cleared.slice(0, 3),
@@ -65,7 +65,7 @@ export const agentDeviceIosResetPolicy: NativeResetPolicy = {
  * removes the app and installs it afresh, and leaves the device as it found it otherwise. What removing the app clears
  * was checked on the Android 15 emulator.
  */
-export const androidResetPolicy: NativeResetPolicy = {
+const androidResetPolicy: NativeResetPolicy = {
   platform: 'android',
   boundary: "One test: before each test Retest removes the app from the emulator or device and installs the APK afresh through agent-device. The tests of one target on one device share agent-device's daemon and session for the run. Retest boots an emulator only when it is not running, keeps it up until the run ends, and shuts down only an emulator it booted.",
   cleared: [

@@ -146,7 +146,7 @@ function platformRefusal(record: NativeCheckRecord, matches: readonly NativeElem
  * the attribute it is read from, or an iOS field's value equals its placeholder, which an empty field and one holding
  * that text both give. Such a check passes in neither direction, and fails naming which.
  */
-export function unjudged(record: NativeCheckRecord, matches: readonly NativeElement[], recipe: LocatorRecipe, platform: NativeKind): Failure | undefined {
+function unjudged(record: NativeCheckRecord, matches: readonly NativeElement[], recipe: LocatorRecipe, platform: NativeKind): Failure | undefined {
   const locator = describeLocator(recipe)
   if (record.matcher === 'toBeHidden' && record.not !== true) {
     const unseen = matches.slice(0, observedItemLimit).find((element) => visibilityReading(element, platform).kind === 'unreported')
