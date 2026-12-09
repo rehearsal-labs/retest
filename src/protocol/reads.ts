@@ -39,7 +39,7 @@ const plainReadMethods = [
 ] as const
 
 /** A read of a locator's elements, by the method a test calls. */
-export type ElementReadMethod = (typeof plainReadMethods)[number] | 'getAttribute'
+type ElementReadMethod = (typeof plainReadMethods)[number] | 'getAttribute'
 
 /** What a test reads of a locator's elements: the method it called, and for `getAttribute` the attribute's name. */
 export type ElementRead = { method: Exclude<ElementReadMethod, 'getAttribute'> } | { method: 'getAttribute'; name: string }
@@ -77,7 +77,7 @@ export const readRequestSchema: Schema<ReadRequest> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('waitForTimeout'), ms: s.number({ integer: true, min: 0 }) }),
 ])
 
-export const readValueSchema: Schema<ReadValue> = s.nullable(s.union([s.string(), s.number(), s.boolean(), elementBoxSchema, s.array(s.string())]))
+const readValueSchema: Schema<ReadValue> = s.nullable(s.union([s.string(), s.number(), s.boolean(), elementBoxSchema, s.array(s.string())]))
 
 export const readAnswerSchema: Schema<ReadAnswer> = s.union([s.object({ ok: s.literal(true), value: readValueSchema }), s.object({ ok: s.literal(false), failure: failureSchema })])
 

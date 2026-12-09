@@ -95,7 +95,6 @@ function matchersOf(matchers: unknown): PlaywrightMatchers {
   })
 }
 
-
 function check(actual: unknown, ...rest: unknown[]): PlaywrightMatchers {
   if (rest.length > 0) throw notYet('expect(value, message)')
   return matchersOf(Reflect.apply(retestExpect, undefined, [unguarded(actual)]))

@@ -12,7 +12,7 @@ import { containCheck, equalCheck, matchCheck, notComparedBy, sameCheck, strictE
 import { expect } from '../../src/index.ts'
 import { observedItemLimit } from '../../src/protocol/commands.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
-import { checkRecordSchema, countCheck, hiddenCheck, locatorCheck, pageCheck, textCheck, textsCheck, valueCheck, visibleCheck } from '../../src/protocol/locator-checks.ts'
+import { checkRecordSchema, countCheck, hiddenCheck, locatorCheck, pageCheck, textsCheck } from '../../src/protocol/locator-checks.ts'
 import { textPatternOf } from '../../src/protocol/locator.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { checkText, normalizeText, quoteText, shorten, textComparison } from '../../src/protocol/text.ts'
@@ -83,7 +83,7 @@ describe('locator and value matchers', () => {
     })
 
     test('toHaveValue compares the whole value exactly, and says when the match is not a field', () => {
-      const check = valueCheck('Release checklist')
+      const check = locatorCheck({ matcher: 'toHaveValue', value: 'Release checklist' })
       assert.equal(check.passes(observationOf(shown('x'), 'Release checklist')), true)
       assert.equal(check.passes(observationOf(shown('x'), ' Release checklist')), false, 'a value keeps its spaces')
       assert.equal(check.mismatch(observationOf(shown('x'), 'Draft'), "getByLabel('Title')"), `getByLabel('Title') has value "Draft", expected "Release checklist".`)
@@ -703,7 +703,7 @@ describe('text comparison, polling backoff and message formatting', () => {
 
     test('a string check meets text that differs only by an invisible character, and a RegExp meets the text as the page has it', () => {
       const shy = observationOf([{ text: '  Re\u00adlease checklist\n', visible: true }])
-      assert.equal(textCheck('Release checklist').passes(shy), true)
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: 'Release checklist' }).passes(shy), true)
       assert.equal(locatorCheck({ matcher: 'toContainText', text: 'lease check' }).passes(shy), true)
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: '^Release checklist$', flags: '' } }).passes(shy), false)
       assert.equal(locatorCheck({ matcher: 'toHaveText', pattern: { pattern: 'Re\u00adlease', flags: '' } }).passes(shy), true)
@@ -724,7 +724,7 @@ describe('text comparison, polling backoff and message formatting', () => {
     const none = observationOf([])
 
     test('toHaveText needs exactly one element whose whole text matches', () => {
-      const check = textCheck('Release checklist')
+      const check = locatorCheck({ matcher: 'toHaveText', text: 'Release checklist' })
       assert.equal(check.passes(one('\n Release   checklist ')), true)
       assert.equal(check.passes(one('Release checklist!')), false)
       assert.equal(check.passes(one('Release')), false, 'no substring match')
@@ -738,11 +738,11 @@ describe('text comparison, polling backoff and message formatting', () => {
     })
 
     test('an empty expected text matches an element with no text', () => {
-      assert.equal(textCheck('').passes(one('  ')), true)
+      assert.equal(locatorCheck({ matcher: 'toHaveText', text: '' }).passes(one('  ')), true)
     })
 
     test('toBeVisible needs exactly one visible element', () => {
-      const check = visibleCheck()
+      const check = locatorCheck({ matcher: 'toBeVisible' })
       assert.equal(check.passes(one('x')), true)
       assert.equal(check.passes(one('x', false)), false)
       assert.equal(check.passes(twice), false)

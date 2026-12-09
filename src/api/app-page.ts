@@ -93,7 +93,6 @@ export class AppPage implements Page<true> {
     this.sessionStorage = pageStorage({ run, app }, 'sessionStorage')
   }
 
-
   // `waitUntil` and `referer` go with the command (C-065); the rest is the action's own options.
   goto(url: string | InboxLink, options?: unknown): Promise<void> {
     const location = this.#run.location()
@@ -183,12 +182,6 @@ export class AppPage implements Page<true> {
   waitForTimeout(timeout: unknown): Promise<void> {
     return waitForTimeout({ run: this.#run, app: this.#app }, timeout)
   }
-
-
-
-
-
-
 
   setDefaultTimeout(timeout: number): void {
     this.#run.setDefaultTime(this.#app, 'all', this.#defaultTime('setDefaultTimeout', timeout))
@@ -721,9 +714,6 @@ export class AppLocator implements Locator<true> {
     const { run, app, recipe } = this.#target
     return run.action(app, { kind: 'scrollIntoView', locator: recipe }, run.location(), options)
   }
-
-
-
 
   tap(options?: unknown): Promise<void> {
     const { recipe } = this.#target

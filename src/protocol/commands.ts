@@ -154,7 +154,7 @@ export type ActionKind = Exclude<PageCommand['kind'], 'observe' | 'observePage' 
 export type NavigationKind = Extract<ActionKind, 'goto' | 'reload' | 'goBack' | 'goForward'>
 
 /** The kinds of command that open a document. */
-export const navigationKinds: readonly NavigationKind[] = ['goto', 'reload', 'goBack', 'goForward']
+const navigationKinds: readonly NavigationKind[] = ['goto', 'reload', 'goBack', 'goForward']
 
 /**
  * Whether a command's kind opens a document, as `goto` does.
@@ -420,7 +420,7 @@ export const observationSchema: Schema<Observation> = s.object({
 
 const pageLookPartSchema: Schema<PageLookPart> = s.enum(['url', 'title'])
 
-export const pageObservationSchema: Schema<PageObservation> = s.object({
+const pageObservationSchema: Schema<PageObservation> = s.object({
   url: s.nullable(s.string()),
   title: s.nullable(s.string()),
   cut: s.optional(s.array(pageLookPartSchema)),

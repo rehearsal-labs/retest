@@ -1,5 +1,5 @@
 import type { AppPage } from './app-page.ts'
-import type { Download, FileChooser } from './page.ts'
+import type { Download, FileChooser, WaitedEvent } from './page.ts'
 import type { TestRun } from './test-run.ts'
 import { failure } from '../protocol/failures.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
@@ -17,9 +17,6 @@ import { misuse } from './misuse.ts'
 // action. The wait is armed in the parent at once and holds no app, so the action that opens what it waits for goes as
 // an ordinary command and is no second command (R2); a wait nothing awaits fails as `not_awaited`. It counts as waited
 // for under R8, as the wrapping forms do. It takes no predicate (R6): the runner hands over the next one the page opens.
-
-/** What `page.waitForEvent()` waits for. */
-export type WaitedEvent = 'dialog' | 'popup' | 'filechooser' | 'download'
 
 const waitedEvents: readonly WaitedEvent[] = ['dialog', 'popup', 'filechooser', 'download']
 

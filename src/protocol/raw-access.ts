@@ -3,7 +3,7 @@ import type { TestStatus } from './events.ts'
 import type { Failure } from './failures.ts'
 import { failureSchema } from './failures.ts'
 import { s, type Schema } from './schema.ts'
-import { ruleRefusal, trustRules } from './rules.ts'
+import { ruleRefusal } from './rules.ts'
 import { isWarned, type TestWarning } from './warnings.ts'
 
 // Raw Playwright access: a test declared with `{ raw: true }` takes Playwright's own page with `page.raw()`. Retest leaves
@@ -26,9 +26,6 @@ export function rawAccessHas<const What extends string>(what: What): RawAccessHa
   return `Raw Playwright access has ${what}: ${rawAccessHowTo}.`
 }
 
-/** The rule a secret in a test with raw access would break, as `details.rule` names it. */
-export const rawSecretRule: 'R1' = trustRules.R1.id
-
 /**
  * The refusal of a secret, an inbox's code or a link that carries a token, in a test with raw Playwright access: such a
  * test holds Playwright's page and can read every field and address, so Retest types and opens none of them there (R1).
@@ -39,7 +36,7 @@ export const rawSecretRule: 'R1' = trustRules.R1.id
 export function rawTestSecret(what: string): Failure {
   const happened = `${what} is refused: this test has raw Playwright access, and a test that holds Playwright's page can read every field and address. Retest types no secret there.`
   const todo = 'Sign in once in test.setup() and start the raw test from that state with { state }. Or type it in a test without { raw: true }.'
-  return ruleRefusal(rawSecretRule, { class: 'usage', happened, todo })
+  return ruleRefusal('R1', { class: 'usage', happened, todo })
 }
 
 /**

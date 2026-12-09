@@ -10,7 +10,7 @@ import type { ScreenshotCheckRecord, ScreenshotLook } from '../protocol/screensh
 import type { Look } from './look-until.ts'
 import { recordedLimit } from '../protocol/aria-snapshot.ts'
 import { elapsedMs } from '../protocol/deadline.ts'
-import { failure, truncateText } from '../protocol/failures.ts'
+import { failure, truncateText, withLocation } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
 import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor, pageCheck } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
@@ -21,7 +21,7 @@ import { lookUntil } from './look-until.ts'
 type LookCommand = Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
 
 /** An assertion as a check writes it, before the runner judges it again on the look it names. */
-export type CheckAssertion = Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>
+type CheckAssertion = Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>
 
 /**
  * One check of an app's page, as the test file's process asks for it: the matcher and its arguments, the element it was
@@ -147,7 +147,7 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
   if (passed) return { assertion: { type: 'assertion.passed', ...fields }, failure: undefined, soft: false }
   // Only the check's own verdict is softened; a page that could not be read stops the test as usual.
   if (stopped !== undefined) return { assertion: { type: 'assertion.failed', ...fields, failure: stopped }, failure: stopped, soft: false }
-  const unmet = withPlace(plan.unmet(last, { attempts, timeoutMs }), location)
+  const unmet = withLocation(plan.unmet(last, { attempts, timeoutMs }), location)
   return { assertion: { type: 'assertion.failed', ...fields, ...(request.soft ? { soft: true as const } : {}), failure: unmet }, failure: unmet, soft: request.soft }
 }
 
@@ -307,10 +307,6 @@ function lookedFor(attempts: number, timeoutMs: number): string {
 
 function noLook(timeoutMs: number): Failure {
   return failure('timeout', `The page answered no look within ${timeoutMs} ms.`)
-}
-
-function withPlace(problem: Failure, location: SourceLocation | undefined): Failure {
-  return location === undefined ? problem : { ...problem, location }
 }
 
 export function nullableText(text: string | null, limit?: number): TruncatedText | null {

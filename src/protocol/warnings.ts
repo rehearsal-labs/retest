@@ -60,7 +60,7 @@ const reasonSentences: Readonly<Record<UncheckedReason, string>> = {
 }
 
 /** What to do about a test that proved nothing. */
-export const mustCheckAdvice = 'Add an expect() on the page for what the person should see at the end.'
+const mustCheckAdvice = 'Add an expect() on the page for what the person should see at the end.'
 
 /** What a report says of the tests that passed with a rule's warning, when those are all the warned tests. */
 export const warnedTestsNote = 'Retest does not accept these tests as proof.'

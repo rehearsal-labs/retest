@@ -29,10 +29,7 @@ import {
   hiddenCheck,
   locatorCheck,
   locatorCheckRecordSchema,
-  textCheck,
   textsCheck,
-  valueCheck,
-  visibleCheck,
 } from '../../src/protocol/locator-checks.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
 import {
@@ -176,12 +173,9 @@ describe('containsAnything and locator checks', () => {
 
   test('locatorCheck builds from each record the check the matcher polls with', () => {
     const pairs: [LocatorCheckRecord, LocatorCheck][] = [
-      [{ matcher: 'toBeVisible' }, visibleCheck()],
       [{ matcher: 'toBeHidden' }, hiddenCheck()],
-      [{ matcher: 'toHaveText', text: 'Saved' }, textCheck('Saved')],
       [{ matcher: 'toHaveText', texts: ['One', 'Two'] }, textsCheck(['One', 'Two'])],
       [{ matcher: 'toHaveCount', count: 2 }, countCheck(2)],
-      [{ matcher: 'toHaveValue', value: 'Ada' }, valueCheck('Ada')],
     ]
     for (const [record, direct] of pairs) {
       const built = locatorCheck(record)

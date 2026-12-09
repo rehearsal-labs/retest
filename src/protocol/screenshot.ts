@@ -12,7 +12,7 @@ import { capitalize } from './text.ts'
 export const defaultScreenshotThreshold = 0.2
 
 /** The longest name a screenshot may have. */
-export const screenshotNameLimit = 100
+const screenshotNameLimit = 100
 
 /**
  * How a check takes its pictures: the first at once, then each after these waits in milliseconds, the last repeating
@@ -350,7 +350,7 @@ export function allowedPixels(record: ScreenshotCheckRecord, total: number): num
  * Why a look did not pass: as a check about one element, `not_found` or `ambiguous`; `setup_failed` for a picture or a
  * baseline that cannot be read, since the check could not be made; else `check_failed`.
  */
-export type ScreenshotUnmet = { class: Extract<FailureClass, 'not_found' | 'ambiguous' | 'check_failed' | 'setup_failed'>; message: string }
+type ScreenshotUnmet = { class: Extract<FailureClass, 'not_found' | 'ambiguous' | 'check_failed' | 'setup_failed'>; message: string }
 
 /** What a screenshot assertion looks for in each look, and how it says what it saw. */
 export type ScreenshotCheck = {

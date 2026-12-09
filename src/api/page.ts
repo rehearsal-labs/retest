@@ -1029,7 +1029,7 @@ export type NativeStepPick = 'first' | 'last' | number
 export type SwipeDirection = 'up' | 'down' | 'left' | 'right'
 
 /** Finders scoped to the owned native tree; identifiers are accessibility identifiers. */
-export interface NativeFinders<Platform extends NativePlatform> {
+interface NativeFinders<Platform extends NativePlatform> {
   getByTestId(id: TestIdValue): NativeLocator<Platform>
   getByRole(role: AriaRole, options?: NativeRoleOptions): NativeLocator<Platform>
   getByLabel(text: string | RegExp, options?: TextOptions): NativeLocator<Platform>

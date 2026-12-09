@@ -20,16 +20,16 @@ export type ForcedColorsMode = (typeof forcedColorsModes)[number]
 export type ServiceWorkerMode = (typeof serviceWorkerModes)[number]
 
 /** Where the page says it is, in degrees, and how sure it is, in metres. */
-export type Geolocation = { readonly latitude: number; readonly longitude: number; readonly accuracy?: number }
+type Geolocation = { readonly latitude: number; readonly longitude: number; readonly accuracy?: number }
 
 /** A screen's size in CSS pixels, as `window.screen` reads it. */
-export type ScreenSize = { readonly width: number; readonly height: number }
+type ScreenSize = { readonly width: number; readonly height: number }
 
 /**
  * HTTP credentials for one origin, as the browser answers a site that asks for a user name and password. `origin` is
  * the one origin they go to, never any other (R1): Retest always gives one.
  */
-export type HttpCredentials = { readonly username: string; readonly password: string; readonly origin: string }
+type HttpCredentials = { readonly username: string; readonly password: string; readonly origin: string }
 
 /**
  * The settings of a page's browser context besides its screen, proxy and saved state, each as Playwright names it. Every

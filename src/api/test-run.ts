@@ -18,7 +18,7 @@ import type { JoinedRaw, PlaywrightPage } from './raw-page.ts'
 import type { RunTime } from './run-time.ts'
 import type { BlockHooks, Hook, RunnableTest, RuntimeContext } from './test-body.ts'
 import { dirname, join } from 'node:path'
-import { describeCommand } from '../protocol/commands.ts'
+import { describeCommand, isNavigationKind } from '../protocol/commands.ts'
 import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
 import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
@@ -150,9 +150,6 @@ export type FixtureBegun = { readonly value: Promise<unknown>; readonly tearDown
 type Sending = { readonly timeoutMs: number; readonly location: SourceLocation | undefined; readonly callTimeoutMs?: number }
 /** The times an app's page gives calls that name none: every call's, and the navigations' own. */
 type DefaultTimes = { readonly all?: number; readonly navigation?: number }
-
-// Commands that open a document, which the navigation budget times; the parent applies the same rule.
-const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward'])
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
@@ -875,7 +872,7 @@ export class TestRun {
       return operation
     }
     this.#lanes.startAction(app, work)
-    const navigation = navigationKinds.has(command.kind)
+    const navigation = isNavigationKind(command.kind)
     const budget = navigation ? this.timeouts.navigation : this.timeouts.action
     const asked = read.timeoutMs ?? this.defaultTime(app, navigation ? 'navigation' : 'action')
     const own = asked === undefined ? {} : { callTimeoutMs: asked }

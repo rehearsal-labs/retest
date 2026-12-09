@@ -136,7 +136,7 @@ export const locatorCheckRecordSchema: Schema<LocatorCheckRecord> = s.union([
   s.object({ matcher: s.literal('toMatchAriaSnapshot'), name: s.string(), not }),
 ])
 
-export const pageCheckRecordSchema: Schema<PageCheckRecord> = s.union([
+const pageCheckRecordSchema: Schema<PageCheckRecord> = s.union([
   s.object({ matcher: s.literal('toHaveURL'), url: s.string(), ignoreCase, not }),
   s.object({ matcher: s.literal('toHaveURL'), pattern: textPatternSchema, ignoreCase, not }),
   s.object({ matcher: s.literal('toHaveURL'), urlPattern: urlPatternPartsSchema, not }),
@@ -916,7 +916,7 @@ function factRule({ matcher, what, expected, ignoreCase, read }: FactRuleOptions
  * each compared whole and exactly, or searched with a `RegExp`; negated, what Retest read shows they do not. More matches
  * than Retest reads cannot pass either way unless one it read differs.
  */
-export function classesCheck(expected: readonly ExpectedText[], negated = false): LocatorCheck {
+function classesCheck(expected: readonly ExpectedText[], negated = false): LocatorCheck {
   const classesIn = (observation: Observation): readonly string[] | undefined => factsOf(observation)?.classes
   const matchesAt = (value: string, wanted: ExpectedText | undefined): boolean => (wanted === undefined ? false : typeof wanted === 'string' ? value === wanted : patternMatches(value, wanted))
   const differsAt = (classes: readonly string[]): number => classes.findIndex((value, index) => !matchesAt(value, expected[index]))
@@ -954,11 +954,6 @@ export function classesCheck(expected: readonly ExpectedText[], negated = false)
       return `Match ${index + 1} of ${locator} has class ${quoteText(classes[index] ?? '')}, expected ${shown}. Compared ${comparison}.`
     },
   }
-}
-
-/** Passes when exactly one element matches and it is visible. */
-export function visibleCheck(): LocatorCheck {
-  return single(visibleRule, false)
 }
 
 /**
@@ -1046,7 +1041,7 @@ function inOrder<Item>(wanted: readonly ExpectedText[], items: readonly Item[], 
  * or, for a `RegExp`, is found in it, hidden matches included; the matches may be more than the texts. Negated, it
  * passes when what Retest read shows they are not. More matches than Retest reads pass only on those it read.
  */
-export function containedTextsCheck(expected: readonly ExpectedText[], negated = false, ignoreCase?: boolean): LocatorCheck {
+function containedTextsCheck(expected: readonly ExpectedText[], negated = false, ignoreCase?: boolean): LocatorCheck {
   const contains = (text: string, want: ExpectedText): boolean =>
     typeof want === 'string' ? caseText(text, ignoreCase).includes(caseText(want, ignoreCase)) : patternMatches(text, patternWithCase(want, ignoreCase))
   const found = (observation: Observation): boolean => inOrder(expected, observation.items.map((item) => item.text), contains)
@@ -1082,16 +1077,6 @@ export function countCheck(count: number, negated = false): LocatorCheck {
     mismatch: (observation, locator) =>
       negated ? `${locator} matched ${elements(observation.count)}, expected any other number.` : `${locator} matched ${elements(observation.count)}, expected ${count}.`,
   }
-}
-
-/** Passes when exactly one element matches and its whole text equals `expected` under `textComparison`. */
-export function textCheck(expected: string): LocatorCheck {
-  return single(textRule(expected, false), false)
-}
-
-/** Passes when exactly one element matches, it is a field, and its value is exactly `expected`. */
-export function valueCheck(expected: string): LocatorCheck {
-  return single(valueRule(expected), false)
 }
 
 function visibleCount(observation: Observation): number {
@@ -1230,7 +1215,7 @@ const caseUnknown = 'Retest cannot read whether a URLPattern ignores case, so it
  *
  * @example urlPatternProblem({ ...anyParts, pathname: '(' }) // "Failed to construct 'URLPattern': …"
  */
-export function urlPatternProblem(parts: UrlPatternParts): string | undefined {
+function urlPatternProblem(parts: UrlPatternParts): string | undefined {
   try {
     new URLPattern(parts)
     return undefined

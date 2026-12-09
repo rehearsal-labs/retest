@@ -37,7 +37,7 @@ export type ObservedRecord = {
  * What a read's look read beyond every look, as its event records it: each text cut to fit, as every text of a look is,
  * the first `observedItemLimit` of every match's text.
  */
-export type ReadRecord = {
+type ReadRecord = {
   attribute?: TruncatedText | null
   textContent?: TruncatedText
   innerText?: TruncatedText | null

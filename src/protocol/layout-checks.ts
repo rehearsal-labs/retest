@@ -123,7 +123,7 @@ export const layoutRecordSchema: Schema<LayoutRecord> = s.object({
 })
 
 /** Why a look did not pass a layout check: as a check about one element, `not_found` or `ambiguous`, else `check_failed`. */
-export type LayoutUnmet = { class: Extract<FailureClass, 'not_found' | 'ambiguous' | 'check_failed'>; message: string }
+type LayoutUnmet = { class: Extract<FailureClass, 'not_found' | 'ambiguous' | 'check_failed'>; message: string }
 
 /** What a layout assertion looks for in each look, and how it says what it saw. */
 export type LayoutCheck = {

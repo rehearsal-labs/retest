@@ -145,7 +145,7 @@ export type RuntimeErrorRecord = DiagnosticIdentity & {
  * A request hop as the page sent it. Each hop of a redirect is a request of its own, with its own `requestId`;
  * `redirectedFrom` names the hop before it. `url` is cleaned, and `urlTruncated` marks one cut to the text limit.
  */
-export type NativeNetworkProvenance = { source?: 'app-network-file'; client?: 'ios' | 'macos' }
+type NativeNetworkProvenance = { source?: 'app-network-file'; client?: 'ios' | 'macos' }
 
 export type NetworkRequestRecord = DiagnosticIdentity & NativeNetworkProvenance & {
   type: 'network.request'
@@ -376,7 +376,7 @@ const networkCounts = {
   bytes: count,
 }
 
-export const consoleCaptureSchema: Schema<ConsoleCapture> = s.discriminatedUnion('state', [
+const consoleCaptureSchema: Schema<ConsoleCapture> = s.discriminatedUnion('state', [
   s.object({ state: s.literal('complete'), ...consoleCounts }),
   s.object({ state: s.literal('partial'), reason: s.string(), ...consoleCounts }),
   s.object({ state: s.literal('unavailable'), reason: s.string() }),
@@ -384,7 +384,7 @@ export const consoleCaptureSchema: Schema<ConsoleCapture> = s.discriminatedUnion
   s.object({ state: s.literal('disabled') }),
 ])
 
-export const networkCaptureSchema: Schema<NetworkCapture> = s.discriminatedUnion('state', [
+const networkCaptureSchema: Schema<NetworkCapture> = s.discriminatedUnion('state', [
   s.object({ state: s.literal('complete'), ...networkCounts }),
   s.object({ state: s.literal('partial'), reason: s.string(), ...networkCounts }),
   s.object({ state: s.literal('unavailable'), reason: s.string() }),

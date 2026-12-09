@@ -146,34 +146,34 @@ type NotInRetest<Option extends 'useInnerText' | 'indeterminate' | 'pseudo' | 's
  * A text matcher's options: `ignoreCase: true` compares in any case, and `false` takes the `i` flag off a `RegExp`.
  * Text is read from the element's text nodes, so Playwright's `useInnerText` is not taken.
  */
-export type TextAssertionOptions = AssertionOptions & { readonly ignoreCase?: boolean | undefined; readonly useInnerText?: NotInRetest<'useInnerText'> }
+type TextAssertionOptions = AssertionOptions & { readonly ignoreCase?: boolean | undefined; readonly useInnerText?: NotInRetest<'useInnerText'> }
 
 /** `toBeVisible`'s options: `visible: false` checks the element is hidden, as `toBeHidden()` does. */
-export type VisibleOptions = AssertionOptions & { readonly visible?: boolean | undefined }
+type VisibleOptions = AssertionOptions & { readonly visible?: boolean | undefined }
 
 /** `toBeChecked`'s options: `checked: false` checks the element is unchecked. */
-export type CheckedOptions = AssertionOptions & { readonly checked?: boolean | undefined; readonly indeterminate?: NotInRetest<'indeterminate'> }
+type CheckedOptions = AssertionOptions & { readonly checked?: boolean | undefined; readonly indeterminate?: NotInRetest<'indeterminate'> }
 
 /** `toBeEnabled`'s options: `enabled: false` checks the element is disabled. */
-export type EnabledOptions = AssertionOptions & { readonly enabled?: boolean | undefined }
+type EnabledOptions = AssertionOptions & { readonly enabled?: boolean | undefined }
 
 /** `toBeEditable`'s options: `editable: false` checks the element is disabled or read only. */
-export type EditableOptions = AssertionOptions & { readonly editable?: boolean | undefined }
+type EditableOptions = AssertionOptions & { readonly editable?: boolean | undefined }
 
 /** `toBeAttached`'s options: `attached: false` checks no element matches. */
-export type AttachedOptions = AssertionOptions & { readonly attached?: boolean | undefined }
+type AttachedOptions = AssertionOptions & { readonly attached?: boolean | undefined }
 
 /** `toBeInViewport`'s options: `ratio`, from 0 to 1, is how much of the element the viewport must show at least. */
-export type ViewportOptions = AssertionOptions & { readonly ratio?: number | undefined }
+type ViewportOptions = AssertionOptions & { readonly ratio?: number | undefined }
 
 /**
  * `toBeMisaligned`'s options: `with` names other elements, a locator or a list of them on the same page, whose matches
  * are compared beside the locator's own.
  */
-export type AlignOptions = AssertionOptions & { readonly with?: Locator | readonly Locator[] | undefined }
+type AlignOptions = AssertionOptions & { readonly with?: Locator | readonly Locator[] | undefined }
 
 /** `toHaveCSS`'s options. Playwright's `pseudo` is not taken. */
-export type CSSOptions = AssertionOptions & { readonly pseudo?: NotInRetest<'pseudo'> }
+type CSSOptions = AssertionOptions & { readonly pseudo?: NotInRetest<'pseudo'> }
 
 /**
  * `toHaveScreenshot`'s options. `threshold` is the colour distance, from 0 to 1, above which a pixel counts as
@@ -292,7 +292,7 @@ export interface LocatorMatchers {
  * Matchers of a web page's element, as they are and after `.not`, each reading a state Playwright's checks read, in a
  * place the page's own scripts cannot reach. They run on the Playwright driver.
  */
-export interface WebLocatorMatchers {
+interface WebLocatorMatchers {
   /**
    * Waits until exactly one element matches and it takes typing: not disabled, and not read only. With
    * `editable: false`, until it is disabled or read only. An element that is neither a field nor editable content
@@ -444,7 +444,7 @@ export interface LocatorAssertions extends LocatorMatchers, WebLocatorMatchers, 
 type NativeRefusals = { readonly [Matcher in keyof WebLocatorMatchers]: RetestTypeError<Misplaced['webOnly']> }
 
 /** A locator's matchers after `.not`. */
-export interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals {
+interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals {
   readonly [misaligned]: RetestTypeError<Misplaced['layout']>
   toBeSelected(options?: AssertionOptions): Promise<void>
   readonly toOverlap: RetestTypeError<Misplaced['layout']>
@@ -454,7 +454,7 @@ export interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
   readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['webOnly']>
 }
-export interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals {
+interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals {
   readonly [misaligned]: RetestTypeError<Misplaced['layout']>
   toBeSelected(options?: AssertionOptions): Promise<void>
   readonly toOverlap: RetestTypeError<Misplaced['layout']>
@@ -534,7 +534,7 @@ export interface NegatedPageAssertions extends PageMatchers {
 }
 
 /** Matchers that compare a value. `Result` is `void` for `expect`, and a promise for `expect.poll`. */
-export interface ValueMatchers<Actual, Result> {
+interface ValueMatchers<Actual, Result> {
   /**
    * Checks that the value is `expected`, compared with `Object.is`. `expected` must have the value's type.
    *
@@ -593,7 +593,7 @@ type NumberMatcher<Actual, Name extends string> = [Actual] extends [number | big
  * The rest of Playwright Test's value matchers, which `expect` checks at once (C-050). A value check is the test's
  * own: it never counts as a check of the page.
  */
-export interface MoreValueMatchers<Actual> {
+interface MoreValueMatchers<Actual> {
   /**
    * Checks that the value equals `expected` deeply and strictly, as Playwright Test's: the same constructor, own keys
    * set to undefined included, the same holes in arrays. Private fields are not seen. The values `toEqual` refuses are
@@ -669,7 +669,7 @@ export interface MoreValueMatchers<Actual> {
 type ValueRefusals = { readonly [Matcher in keyof WebLocatorMatchers]: RetestTypeError<'This matcher is for locators. Use toBe on a value.'> }
 
 /** A value's matchers after `.not`. */
-export interface NegatedValueAssertions<Actual> extends ValueMatchers<Actual, void>, MoreValueMatchers<Actual> {
+interface NegatedValueAssertions<Actual> extends ValueMatchers<Actual, void>, MoreValueMatchers<Actual> {
   readonly not: RetestTypeError<Misplaced['twice']>
 }
 
@@ -724,7 +724,7 @@ export type Assertions<Actual> =
           : ValueAssertions<Actual>
 
 /** The matchers `expect.poll` offers for the value its function returns. */
-export type PollFor<Value> =
+type PollFor<Value> =
   IsAny<Value> extends true
     ? RetestTypeError<'expect.poll() read a value typed any. Give its function a return type.'>
     : [Value] extends [never]

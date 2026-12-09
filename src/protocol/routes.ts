@@ -18,7 +18,7 @@ export type UrlPatternParts = { protocol: string; username: string; password: st
 export type UrlPatternObject = { readonly [Part in keyof UrlPatternParts]: string } & { test(input: string, baseURL?: string): boolean }
 
 /** A `URLPattern` as the wire carries it: its parts, since no object of the test's process crosses. */
-export type UrlPatternRecord = { urlPattern: UrlPatternParts }
+type UrlPatternRecord = { urlPattern: UrlPatternParts }
 
 /**
  * Which requests a route answers: a glob of the address, a regular expression searched for in the address with its own
@@ -135,7 +135,7 @@ export const urlPatternPartsSchema: Schema<UrlPatternParts> = s.object({
 export const routePatternSchema: Schema<RoutePattern> = s.union([s.string(), textPatternSchema, s.object({ urlPattern: urlPatternPartsSchema })])
 const contextScope = s.optional(s.literal('context'))
 
-export const routeAnswerRecordSchema: Schema<RouteAnswerRecord> = s.union([
+const routeAnswerRecordSchema: Schema<RouteAnswerRecord> = s.union([
   s.object({ abort: s.enum(abortReasons) }),
   s.object({
     status: s.optional(s.number({ integer: true })),
@@ -201,7 +201,7 @@ export function routeAnswerProblem(answer: RouteAnswerRecord, call: RouteCall): 
  *
  * @example routeCallOf({ kind: 'removeAll', scope: 'context' }) // 'context.unrouteAll'
  */
-export function routeCallOf(request: RouteRequest): RouteCall {
+function routeCallOf(request: RouteRequest): RouteCall {
   const scope = request.scope ?? 'page'
   switch (request.kind) {
     case 'add':
@@ -253,7 +253,7 @@ export function describeRoutePattern(pattern: RoutePattern): string {
  *
  * @example routeBodyBytes({ body: 'héllo' }) // 6
  */
-export function routeBodyBytes(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): number {
+function routeBodyBytes(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): number {
   if (answer.base64 !== undefined) return Buffer.byteLength(answer.base64, 'base64')
   return Buffer.byteLength(answer.body ?? '', 'utf8')
 }
