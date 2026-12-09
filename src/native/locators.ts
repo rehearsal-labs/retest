@@ -43,6 +43,8 @@ export const nativeRoleTypes: Readonly<Record<NativeKind, Partial<Readonly<Recor
     button: ['Button'],
     cell: ['Cell'],
     gridcell: ['Cell'],
+    // A heading is a named element of any type with the `Header` trait.
+    heading: [],
     img: ['Image'],
     link: ['Link'],
     list: ['Table', 'CollectionView'],
@@ -540,7 +542,8 @@ function findStep(candidates: readonly NativeElement[], step: LocatorStep, platf
     case 'role': {
       const types = nativeRoleTypes[platform][step.role] ?? []
       const name = step.name
-      const typed = (element: NativeElement): boolean => types.includes(element.type) || (step.role === 'heading' && attribute(element, 'heading') === 'true')
+      const header = (element: NativeElement): boolean => nameOf(element, platform) !== '' && attribute(element, 'traits').split(',').some((trait) => trait.trim() === 'Header')
+      const typed = (element: NativeElement): boolean => types.includes(element.type) || (step.role === 'heading' && (attribute(element, 'heading') === 'true' || header(element)))
       return { matches: candidates.filter((element) => typed(element) && (name === undefined || matchesName(nameOf(element, platform), name, step))), unverified: 0 }
     }
     case 'label': {

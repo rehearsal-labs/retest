@@ -1014,6 +1014,10 @@ describe('native locators', () => {
         assert.ok(role === 'text' || nativeRoleTypes[platform][role]?.includes(type), `${platform} ${type} is ${role}`)
       }
     }
+    // A heading comes from a trait or agent-device's mark, not the table: getByRole finds the one the snapshot shows.
+    assert.deepEqual(matched(phone, { by: 'role', role: 'heading' }), ['StaticText:title'], 'the unnamed cell with the trait is no heading')
+    assert.equal(nativeLocatorProblem({ by: 'role', role: 'heading' }, 'android'), undefined)
+    assert.equal(nativeLocatorProblem({ by: 'role', role: 'heading' }, 'macos')?.class, 'unsupported', 'a Mac tree has no heading')
   })
 
   test('an iOS field\'s value equal to its placeholder cannot be told from an empty field; a static text has no value', () => {
