@@ -474,8 +474,7 @@ describe('agent-device snapshot trees and locators', () => {
   })
 
   // toMatchAriaSnapshot through the parent's own check on the benchmark app's recorded Android tree, the saved task's
-  // title a secret's value. Android refuses typing a secret, but a value the app shows is redacted. Not yet checked
-  // against a real emulator or device.
+  // title a secret's value. Android refuses typing a secret, but a value the app shows is redacted.
   test('toMatchAriaSnapshot reads an Android screen, shows a secret the app shows as its name, and fails with the tree it read', async (t) => {
     const typed = 'Release checklist 7'
     let saved: string | undefined

@@ -83,7 +83,7 @@ await expect(phone.getByTestId('service-status')).toMatchAriaSnapshot(`
 | iOS simulator apps, WebDriverAgent | Checked on an iOS 26.5 simulator with Xcode 27.0 (27A266a) and WebDriverAgent 16.13.6 |
 | iOS simulator apps, `agent-device` | Not yet checked on a simulator |
 | macOS apps | Unit-tested against a tree in the shape the Mac driver reads; **not yet checked** on a real Mac app |
-| Android apps | Unit-tested against a recorded tree; **not yet checked** on an emulator or device |
+| Android apps | Checked on an Android 15 emulator through `agent-device` 0.21.36: a baseline written, matched, and a diff once the screen changed |
 
 Each element type shows under one role, a role `getByRole` finds it by:
 
@@ -102,10 +102,11 @@ Each element type shows under one role, a role `getByRole` finds it by:
 | `heading` | a named element with the `Header` trait | none | a named element agent-device marks `heading` |
 | `list` | Table, CollectionView | Table, Outline, CollectionView | CollectionView |
 | `cell` | Cell | Cell | none |
-| `tab`, `tablist` | Tab, TabBar | Tab, TabGroup | none |
+| `tab`, `tablist` | Tab, TabBar | Tab, TabGroup | TabBar, as `tablist` |
 | `alert` | Alert | Alert | none |
 
-- On Android the types are Retest's names for Android's widget classes, such as Button for `android.widget.Button`.
+- On Android the types are Retest's names for Android's widget classes, such as Button for `android.widget.Button` and `android.widget.ImageButton`.
+- On Android the tree holds only the app's own elements. The status bar and any window over the app are left out.
 - An element of any other type shows as `generic` with its name. One with no name is left out, and what it holds shows in its place.
 - A scroll indicator is left out, since it shows where a view is scrolled, not what it holds. On iOS that is an adjustable element that is not an accessibility element, and on macOS a ScrollBar.
 - A field shows its value and a secure field shows `•••`. An iOS field whose value equals its placeholder shows none, since Retest cannot tell the two apart.

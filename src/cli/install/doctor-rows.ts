@@ -66,8 +66,8 @@ export async function checkNativeTarget(request: { readonly app: string; readonl
 
 /**
  * The row `doctor` gives a target that runs through agent-device: whether the release Retest was checked with is
- * installed beside Retest, and whether the app is where `appPath` says. agent-device is loaded and nothing of it is
- * started: no daemon, no device and no runner. An Android target's row says it has not run on a real emulator or device.
+ * installed beside Retest, and whether the app is where `appPath` says. For an iOS target nothing of agent-device is
+ * started. For an Android target its daemon starts to list the devices, and the row says whether the one named is there.
  *
  * @example await checkAgentDeviceTarget({ group: 'phone', subject }, target) // { ok: true, text: 'agent-device 0.21.36 is installed, and the app is there; doctor starts neither' }
  */

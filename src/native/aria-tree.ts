@@ -27,7 +27,7 @@ export const nativeAriaRoles: Readonly<Record<NativeKind, Readonly<Record<string
   },
   android: {
     Button: 'button', CheckBox: 'checkbox', CollectionView: 'list', Image: 'img', RadioButton: 'radio', SecureTextField: 'textbox', Slider: 'slider',
-    StaticText: 'text', Switch: 'switch', TextField: 'textbox', Toggle: 'switch',
+    StaticText: 'text', Switch: 'switch', TabBar: 'tablist', TextField: 'textbox', Toggle: 'switch',
   },
 }
 

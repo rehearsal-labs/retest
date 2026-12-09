@@ -93,7 +93,7 @@ export const nativeRoleTypes: Readonly<Record<NativeKind, Partial<Readonly<Recor
     treeitem: ['OutlineRow'],
   },
   // An Android tree's element types are Retest's names for Android's widget classes, as `androidElementTypes` maps them
-  // when a tree is read through agent-device. Not yet checked against a real emulator or device.
+  // when a tree is read through agent-device. Checked on an Android 15 emulator.
   android: {
     button: ['Button'],
     checkbox: ['CheckBox'],
