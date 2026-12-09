@@ -37,7 +37,7 @@ describe('agent-device doctor checks and screenshot sources', () => {
   const subject = { group: 'phone', subject: "{ platform: 'ios-simulator', driver: 'agent-device' }" }
   const loader = (version: string) => () => Promise.resolve({ module: { startAgentDevice: () => Promise.reject(new Error('doctor starts nothing')) }, version })
 
-  test('doctor names the installed agent-device, the app and on Android the device, or what is missing', async (t) => {
+  test('doctor names the installed agent-device, the app and on Android the device, or what is missing', { skip: process.platform === 'win32' ? 'agent-device is not built for Windows yet' : false }, async (t) => {
     const folder = await mkdtemp(join(tmpdir(), 'retest-doctor-agent-device-'))
     t.after(() => rm(folder, { recursive: true, force: true }))
     const app = join(folder, 'TaskPhone.app')
