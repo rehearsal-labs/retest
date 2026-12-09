@@ -35,6 +35,7 @@ export type SnapshotNode = {
   readonly password?: boolean
   readonly editable?: boolean
   readonly hintShowing?: boolean
+  readonly heading?: boolean
   readonly visibleToUser?: boolean
   readonly covered?: boolean
 }
@@ -88,7 +89,7 @@ function readNode(item: unknown): SnapshotNode | undefined {
     const read = text(get(key))
     return read === undefined ? [] : [[key, read]]
   }))
-  const flags = Object.fromEntries((['enabled', 'selected', 'checked', 'focused', 'password', 'editable', 'hintShowing', 'visibleToUser'] as const).flatMap((key) => {
+  const flags = Object.fromEntries((['enabled', 'selected', 'checked', 'focused', 'password', 'editable', 'hintShowing', 'heading', 'visibleToUser'] as const).flatMap((key) => {
     const read = get(key)
     return typeof read === 'boolean' ? [[key, read]] : []
   }))
@@ -234,6 +235,7 @@ function buildElement(node: SnapshotNode, platform: Exclude<NativeKind, 'macos'>
   flag('selected', node.selected)
   if (platform === 'ios-simulator' && node.selected !== undefined) attributes['traits'] = node.selected ? 'Selected' : ''
   if (platform === 'android') flag('hintShowing', node.hintShowing)
+  if (platform === 'android' && node.heading === true) attributes['heading'] = 'true'
   const visible = visibleOf(node, platform)
   if (visible !== undefined) attributes['visible'] = visible ? 'true' : 'false'
   if (node.rect !== undefined) {

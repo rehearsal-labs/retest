@@ -5,8 +5,8 @@ import { checkedReading, enabledReading, fieldTypes, nameOf, readValue, selected
 
 // `toMatchAriaSnapshot` on a native app: the tree of the one element a look found, written in the lines Playwright's
 // `ariaSnapshot()` writes for a web page, so the web's matcher, diff and baselines take it unchanged. Each element type
-// takes its role from its platform's table below, and a named iOS element with the `Header` trait is a heading. A static text
-// is a line of text, a field shows its value, and a secure field shows `•••`, as a password field does on the web. Any
+// takes its role from its platform's table below. A named iOS element with the `Header` trait is a heading, as is a named
+// Android element agent-device marks `heading`. A static text is a line of text, a field shows its value, and a secure field shows `•••`, as a password field does on the web. Any
 // other type shows as `generic` with its name; one with no name is left out and what it holds shows in its place, as
 // Playwright leaves out a `div`. A scroll indicator is left out. The tree is the session's, already redacted, so a
 // typed secret reads as `{{name}}`.
@@ -54,7 +54,7 @@ function nodesOf(element: NativeElement, platform: NativeKind): (AriaNode | stri
   if (element.type === 'ScrollBar' || (traits.includes('Adjustable') && element.attributes['accessible'] === 'false')) return []
   const name = spaced(nameOf(element, platform))
   // SwiftUI wraps a section's heading in a container with the trait too, which has no name.
-  const role = name !== '' && traits.includes('Header') ? 'heading' : nativeAriaRoles[platform][element.type]
+  const role = name !== '' && (traits.includes('Header') || element.attributes['heading'] === 'true') ? 'heading' : nativeAriaRoles[platform][element.type]
   if (role === 'text') return [spaced(readValue(textReading(element, platform)) ?? '')].filter((text) => text !== '')
   const children = fieldTypes.has(element.type) || element.type === 'Slider' ? [shownValue(element, platform)] : element.children.flatMap((child) => nodesOf(child, platform))
   const held = children.filter((child) => child !== '')

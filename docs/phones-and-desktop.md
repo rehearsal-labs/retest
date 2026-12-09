@@ -99,7 +99,7 @@ Each element type shows under one role, a role `getByRole` finds it by:
 | `radio` | none | RadioButton | RadioButton |
 | `slider` | Slider | Slider | Slider |
 | `img` | Image | Image | Image |
-| `heading` | a named element with the `Header` trait | none | none |
+| `heading` | a named element with the `Header` trait | none | a named element agent-device marks `heading` |
 | `list` | Table, CollectionView | Table, Outline, CollectionView | CollectionView |
 | `cell` | Cell | Cell | none |
 | `tab`, `tablist` | Tab, TabBar | Tab, TabGroup | none |

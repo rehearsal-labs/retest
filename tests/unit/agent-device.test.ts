@@ -552,6 +552,16 @@ describe('agent-device snapshot trees and locators', () => {
       assert.ok(loose.ok && loose.matches.length === 1, platform)
     }
   })
+
+  test('getByRole heading finds the Android node agent-device marks heading, and not a text beside it', () => {
+    const { tree } = buildTree({ nodes: [
+      { index: 0, type: 'android.widget.FrameLayout', rect: { x: 0, y: 0, width: 1080, height: 2400 }, visibleToUser: true, ref: 'e1' },
+      { index: 1, parentIndex: 0, type: 'android.widget.TextView', label: 'Tasks', heading: true, rect: { x: 0, y: 200, width: 1080, height: 80 }, visibleToUser: true, ref: 'e2' },
+      { index: 2, parentIndex: 0, type: 'android.widget.TextView', label: 'Tasks', rect: { x: 0, y: 300, width: 1080, height: 80 }, visibleToUser: true, ref: 'e3' },
+    ], truncated: false }, 'android', keep)
+    const found = locate(tree, { by: 'role', role: 'heading', name: 'Tasks' })
+    assert.deepEqual(found.ok ? found.matches.map((element) => element.attributes['y']) : [], ['200'])
+  })
 })
 
 // The agent-device interaction session against a stand-in for agent-device's client: what Retest sends, once, for each

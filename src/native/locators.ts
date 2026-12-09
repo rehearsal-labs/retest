@@ -98,6 +98,8 @@ export const nativeRoleTypes: Readonly<Record<NativeKind, Partial<Readonly<Recor
     button: ['Button'],
     checkbox: ['CheckBox'],
     combobox: ['PopUpButton'],
+    // A heading is an element of any type that agent-device marks `heading`.
+    heading: [],
     img: ['Image'],
     list: ['CollectionView'],
     progressbar: ['ProgressIndicator'],
@@ -538,7 +540,8 @@ function findStep(candidates: readonly NativeElement[], step: LocatorStep, platf
     case 'role': {
       const types = nativeRoleTypes[platform][step.role] ?? []
       const name = step.name
-      return { matches: candidates.filter((element) => types.includes(element.type) && (name === undefined || matchesName(nameOf(element, platform), name, step))), unverified: 0 }
+      const typed = (element: NativeElement): boolean => types.includes(element.type) || (step.role === 'heading' && attribute(element, 'heading') === 'true')
+      return { matches: candidates.filter((element) => typed(element) && (name === undefined || matchesName(nameOf(element, platform), name, step))), unverified: 0 }
     }
     case 'label': {
       const types = labelledRoles.flatMap((role) => nativeRoleTypes[platform][role] ?? [])
