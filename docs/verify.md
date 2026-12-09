@@ -32,7 +32,7 @@ Each check waits less while a mutant runs: three times the longest wait a check,
 
 `retest verify` runs tests on every target. `skip-action` skips a phone's or a Mac app's input step as it skips a browser's. Retest cannot see the requests a phone or a Mac app sends, so `network-fail` is `not_applicable` there, never an error. An Electron window is a Playwright page, so `network-fail` breaks a request its own page sends; a request the app's main process sends is not seen.
 
-This is checked on an iOS 26.5 simulator through WebDriverAgent. It is not yet checked on Electron, macOS apps, Android or iOS through `agent-device`.
+This is checked on an iOS 26.5 simulator through WebDriverAgent and on an Android 15 emulator. It is not yet checked on Electron, macOS apps or iOS through `agent-device`.
 
 ## Read a survivor
 

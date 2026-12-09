@@ -133,6 +133,7 @@ npx retest doctor
 - Verifies that every `env()` secret variable is set and valid.
 - Verifies that each judge's `env()` credential is set, as a run reads it, and that a `retest/evaluation/ai-sdk` judge's packages are installed. It never shows the value and never calls the model.
 - Checks the installed Xcode for each iOS simulator or macOS target that a pinned executor drives, as a run checks it.
+- Asks `agent-device` whether it lists the emulator or device each Android target names. It boots nothing.
 - Checks pinned build checksums and macOS Screen Recording permission when a macOS app is configured.
 - Checks Playwright's `ffmpeg` when the config records an app.
 

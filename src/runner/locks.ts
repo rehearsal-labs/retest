@@ -56,7 +56,8 @@ type Waiter = {
   readonly request: LockRequest
   readonly arrival: number
   readonly startedAt: number
-  readonly holders: Holders
+  /** Who held what it waits for when it last looked, which its grant names. */
+  holders: Holders
   readonly bound: number | undefined
   readonly settle: (grant: LockGrant) => void
   /** Time already counted against the bound, and since when it is being counted now. */
@@ -153,6 +154,9 @@ export class SharedLocks {
       if (names.every((name) => !this.#held.has(name) && !claimed.has(name))) {
         waiter.settle({ ok: true, lease: this.#take(waiter) })
       } else {
+        // A grant names the test of its run that held what it waited for last, not the one it found when it asked.
+        const now = this.#holdersOf(names, waiter.request.scope)
+        if (now.heldBy.length > 0) waiter.holders = { heldBy: now.heldBy, heldElsewhere: Math.max(now.heldElsewhere, waiter.holders.heldElsewhere) }
         for (const name of names) claimed.add(name)
       }
     }

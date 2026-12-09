@@ -37,7 +37,7 @@ describe('agent-device doctor checks and screenshot sources', () => {
   const subject = { group: 'phone', subject: "{ platform: 'ios-simulator', driver: 'agent-device' }" }
   const loader = (version: string) => () => Promise.resolve({ module: { startAgentDevice: () => Promise.reject(new Error('doctor starts nothing')) }, version })
 
-  test('doctor names the installed agent-device and the app, or what is missing, and starts nothing', async (t) => {
+  test('doctor names the installed agent-device, the app and on Android the device, or what is missing', async (t) => {
     const folder = await mkdtemp(join(tmpdir(), 'retest-doctor-agent-device-'))
     t.after(() => rm(folder, { recursive: true, force: true }))
     const app = join(folder, 'TaskPhone.app')
@@ -48,16 +48,23 @@ describe('agent-device doctor checks and screenshot sources', () => {
     const android: LoadedAgentDeviceTarget = { name: 'android', platform: 'android', appPath: apk, package: 'com.example.tasks', device: { serial: 'emulator-5554' }, driver: 'agent-device' }
     const ready = await checkAgentDeviceTarget(subject, ios, loader(agentDeviceVersion))
     assert.deepEqual(ready, { ...subject, ok: true, text: `agent-device ${agentDeviceVersion} is installed, and the app is there; doctor starts neither` })
-    const androidRow = await checkAgentDeviceTarget(subject, android, loader(agentDeviceVersion))
-    assert.ok(androidRow.ok)
-    assert.match(androidRow.text, /has not run on a real emulator or device yet/)
+    // On Android doctor asks agent-device which devices it lists, and boots none.
+    const listed = [{ platform: 'android', name: 'Pixel_9', kind: 'emulator', booted: true, identifiers: { serial: 'emulator-5554' } }, { platform: 'android', name: 'proof35', kind: 'emulator', booted: false, identifiers: { serial: 'proof35' } }]
+    const lists = () => Promise.resolve({ module: { startAgentDevice: () => Promise.resolve({ client: { devices: { list: () => Promise.resolve(listed) } }, close: () => Promise.resolve({}) }) }, version: agentDeviceVersion })
+    const rows = await Promise.all([{ serial: 'emulator-5554' }, { name: 'proof35' }, { serial: 'emulator-5600' }].map((device) => checkAgentDeviceTarget(subject, { ...android, device }, lists)))
+    assert.deepEqual(rows.map((row) => row.text), [
+      `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists emulator-5554 as running`,
+      `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists proof35 as an emulator a run boots`,
+      'agent-device finds no Android emulator or device with the serial emulator-5600: it lists Pixel_9 (emulator-5554), proof35 (not running).',
+    ])
+    assert.deepEqual(rows.map((row) => row.ok), [true, true, false])
     const other = await checkAgentDeviceTarget(subject, ios, loader('0.20.0'))
     assert.ok(!other.ok)
     assert.match(other.text, /installed agent-device is 0\.20\.0/)
     const missing = await checkAgentDeviceTarget(subject, { ...ios, appPath: join(folder, 'Missing.app') }, loader(agentDeviceVersion))
     assert.ok(!missing.ok && /No app at/.test(missing.text))
     // A native target's row goes to the agent-device row when the target runs through it.
-    const routed = await checkNativeTarget({ app: 'phone', subject: subject.subject, target: android, env: {} }, { loadAgentDevice: loader(agentDeviceVersion) })
+    const routed = await checkNativeTarget({ app: 'phone', subject: subject.subject, target: android, env: {} }, { loadAgentDevice: lists })
     assert.ok(routed.ok && /APK is there/.test(routed.text))
   })
 
@@ -467,8 +474,7 @@ describe('agent-device snapshot trees and locators', () => {
   })
 
   // toMatchAriaSnapshot through the parent's own check on the benchmark app's recorded Android tree, the saved task's
-  // title a secret's value. Android refuses typing a secret, but a value the app shows is redacted. Not yet checked
-  // against a real emulator or device.
+  // title a secret's value. Android refuses typing a secret, but a value the app shows is redacted.
   test('toMatchAriaSnapshot reads an Android screen, shows a secret the app shows as its name, and fails with the tree it read', async (t) => {
     const typed = 'Release checklist 7'
     let saved: string | undefined
@@ -551,6 +557,16 @@ describe('agent-device snapshot trees and locators', () => {
       const loose = locate(tree, { by: 'label', text: 'itl', exact: false })
       assert.ok(loose.ok && loose.matches.length === 1, platform)
     }
+  })
+
+  test('getByRole heading finds the Android node agent-device marks heading, and not a text beside it', () => {
+    const { tree } = buildTree({ nodes: [
+      { index: 0, type: 'android.widget.FrameLayout', rect: { x: 0, y: 0, width: 1080, height: 2400 }, visibleToUser: true, ref: 'e1' },
+      { index: 1, parentIndex: 0, type: 'android.widget.TextView', label: 'Tasks', heading: true, rect: { x: 0, y: 200, width: 1080, height: 80 }, visibleToUser: true, ref: 'e2' },
+      { index: 2, parentIndex: 0, type: 'android.widget.TextView', label: 'Tasks', rect: { x: 0, y: 300, width: 1080, height: 80 }, visibleToUser: true, ref: 'e3' },
+    ], truncated: false }, 'android', keep)
+    const found = locate(tree, { by: 'role', role: 'heading', name: 'Tasks' })
+    assert.deepEqual(found.ok ? found.matches.map((element) => element.attributes['y']) : [], ['200'])
   })
 })
 
@@ -659,6 +675,48 @@ describe('agent-device interaction sessions', () => {
     assert.ok(device.sent('capture.snapshot').length >= 2)
     assert.deepEqual(session.inputs.map((record) => [record.kind, record.input]), [['tap', 'sent']])
     assert.deepEqual(session.unknownOutcomes, [])
+  })
+
+  test("on Android only the app's own nodes are searched: the status bar is left out, and a window over the app is named when nothing matches", async () => {
+    const app = 'dev.retest.tasks'
+    const clock: SnapshotNode = { index: 0, type: 'android.widget.TextView', label: '3:21', bundleId: 'com.android.systemui', systemBar: 'status', rect: { x: 47, y: 47, width: 104, height: 43 }, enabled: true, visibleToUser: true, ref: 'e1' }
+    const add: SnapshotNode = { index: 1, type: 'android.widget.Button', label: 'ADD TASK', bundleId: app, rect: { x: 0, y: 594, width: 237, height: 126 }, enabled: true, visibleToUser: true, ref: 'e2' }
+    const device = new StandIn([clock, add])
+    device.app = app
+    const { session } = await opened(device, { platform: 'android', device: { platform: 'android', serial: 'emulator-5554' }, bundleId: app })
+    const onClock = await session.dispatch({ kind: 'tap', locator: { by: 'text', text: '3:21' } }, 300)
+    const missed = onClock.result.ok ? '' : onClock.result.failure.message
+    assert.ok(missed.startsWith("Could not tap getByText('3:21'): no element matched within 300 ms.") && !missed.includes('window'), missed)
+    assert.ok((await session.dispatch({ kind: 'tap', locator: { by: 'role', role: 'button', name: 'ADD TASK' } }, 5000)).result.ok)
+    device.screen = [clock, { index: 2, type: 'android.widget.FrameLayout', bundleId: 'com.android.systemui', rect: { x: 0, y: 0, width: 1080, height: 2400 }, enabled: true, visibleToUser: true, ref: 'e3' }]
+    const covered = await session.dispatch({ kind: 'tap', locator: { by: 'role', role: 'button', name: 'ADD TASK' } }, 300)
+    const named = covered.result.ok ? '' : covered.result.failure.message
+    assert.ok(named.endsWith(" A window of com.android.systemui is over the app, and Retest searches only the app's own elements."), named)
+  })
+
+  test('on Android a tap waits while the app is still sliding onto the display, and presses only once it has settled', async () => {
+    const app = 'dev.retest.tasks'
+    const at = (x: number): SnapshotNode[] => [
+      { index: 0, type: 'android.widget.FrameLayout', bundleId: app, rect: { x, y: 0, width: 1080, height: 2400 }, visibleToUser: true, ref: 'e1' },
+      { index: 1, parentIndex: 0, type: 'android.widget.Button', label: 'BACK', bundleId: app, rect: { x, y: 434, width: 231, height: 126 }, enabled: true, visibleToUser: true, ref: 'e2' },
+    ]
+    const device = new StandIn(at(188))
+    device.app = app
+    let looks = 0
+    let pressedAfter = 0
+    device.handlers.set('capture.snapshot', (_options, standIn) => {
+      looks += 1
+      if (looks === 4) standIn.screen = at(0)
+      return answered({ nodes: standIn.screen, appBundleId: app, viewport: { width: 1080, height: 2400 }, refsGeneration: ++standIn.generation })
+    })
+    device.handlers.set('interactions.press', () => {
+      pressedAfter = looks
+      return answered()
+    })
+    const { session } = await opened(device, { platform: 'android', device: { platform: 'android', serial: 'emulator-5554' }, bundleId: app })
+    const tapped = await session.dispatch({ kind: 'tap', locator: { by: 'role', role: 'button', name: 'BACK' } }, 5000)
+    assert.ok(tapped.result.ok, tapped.result.ok ? '' : tapped.result.failure.message)
+    assert.ok(pressedAfter >= 5, `pressed after ${pressedAfter} looks, two of them on the settled screen`)
   })
 
   test('a press agent-device refused unsent because the screen moved on is looked for again and sent once more; nothing else repeats', async () => {
@@ -823,6 +881,23 @@ describe('agent-device interaction sessions', () => {
     assert.equal(filled.result.failure.details?.['inputSent'], 'sent')
     assert.match(filled.result.failure.message, /reads back as "ad"/)
     assert.equal(device.sent('interactions.fill').length, 1)
+  })
+
+  test('an Android field found by its hint reads back once filled, and getByPlaceholder finds it empty or filled', async () => {
+    const app = 'dev.retest.tasks'
+    const field: SnapshotNode = { index: 0, type: 'android.widget.EditText', label: 'Task title', value: '', placeholder: 'Task title', hintShowing: true, identifier: `${app}:id/task_input`, bundleId: app, rect: { x: 0, y: 476, width: 1080, height: 118 }, enabled: true, editable: true, visibleToUser: true, ref: 'e12' }
+    const device = new StandIn([field])
+    device.app = app
+    device.handlers.set('interactions.fill', (options, standIn) => {
+      standIn.update(`${app}:id/task_input`, { label: String(options['text']), value: String(options['text']), hintShowing: false })
+      return answered()
+    })
+    const { session } = await opened(device, { platform: 'android', device: { platform: 'android', serial: 'emulator-5554' }, bundleId: app })
+    const byHint = await session.dispatch({ kind: 'fill', locator: { by: 'label', text: 'Task title' }, value: 'Call home' }, 5000)
+    assert.ok(byHint.result.ok, byHint.result.ok ? '' : byHint.result.failure.message)
+    const byPlaceholder = await session.dispatch({ kind: 'fill', locator: { by: 'placeholder', text: 'Task title' }, value: 'Walk' }, 5000)
+    assert.ok(byPlaceholder.result.ok, byPlaceholder.result.ok ? '' : byPlaceholder.result.failure.message)
+    assert.equal(device.sent('interactions.fill').length, 2)
   })
 
   test('a fill on an element that is not a field is refused unsent', async () => {
@@ -1142,6 +1217,7 @@ describe('agent-device Android runtime lifecycle', () => {
     assert.ok(started.ok, started.ok ? '' : started.failure.message)
     const { runtime } = started
     assert.equal(daemon.sent('devices.boot')[0]?.options['device'], 'Pixel_9')
+    assert.equal(daemon.sent('devices.boot')[0]?.options['headless'], true, 'a machine with no display boots it')
     assert.equal(daemon.started[0]?.env['RETEST_SECRET_VARIABLE'], undefined, "agent-device's daemon never sees a hidden variable")
     assert.deepEqual(runtime.execution, {
       platform: 'android',
@@ -1154,9 +1230,7 @@ describe('agent-device Android runtime lifecycle', () => {
     const folder = daemon.started[0]?.stateDir ?? ''
     assert.ok(existsSync(folder))
     await runtime.close(10_000)
-    const [closed] = daemon.sent('sessions.close')
-    assert.equal(closed?.options['shutdown'], true, 'the emulator Retest booted is shut down')
-    assert.equal(closed?.options['serial'], 'emulator-5554')
+    assert.equal(daemon.sent('devices.shutdown')[0]?.options['serial'], 'emulator-5554', 'the emulator Retest booted is shut down')
     assert.equal(daemon.closed, 1)
     assert.equal(existsSync(folder), false, "agent-device's state folder is removed")
   })
@@ -1168,6 +1242,29 @@ describe('agent-device Android runtime lifecycle', () => {
     assert.equal(daemon.sent('devices.boot').length, 0)
     await started.runtime.close(10_000)
     assert.equal(daemon.sent('sessions.close')[0]?.options['shutdown'], undefined)
+    assert.equal(daemon.sent('devices.shutdown').length, 0)
+  })
+
+  test('one process drives a device at a time: a second runtime on its serial is refused, naming the holder, until the first closes', androidHost, async (t) => {
+    const first = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
+    assert.ok(first.ok, first.ok ? '' : first.failure.message)
+    const second = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
+    assert.equal(second.ok ? '' : second.failure.message, `Another Retest process (pid ${process.pid}) drives the Android device emulator-5554, so this test did not run. Run one at a time on a device, or give each run its own.`)
+    await first.runtime.close(10_000)
+    const third = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
+    assert.ok(third.ok, third.ok ? '' : third.failure.message)
+  })
+
+  test('a close that fails on a device that went away frees the device instead of holding it', androidHost, async (t) => {
+    const gone = new StandInDaemon({ booted: true })
+    const lost = await start(t, gone, { serial: 'emulator-5554' })
+    assert.ok(lost.ok, lost.ok ? '' : lost.failure.message)
+    gone.answers.set('sessions.close', { status: 'failed', code: 'COMMAND_FAILED', message: "adb: device 'emulator-5554' not found", durationMs: 1 })
+    gone.booted = false
+    await lost.runtime.close(10_000)
+    assert.equal(gone.sent('devices.list').length, 2, 'the close asked agent-device whether the device still runs')
+    const again = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
+    assert.ok(again.ok, again.ok ? '' : again.failure.message)
   })
 
   test('the APK is installed afresh through agent-device, and an install of another package is refused before any launch', androidHost, async (t) => {

@@ -23,16 +23,17 @@ import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { quoteText } from '../../protocol/text.ts'
 import { maxTimeout } from '../../protocol/timeouts.ts'
-import { describeFrame, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
+import { describeFrame, overSentence, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
 import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
 import { nativeSecretField, notSent, secureReadBack, worst } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
-import { describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
+import { attribute, describeElement, enabledReading, fieldTypes, locate, nameOf, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
 import { pngSize } from '../png.ts'
 import { NativeError, SerialLane, stopFailure } from '../session.ts'
-import { buildTree, readSnapshot } from './tree.ts'
+import { buildTree, ownNodes, readSnapshot } from './tree.ts'
+import { nearText, nearTextFact } from '../../shared/near-match.ts'
 import { declares, notSupported } from '../../driver/capabilities.ts'
 
 // A native session whose app agent-device drives. Retest keeps everything a test relies on: its locators read the tree
@@ -81,7 +82,7 @@ export type AgentDeviceInteractionOptions = {
 }
 
 type Target = { readonly element: NativeElement; readonly tree: NativeTree; readonly ref: string; readonly generation: number | undefined; readonly reference: NativeReference; readonly read: ReadTree; readonly appBundleId: string | undefined }
-type Look = { readonly ok: true; readonly read: ReadTree; readonly reference: NativeReference; readonly generation: number | undefined; readonly appBundleId: string | undefined } | { readonly ok: false; readonly failure: Failure }
+type Look = { readonly ok: true; readonly read: ReadTree; readonly reference: NativeReference; readonly generation: number | undefined; readonly appBundleId: string | undefined; readonly moving: boolean } | { readonly ok: false; readonly failure: Failure }
 type Unready = { readonly kind: 'missing'; readonly detail: string } | { readonly kind: 'blocked'; readonly check: string; readonly detail: string } | { readonly kind: 'timeout'; readonly failure: Failure }
 type Sent = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly failure: Failure; readonly input: InputDispatch; readonly retry: boolean }
 
@@ -324,8 +325,14 @@ export class AgentDeviceInteraction implements NativeInteraction {
     const { snapshot } = read
     if (snapshot.truncated) return { ok: false, failure: { class: 'not_actionable', message: "agent-device cut the app's tree short, so Retest cannot count what it holds.", details: { check: 'tree' } } }
     if (snapshot.appBundleId !== undefined && snapshot.appBundleId !== this.bundleId) return { ok: false, failure: { class: 'not_actionable', message: this.#redact(`The screen agent-device read belongs to ${snapshot.appBundleId}, not ${this.bundleId}.`), details: { check: 'tree' } } }
-    const tree = buildTree(snapshot, this.platform, this.#options.redact)
-    return { ok: true, read: tree, reference: this.#reference(), generation: snapshot.refsGeneration, appBundleId: snapshot.appBundleId }
+    const own = this.platform === 'android' ? ownNodes(snapshot, this.bundleId) : snapshot
+    // While a new Android screen slides in, agent-device can report it for some time where it was mid-slide, partly
+    // past the display, and a press there misses: the app is still moving.
+    const top = own.nodes[0]?.rect
+    const { viewport } = snapshot
+    const moving = top !== undefined && viewport !== undefined && (top.x < 0 || top.y < 0 || top.x + top.width > viewport.width || top.y + top.height > viewport.height)
+    const tree = buildTree(own, this.platform, this.#options.redact)
+    return { ok: true, read: tree, reference: this.#reference(), generation: snapshot.refsGeneration, appBundleId: snapshot.appBundleId, moving }
   }
 
   #reference(): NativeReference {
@@ -345,7 +352,10 @@ export class AgentDeviceInteraction implements NativeInteraction {
       const finalRead = deadline.reached
       const readAt = performance.now()
       const looked = await this.#look(deadline, signal)
-      if (!looked.ok) {
+      if (looked.ok && looked.moving) {
+        last = { kind: 'blocked', check: 'stable', detail: "the app's screen was still moving onto the display" }
+        still = undefined
+      } else if (!looked.ok) {
         if (looked.failure.class === 'timeout') last ??= { kind: 'timeout', failure: looked.failure }
         else if (looked.failure.details?.['check'] === 'tree') last = { kind: 'blocked', check: 'tree', detail: looked.failure.message }
         else return looked
@@ -356,9 +366,10 @@ export class AgentDeviceInteraction implements NativeInteraction {
         const [element, ...others] = located.matches
         if (others.length > 0) return { ok: false, failure: { class: 'ambiguous', message: `Could not ${verb} ${subject}: it matches ${located.matches.length} elements, and a locator must match exactly one. Retest did not ${verb} any of them.`, details: { count: located.matches.length } } }
         if (element === undefined) {
-          const step = located.emptyStep === undefined ? '' : ` ${describeEmptyStep(locator, located.emptyStep)}`
+          const described = located.emptyStep === undefined ? undefined : describeEmptyStep(locator, located.emptyStep)
+          const step = described === undefined ? '' : ` ${described}`
           const unverified = located.unverified === undefined ? '' : ` ${unverifiedSentence(located.unverified, this.platform)}`
-          last = { kind: 'missing', detail: `${step}${unverified}` }
+          last = { kind: 'missing', detail: `${step}${unverified}${nearSentence(tree, locator)}${overSentence(tree)}` }
           still = undefined
         } else {
           const blocked = this.#blocked(element, looked.read, enabled)
@@ -439,7 +450,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
         return { result: { ok: false, failure: sent.failure }, input: sent.input }
       }
       // A field that is no longer a secure field after the keys shows them, as one the page switched would.
-      const checked = await this.#readBack(locator, text, shown, secret !== undefined, deadline, signal, (after) => { if (after !== 'secure') read(after) })
+      const checked = await this.#readBack(locator, ready.target, text, shown, secret !== undefined, deadline, signal, (after) => { if (after !== 'secure') read(after) })
       if (checked !== undefined) return { result: { ok: false, failure: { ...checked, details: { ...checked.details, inputSent: 'sent' } } }, input: 'sent' }
       return { result: { ok: true }, input: 'sent' }
     }
@@ -447,7 +458,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
 
   // The read-back is the fill's only evidence of what the field holds: a plain field must hold the text, and a secure
   // field one masking character for each character typed. The value is read privately and never reaches a message.
-  async #readBack(locator: LocatorRecipe, text: string, shown: string, secret: boolean, deadline: Deadline, signal: AbortSignal, read: (field: NativeSecretField) => void): Promise<Failure | undefined> {
+  async #readBack(locator: LocatorRecipe, filled: Target, text: string, shown: string, secret: boolean, deadline: Deadline, signal: AbortSignal, read: (field: NativeSecretField) => void): Promise<Failure | undefined> {
     const subject = describeLocator(locator)
     const unverified = (why: string): Failure => ({ class: 'not_actionable', message: `Filled ${subject} with ${shown} once, and ${why}, so Retest could not verify what it holds. The input was sent; Retest typed nothing more.`, details: { check: 'read-back' } })
     for (;;) {
@@ -455,7 +466,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
       const looked = await this.#look(deadline, signal)
       if (looked.ok) {
         const located = locate(looked.read.tree, locator)
-        const [element, ...others] = located.ok ? located.matches : []
+        const [element, ...others] = located.ok && located.matches.length > 0 ? located.matches : sameField(looked.read, filled)
         if (element === undefined || others.length > 0) return unverified(element === undefined ? 'the field is gone from the screen' : 'the locator now matches several elements')
         const reading = valueReading(element, this.platform)
         if (reading.kind === 'placeholder') return unverified('the field reads back as its placeholder, which an empty field shows too')
@@ -697,6 +708,26 @@ export class AgentDeviceInteraction implements NativeInteraction {
   #redact(text: string): string {
     return this.#options.redact(text)
   }
+}
+
+// An element whose name holds the words sought, or differs only in case, as a web page's not-found names one. Android
+// draws a Material button's label in capitals.
+function nearSentence(tree: NativeTree, locator: LocatorRecipe): string {
+  if (locator.by !== 'role' && locator.by !== 'text' && locator.by !== 'label') return ''
+  const sought = locator.by === 'role' ? locator.name : locator.text
+  if (typeof sought !== 'string' || locator.exact === false || (locator.within?.length ?? 0) > 0) return ''
+  const found = nearText(sought, tree.elements.map((element) => nameOf(element, tree.platform)), locator.ignoreCase === true)
+  return found === undefined ? '' : ` An element named ${quoteText(found)} is on screen. ${nearTextFact(sought, found, locator.ignoreCase === true)}`
+}
+
+// An Android field's label is its hint while it is empty and its text once filled, so a field found by its hint is
+// found again as the element with its ref, type, resource id and hint.
+function sameField(read: ReadTree, filled: Target): NativeElement[] {
+  const was = filled.element
+  if (attribute(was, 'hintShowing') !== 'true') return []
+  const ref = filled.read.refs.get(was)
+  const ids = JSON.stringify(was.testIds?.verified)
+  return read.tree.elements.filter((element) => element.type === was.type && read.refs.get(element) === ref && attribute(element, 'placeholderValue') === attribute(was, 'placeholderValue') && JSON.stringify(element.testIds?.verified) === ids)
 }
 
 /** A ref pinned to the snapshot it came from, so agent-device refuses it once the screen has moved on. */

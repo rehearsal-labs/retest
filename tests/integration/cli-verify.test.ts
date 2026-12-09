@@ -386,7 +386,7 @@ test('--mutations runs the mutants it names, and each survivor gets one next lin
 survived tests/hollow.retest.ts:18 reads text that was there before the press
   mutant: skip-action (getByRole('button', { name: 'Add to inbox' }).click())
   test still passed when getByRole('button', { name: 'Add to inbox' }).click() sent nothing (mutant_survived)
-  next: check what this step changes, not what the page showed before it
+  next: check what this step changes, not what was on screen before it
 `,
   )
 })

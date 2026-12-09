@@ -86,6 +86,24 @@ web: chromium({ baseUrl, proxy: { server: 'http://127.0.0.1:8080', bypass: ['loc
 - Loopback addresses go through the proxy. On Chromium, name a loopback host in `bypass` (such as `'localhost'` or `'127.0.0.1'`) to send it around the proxy; `'<-loopback>'` changes nothing. On Firefox and WebKit, loopback addresses go through the proxy whatever `bypass` says.
 - On macOS, WebKit refuses `proxy` by name; on Windows, WebKit allows one proxy per browser.
 
+## Phone and desktop targets
+
+A target with `platform` is a phone or desktop app. [Phones and desktop](../phones-and-desktop.md) covers each one.
+
+```ts
+phone: { platform: 'android', appPath: './app-debug.apk', package: 'com.example.tasks', serial: 'emulator-5554' },
+```
+
+| Key | Android |
+| --- | --- |
+| `platform` | `'android'` |
+| `appPath` | The APK, relative to the config's folder. Retest installs it afresh for each test. |
+| `package` | The application id the APK installs. Retest launches it, and `secretOrigins` names it. |
+| `device` | A virtual device name `agent-device` lists. A run boots it headless when it is not running. |
+| `serial` | The `adb` serial of a running emulator or device, such as `emulator-5554`. Give `device` or `serial`, not both. |
+
+iOS simulator targets take `platform: 'ios-simulator'`, `appPath`, `device` and `runtime`, and macOS targets `platform: 'macos'` and `appPath`. Both take `arguments` and `environment`.
+
 ## Runs
 
 A test runs once per target, or once per matching `runs` entry. When two or more apps in a test have several targets each and no `runs` entry names them all, the file fails collection.
@@ -111,10 +129,10 @@ After each test, Retest asks `ready` again with a 1 s limit. No answer ends the 
 Before Retest opens a page or starts an app for a test, the test takes what it needs in this order:
 
 1. Named `locks` declared on the test/describe (scoped to one run).
-2. Shared machine resources: macOS desktop, iOS simulator, or Electron `userDataDir` (shared across runs in the same process; macOS desktop and native network log files also lock across processes). An iOS target takes the simulator Retest keeps for its device type and runtime, or a new one with `fresh: true` ([Kept simulators](../phones-and-desktop.md#kept-simulators)).
+2. Shared machine resources: macOS desktop, iOS simulator, Android device, or Electron `userDataDir` (shared across runs in the same process; macOS desktop, Android devices and native network log files also lock across processes). An iOS target takes the simulator Retest keeps for its device type and runtime, or a new one with `fresh: true` ([Kept simulators](../phones-and-desktop.md#kept-simulators)).
 3. Host `SessionBudget` slots (when running via `runFiles` with `sessions`).
 
-Wait times do not consume the test timeout. Resources are released in reverse order on exit; if cleanup does not free a desktop, simulator or `userDataDir` within the cleanup timeout, a `lease.expired` event is recorded and the resource stays held.
+Wait times do not consume the test timeout. Resources are released in reverse order on exit; if cleanup does not free a desktop, simulator or `userDataDir` within the cleanup timeout, a `lease.expired` event is recorded and the resource stays held. An Android device that `agent-device` no longer lists as running is freed at once, and the tests left for it are marked not run.
 
 ## Diagnostics, recording and evaluation config
 

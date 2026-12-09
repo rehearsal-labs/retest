@@ -7,9 +7,10 @@ import type { NativeSessionOptions, ProcessReading } from '../session.ts'
 import type { RequestBounds } from '../webdriver-client.ts'
 import type { AgentDeviceTarget, ScreenCapture } from './interaction.ts'
 import type { AgentDeviceAnswer, AgentDeviceHost, AgentDevicePort, AgentDeviceStarter } from './package.ts'
+import type { ChildProcess } from 'node:child_process'
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { readFile, rm } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describeAndroidDevice } from '../../config/native-targets.ts'
@@ -17,6 +18,7 @@ import { Deadline } from '../../protocol/deadline.ts'
 import { errorMessage } from '../../protocol/failures.ts'
 import { maxTimeout } from '../../protocol/timeouts.ts'
 import { sha256Hex } from '../../shared/sha256.ts'
+import { endHolder, holdKernelLock } from '../desktop-lock.ts'
 import { nativePins } from '../executors.ts'
 import { readAppBundle, runtimeIdentity } from '../identity.ts'
 import { worst } from '../input.ts'
@@ -56,11 +58,11 @@ export type AgentDeviceRuntimeOptions = {
   readonly readBytes?: (path: string) => Promise<Uint8Array>
 }
 
-type StartFailure = { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }
+type StartFailure = { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true; readonly bootFailed?: true }
 
 type Platform =
   | { readonly kind: 'ios'; readonly udid: string; readonly folder: string; readonly exitHook: () => void; readonly kept: KeptSimulator | undefined }
-  | { readonly kind: 'android'; readonly serial: string; readonly folder: string; readonly bootedHere: boolean }
+  | { readonly kind: 'android'; readonly serial: string; readonly folder: string; readonly bootedHere: boolean; readonly lock: ChildProcess }
 
 /** The runtime of one agent-device target: its device, agent-device's daemon in this process, and the app it runs. */
 export class AgentDeviceRuntime {
@@ -200,7 +202,7 @@ export class AgentDeviceRuntime {
   async #close(timeoutMs: number): Promise<void> {
     const deadline = new Deadline(Math.max(1, Math.min(maxTimeout, Math.floor(timeoutMs))))
     const problems: string[] = []
-    const shutdown = this.#platform.kind === 'ios' ? this.#platform.kept === undefined : this.#platform.bootedHere
+    const shutdown = this.#platform.kind === 'ios' && this.#platform.kept === undefined
     const selection = this.#platform.kind === 'ios' ? { platform: 'ios', udid: this.#platform.udid } : { platform: 'android', serial: this.#platform.serial }
     // The last test's Android app is still open: its interaction left it for a next test. A runtime agent-device lost
     // cannot close it.
@@ -211,6 +213,17 @@ export class AgentDeviceRuntime {
     const closed = await this.#host.port.call('sessions.close', { session: this.#session, ...selection, ...(shutdown ? { shutdown: true } : {}) }, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
     // A session never opened, as when no test launched the app, is one agent-device does not know.
     if (closed.status !== 'answered' && !(closed.status === 'refused' || (closed.status === 'failed' && closed.code === 'SESSION_NOT_FOUND'))) problems.push(this.#options.redact(`agent-device did not close its session: ${describeAnswer(closed)}`))
+    // Closing the session leaves an Android emulator running, so one this runtime booted is shut down by its serial.
+    if (this.#platform.kind === 'android' && this.#platform.bootedHere) {
+      const down = await this.#host.port.call('devices.shutdown', { platform: 'android', serial: this.#platform.serial }, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
+      if (down.status !== 'answered') problems.push(this.#options.redact(`agent-device did not shut down the emulator it booted: ${describeAnswer(down)}`))
+    }
+    // A device agent-device no longer lists as running holds nothing to close, so what failed on it keeps no lease.
+    if (this.#platform.kind === 'android' && problems.length > 0) {
+      const listed = await this.#host.port.call('devices.list', { platform: 'android' }, { timeoutMs: Math.min(deadline.commandTimeoutMs, 30_000) })
+      const serial = this.#platform.serial
+      if (listed.status === 'answered' && !(Array.isArray(listed.value) ? listed.value.flatMap(readAndroidDevice) : []).some((device) => device.booted && device.serial === serial)) problems.length = 0
+    }
     const host = await this.#host.close(deadline.commandTimeoutMs)
     if (!host.ok) problems.push(this.#options.redact(host.problem))
     else problems.push(...host.leftovers.map((line) => this.#options.redact(line)))
@@ -221,6 +234,8 @@ export class AgentDeviceRuntime {
     await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
     await rm(this.#platform.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Retest could not remove agent-device's state folder ${this.#platform.folder}: ${errorMessage(error)}`))
     if (this.#platform.kind === 'ios') process.removeListener('exit', this.#platform.exitHook)
+    // A device this runtime could not close cleanly stays locked until this process ends.
+    else if (problems.length === 0) await endHolder(this.#platform.lock).catch((error: unknown) => problems.push(errorMessage(error)))
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
   }
 
@@ -447,13 +462,16 @@ async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<
   let bootedHere = false
   if (!device.booted) {
     if (device.kind !== 'emulator') return giveUp({ class: 'setup_failed', message: options.redact(`The Android device ${wanted} is not running, and Retest boots only an emulator.`) })
-    const boot = await host.port.call('devices.boot', { platform: 'android', ...('serial' in target.device ? { serial: target.device.serial } : { device: target.device.name }) }, bounds())
-    if (boot.status !== 'answered') return giveUp({ class: 'setup_failed', message: options.redact(`agent-device did not boot the emulator ${wanted}: ${describeAnswer(boot)}`) })
+    // Headless, as a machine with no display cannot show the emulator's window and its boot never ends there.
+    const boot = await host.port.call('devices.boot', { platform: 'android', headless: true, ...('serial' in target.device ? { serial: target.device.serial } : { device: target.device.name }) }, bounds())
+    if (boot.status !== 'answered') return { ...(await giveUp({ class: 'setup_failed', message: options.redact(`agent-device did not boot the emulator ${wanted}: ${describeAnswer(boot)}`) })), bootFailed: true }
     bootedHere = true
     const again = await findAndroidDevice(host, target.device, bounds())
     if (!again.ok || !again.device.booted) return giveUp({ class: 'setup_failed', message: options.redact(again.ok ? `The emulator ${wanted} did not come up after agent-device booted it.` : again.problem) }, again.ok ? again.device.serial : undefined)
     device = again.device
   }
+  const lock = await holdDeviceLock(device.serial, tools)
+  if (!lock.ok) return giveUp({ class: 'setup_failed', message: options.redact(lock.problem) })
   const android: AndroidDevice = { name: device.name, serial: device.serial, kind: device.kind, ...(device.model === undefined ? {} : { model: device.model }) }
   const bundle: AppBundle = { appPath: target.appPath, bundleId: target.package, name: target.package, executable: target.package, platforms: ['Android'], sha256: sha256Hex(apk) }
   const execution: NativeExecutionIdentity = {
@@ -464,7 +482,37 @@ async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<
     executor,
   }
   const session = `retest-${process.pid}-${randomBytes(4).toString('hex')}`
-  return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'android', serial: device.serial, folder, bootedHere }, session, bundle, execution }) }
+  return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'android', serial: device.serial, folder, bootedHere, lock: lock.holder }, session, bundle, execution }) }
+}
+
+/**
+ * Whether a run can use the Android device a target names, as doctor asks: agent-device lists it, and it runs, or it
+ * is an emulator a run boots. Starts agent-device in a folder of its own and boots nothing.
+ *
+ * @example await readAndroidTarget(target.device, loaded.start, systemTools) // { ok: true, running: false }
+ */
+export async function readAndroidTarget(wanted: Extract<AgentDeviceTargetConfig, { readonly platform: 'android' }>['device'], start: AgentDeviceStarter, tools: NativeTools): Promise<{ readonly ok: true; readonly running: boolean } | { readonly ok: false; readonly problem: string }> {
+  const folder = await makeOwnedFolder('retest-agent-device-', tools)
+  try {
+    const host = await start({ stateDir: folder, env: childEnvironment(undefined, tools.hiddenVariables), cwd: folder })
+    const found = await findAndroidDevice(host, wanted, { timeoutMs: 30_000 }).finally(() => host.close(30_000))
+    if (!found.ok) return found
+    if (!found.device.booted && found.device.kind !== 'emulator') return { ok: false, problem: `The Android device ${describeAndroidDevice(wanted)} is not running, and Retest boots only an emulator.` }
+    return { ok: true, running: found.device.booted }
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
+// One Retest process drives an Android device at a time, across every process on the machine: a kernel lock on its
+// serial, which the system lets go when the holding process ends, and which its holder names by writing its pid.
+async function holdDeviceLock(serial: string, tools: NativeTools): Promise<{ readonly ok: true; readonly holder: ChildProcess } | { readonly ok: false; readonly problem: string }> {
+  const path = join('/tmp', `retest-android-${serial.replace(/[^\w.-]/g, '_')}.lock`)
+  const held = await holdKernelLock({ path, tools, name: `lock on the Android device ${serial}` })
+  if (held.ok) return writeFile(path, String(process.pid)).then(() => held, () => held)
+  if (held.reason !== 'held') return { ok: false, problem: held.reason }
+  const pid = await readFile(path, 'utf8').catch(() => '')
+  return { ok: false, problem: `Another Retest process${/^\d+$/.test(pid) ? ` (pid ${pid})` : ''} drives the Android device ${serial}, so this test did not run. Run one at a time on a device, or give each run its own.` }
 }
 
 type ListedAndroid = { readonly name: string; readonly serial: string; readonly kind: 'emulator' | 'device'; readonly booted: boolean; readonly model?: string; readonly osVersion?: string }
@@ -481,7 +529,7 @@ async function findAndroidDevice(host: AgentDeviceHost, wanted: Extract<AgentDev
   const listed = Array.isArray(answer.value) ? answer.value.flatMap((entry) => readAndroidDevice(entry)) : []
   const matches = listed.filter((device) => ('serial' in wanted ? device.serial === wanted.serial : device.name === wanted.name))
   const [device, ...others] = matches
-  const seen = listed.length === 0 ? 'it lists none' : `it lists ${listed.map((entry) => `${entry.name} (${entry.serial === '' ? 'not running' : entry.serial})`).join(', ')}`
+  const seen = listed.length === 0 ? 'it lists none' : `it lists ${listed.map((entry) => `${entry.name} (${entry.booted ? entry.serial : 'not running'})`).join(', ')}`
   if (device === undefined) return { ok: false, problem: `agent-device finds no Android emulator or device with the ${describeAndroidDevice(wanted)}: ${seen}.` }
   if (others.length > 0) return { ok: false, problem: `agent-device lists ${matches.length} Android devices with the ${describeAndroidDevice(wanted)}. Name the one to use by its serial.` }
   return { ok: true, device }

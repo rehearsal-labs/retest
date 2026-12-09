@@ -433,7 +433,8 @@ export class AttemptRecorder implements AttemptRecordings {
       return true
     }
     if (cancelled()) return
-    const open = frameSourceOf(page.page)
+    // Android apps run through agent-device, which Retest does not record yet: that needs no ffmpeg to say.
+    const open = page.session.runtime.kind === 'android' ? undefined : frameSourceOf(page.page)
     if (open === undefined) {
       this.#unstarted.set(app, unstartedRecording(place, 'no_frame_source', `Retest has no frame source for ${targetName(page)} yet, so this session was not recorded.`))
       return

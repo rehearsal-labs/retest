@@ -118,7 +118,7 @@ function killRate(tests: readonly VerifyTest[], max: number): Measured {
 
 function survivedLine({ name, subject }: VerifyMutant): string {
   if (name === 'network-fail') return `The test still passes when ${subject} answers 500. Check what the server kept, such as the record after a reload.`
-  return `The test still passes when ${subject} sends nothing. Check what this step changes, not what the page showed before it.`
+  return `The test still passes when ${subject} sends nothing. Check what this step changes, not what was on screen before it.`
 }
 
 // A part's points: the share of what it counted that is clean, rounded, and all of them when it counted nothing. Its

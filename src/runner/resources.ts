@@ -131,7 +131,7 @@ function describeLeasePart(part: LeasePart, variant?: Variant): string {
     case 'desktop':
       return `the desktop${of}`
     case 'device':
-      return `the simulator ${part.name}${of}`
+      return part.name.startsWith('android ') ? `the Android device with the ${part.name.slice('android '.length)}${of}` : `the simulator ${part.name}${of}`
     case 'data-folder':
       return `the data folder ${platformPath(part.name)}${of}`
     case 'sessions': {

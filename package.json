@@ -88,6 +88,7 @@
   },
   "scripts": {
     "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/write-schemas.ts",
+    "prepack": "node -e \"if (!fs.existsSync('dist/cli/main.js')) { console.error('npm pack needs the built dist/. Run npm run build first.'); process.exit(1) }\"",
     "lint": "oxlint",
     "check:docs": "node scripts/ci/check-agent-docs.ts",
     "check:knip": "npx --yes knip",

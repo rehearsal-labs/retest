@@ -484,6 +484,12 @@ const reachAdvice: Readonly<Record<Extract<Check, 'alert' | 'keyboard' | 'hittab
   front: 'Bring the app to the front with nothing over it, then act on it.',
 }
 
+/** Names the windows of other apps over the app, whose elements Retest does not search, or says nothing. */
+export function overSentence(tree: NativeTree): string {
+  if (tree.over === undefined) return ''
+  return ` ${tree.over.length === 1 ? 'A window' : 'Windows'} of ${tree.over.join(' and ')} ${tree.over.length === 1 ? 'is' : 'are'} over the app, and Retest searches only the app's own elements.`
+}
+
 /**
  * Says why elements whose `name` was the test id did not count, on iOS: WebDriverAgent writes the label there when an
  * element has no identifier, so a `name` equal to the label is not an identifier Retest can read back.

@@ -190,7 +190,7 @@ describe('retest score grading of a suite', () => {
     ])
     // The survivors lead on points; of two lines with equal points, the one its part lists first stays first.
     assert.deepEqual(result.fixes.slice(0, 2).map(({ what }) => what), [
-      'The test still passes when getByRole(\'button\', { name: \'Add\' }).click() sends nothing. Check what this step changes, not what the page showed before it.',
+      'The test still passes when getByRole(\'button\', { name: \'Add\' }).click() sends nothing. Check what this step changes, not what was on screen before it.',
       'The test still passes when POST /api/tasks answers 500. Check what the server kept, such as the record after a reload.',
     ])
     assert.equal(result.fixes[2]?.what, 'The test passed with the warning stale_check. Run it with retest run to read why, and fix it.')
@@ -219,7 +219,7 @@ describe('retest score grading of a suite', () => {
       'App testability was not graded: Retest reads the controls of browser pages and Electron windows only, and no test that passed ended on one.',
       '',
       'Fix next:',
-      "  1. (+29 pts) tests/tasks.retest.ts:9: The test still passes when getByRole('button', { name: 'Add' }).click() sends nothing. Check what this step changes, not what the page showed before it.",
+      "  1. (+29 pts) tests/tasks.retest.ts:9: The test still passes when getByRole('button', { name: 'Add' }).click() sends nothing. Check what this step changes, not what was on screen before it.",
       '  2. (+14 pts) tests/tasks.retest.ts:9: The test uses { raw: true }, so no rule checks its steps. Write them with the test API.',
       '',
     ].join('\n'))

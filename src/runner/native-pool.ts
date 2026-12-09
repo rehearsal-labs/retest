@@ -68,7 +68,7 @@ export type NativePoolRuntime = Omit<NativeRuntime, 'openSession'> & {
   readonly recycle?: (timeoutMs: number) => Promise<boolean>
 }
 type NativeFactoryContext = { readonly tools: NativeTools; readonly logFolder: string; readonly timeoutMs: number; readonly signal: AbortSignal; readonly redact: (text: string) => string }
-export type StartNative = (target: LoadedNativeTarget, context: NativeFactoryContext) => Promise<{ readonly ok: true; readonly value: { readonly runtime: NativePoolRuntime; readonly close: (timeoutMs: number) => Promise<void> } } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }>
+export type StartNative = (target: LoadedNativeTarget, context: NativeFactoryContext) => Promise<{ readonly ok: true; readonly value: { readonly runtime: NativePoolRuntime; readonly close: (timeoutMs: number) => Promise<void> } } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true; readonly bootFailed?: true }>
 export type ReadyNativeTarget = { readonly browser: NativeBrowserAdapter; readonly runtime: NativeRuntimeIdentity & { readonly execution: NativeExecutionIdentity }; readonly emulation?: never; readonly proxy?: never; readonly context?: never }
 /** Launches the app with a pipe on its standard output: `launchLoggedNativeApp` unless a test gives a stand-in. */
 export type LaunchWithLogs = (options: LoggedNativeLaunchOptions) => Promise<LoggedNativeLaunch>
@@ -105,6 +105,8 @@ export class NativePool {
   readonly #reported = new WeakSet<NativeBrowserAdapter>()
   /** Runtimes kept for the next test, by the resource they run on, with the target they serve. */
   readonly #kept = new Map<string, { readonly target: LoadedNativeTarget; readonly started: StartedNative }>()
+  /** Emulators whose boot failed in this run, by the resource they run on, with the failure each later test gets. */
+  readonly #failedBoots = new Map<string, Failure>()
   #closing = false
 
   constructor(options: NativePoolOptions) { this.#options = options }
@@ -126,6 +128,8 @@ export class NativePool {
     if (this.#runtimeHolders.has(runtimeKey)) return refused('The native resource already has an active runtime. Its session must end before another can open.')
     const hidden = new Set(this.#options.hiddenVariables)
     for (const name of Object.keys(target.environment ?? {})) if (hidden.has(name)) return refused(`The native app cannot receive the hidden variable ${name}.`)
+    const failedBoot = this.#failedBoots.get(runtimeKey)
+    if (failedBoot !== undefined) return { ok: false, failure: failedBoot }
     const free = Promise.withResolvers<void>()
     this.#free.set(key, free)
     this.#runtimeHolders.set(runtimeKey, key)
@@ -151,6 +155,8 @@ export class NativePool {
         return refused(this.#options.redact(errorMessage(error)))
       }
     }
+    // A boot that failed would fail alike for each later test, so they are refused at once with its reason.
+    if (!started.ok && started.bootFailed === true) this.#failedBoots.set(runtimeKey, { ...started.failure, message: `An earlier test could not boot the emulator, so Retest did not try again: ${started.failure.message}` })
     if (!started.ok) { if (started.idle === true || started.cleaned === true) { this.#freeStarts.add(key); free.resolve() }; return started }
     const value = started.value
     const keep = (): boolean => this.#keep(runtimeKey, target, value)
@@ -530,7 +536,7 @@ async function startNative(target: LoadedNativeTarget, context: NativeFactoryCon
  */
 async function startThroughAgentDevice(target: LoadedAgentDeviceTarget, context: NativeFactoryContext): ReturnType<StartNative> {
   const started = await AgentDeviceRuntime.start({ target, tools: context.tools, timeoutMs: context.timeoutMs, signal: context.signal, redact: context.redact })
-  if (!started.ok) return { ok: false, failure: started.failure, ...(started.idle === true ? { idle: true as const } : {}), ...(started.cleaned === true ? { cleaned: true as const } : {}) }
+  if (!started.ok) return { ok: false, failure: started.failure, ...(started.idle === true ? { idle: true as const } : {}), ...(started.cleaned === true ? { cleaned: true as const } : {}), ...(started.bootFailed === true ? { bootFailed: true as const } : {}) }
   const { runtime } = started
   return { ok: true, value: { runtime, close: (timeoutMs) => runtime.close(timeoutMs) } }
 }

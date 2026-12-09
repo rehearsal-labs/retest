@@ -186,8 +186,8 @@ export type IosSimulatorTarget = NativeTargetSettings & {
  * installs itself. `appPath` is the APK, relative to the config's folder, which Retest installs afresh for each test;
  * `package` is the application id the APK installs, which Retest launches and which `secretOrigins` names for a
  * secret to be typed into the app. `device` names an emulator or device as agent-device lists it, and `serial` names one
- * by its adb serial, such as 'emulator-5554'; give one of the two. Android is built but has not run on a real emulator
- * or device: treat it as unverified. It takes no launch `arguments`, `environment` or `diagnostics` yet.
+ * by its adb serial, such as 'emulator-5554'; give one of the two. Android is checked on an Android 15 emulator; a
+ * real device is not yet checked. It takes no launch `arguments`, `environment` or `diagnostics` yet.
  */
 export type AndroidTarget = {
   readonly platform: 'android'

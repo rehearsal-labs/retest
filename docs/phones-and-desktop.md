@@ -1,6 +1,6 @@
 # Phones and desktop
 
-After this page you can configure and run tests for iOS simulator apps, macOS apps, Electron apps, and multi-platform flows, and see what is checked vs not yet checked for Android.
+After this page you can configure and run tests for iOS simulator apps, Android emulator apps, macOS apps, Electron apps, and multi-platform flows.
 
 ## Platform status
 
@@ -10,7 +10,7 @@ After this page you can configure and run tests for iOS simulator apps, macOS ap
 | iOS simulator apps | `agent-device` 0.21.36 (optional peer) | Checked on iOS 26.5 simulator with Xcode 27.0 (27A266a); recording not built yet |
 | macOS apps | `appium-mac2-driver` macOS runner | Checked on macOS arm64 with Xcode 26.5 (17F42); refuses Xcode 27.0, which is not yet checked; alert helpers tested against stand-in only; recording through Playwright's ffmpeg not yet checked on a real window |
 | Electron apps | Playwright Electron support | Checked with Electron 44.5.1 on macOS arm64 and Windows x64; downloads and popups on macOS only; mocked responses, frames, Linux and packaged apps not yet checked |
-| Android apps | `agent-device` 0.21.36 | Built and unit-tested against a stand-in only; **not yet checked** on an emulator or device |
+| Android apps | `agent-device` 0.21.36 | Checked on an Android 15 emulator, system image `android-35;google_apis;x86_64` revision 9, in Docker on Linux x64; recording not built yet; real devices not yet checked |
 | Real iPhones, iPads, Android devices, Windows native apps | None | Not built yet |
 
 ## One test across platforms
@@ -112,7 +112,7 @@ await expect(phone.getByTestId('service-status')).toMatchAriaSnapshot(`
 | iOS simulator apps, WebDriverAgent | Checked on an iOS 26.5 simulator with Xcode 27.0 (27A266a) and WebDriverAgent 16.13.6 |
 | iOS simulator apps, `agent-device` | Not yet checked on a simulator |
 | macOS apps | Unit-tested against a tree in the shape the Mac driver reads; **not yet checked** on a real Mac app |
-| Android apps | Unit-tested against a recorded tree; **not yet checked** on an emulator or device |
+| Android apps | Checked on an Android 15 emulator through `agent-device` 0.21.36: a baseline written, matched, and a diff once the screen changed |
 
 Each element type shows under one role, a role `getByRole` finds it by:
 
@@ -128,13 +128,14 @@ Each element type shows under one role, a role `getByRole` finds it by:
 | `radio` | none | RadioButton | RadioButton |
 | `slider` | Slider | Slider | Slider |
 | `img` | Image | Image | Image |
-| `heading` | a named element with the `Header` trait | none | none |
+| `heading` | a named element with the `Header` trait | none | a named element agent-device marks `heading` |
 | `list` | Table, CollectionView | Table, Outline, CollectionView | CollectionView |
 | `cell` | Cell | Cell | none |
-| `tab`, `tablist` | Tab, TabBar | Tab, TabGroup | none |
+| `tab`, `tablist` | Tab, TabBar | Tab, TabGroup | TabBar, as `tablist` |
 | `alert` | Alert | Alert | none |
 
-- On Android the types are Retest's names for Android's widget classes, such as Button for `android.widget.Button`.
+- On Android the types are Retest's names for Android's widget classes, such as Button for `android.widget.Button` and `android.widget.ImageButton`.
+- On Android the tree holds only the app's own elements. The status bar and any window over the app are left out.
 - An element of any other type shows as `generic` with its name. One with no name is left out, and what it holds shows in its place.
 - A scroll indicator is left out, since it shows where a view is scrolled, not what it holds. On iOS that is an adjustable element that is not an accessibility element, and on macOS a ScrollBar.
 - A field shows its value and a secure field shows `•••`. An iOS field whose value equals its placeholder shows none, since Retest cannot tell the two apart.
@@ -158,9 +159,23 @@ androidApp: { platform: 'android', appPath: './app-debug.apk', package: 'com.exa
 ```
 
 - **iOS simulator through `agent-device`:** checked on iOS 26.5 simulator. Runs on the same [kept simulator](#kept-simulators) as WebDriverAgent, or a new one for each test with `fresh: true`. Supports `tap`, `fill` (including `secret()`), `press`, `scroll`, standard native finders/matchers, and failure screenshots through `simctl`. Retest checks only for the software keyboard over an element; other covering views rely on `agent-device`'s snapshot. R8 `dialog` (system alerts) is not enforced and reported in `notEnforced`.
-- **Android through `agent-device`:** built and unit-tested against a stand-in only; **not yet checked** on an emulator or real device. Name the device by `device` or by `serial`, not both. `package` must match the application id the APK installs. Because `agent-device` types text on Android through `adb` process arguments, Retest refuses `secret()` on Android under R1.
+- **Android through `agent-device`:** checked on an Android 15 emulator, as the table above says. Because `agent-device` types text on Android through `adb` process arguments, Retest refuses `secret()` on Android under R1.
 - An `agent-device` version other than `0.21.36` fails setup.
 - Not built yet through `agent-device`: `swipe`, keyboard helpers, alerts, element scrolling, recording, diagnostics, launch `environment`, Android launch `arguments`, real devices and Windows.
+
+### Android
+
+- **The device:** name it by `device` or by `serial`, not both. `device` is a virtual device name, as `agent-device` lists it. When it is not running, Retest boots it headless and shuts it down after the run, so a machine with no display works. `serial` is the `adb` serial of a running emulator or device, such as `emulator-5554`. `package` must match the application id the APK installs.
+- **`retest doctor`:** asks `agent-device` for its devices. A `serial` that is not running, or a `device` it does not list, is a problem that names what it lists.
+- **Isolation:** one emulator serves every test of a target in a run. Before each test Retest removes the app and installs the APK again, so each test starts with no app data.
+- **One run per device:** one Retest process drives a device at a time, across processes. A second run on the same device marks its tests not run and names the process that holds it. Give each run its own emulator.
+- **Actions and matchers:** `tap`, `fill` and `press`, and the native matchers above. `toBeChecked` reads a checkbox.
+- **Names:** a name is the text Android draws. A Material button draws its label in capitals, so find it with `getByRole('button', { name: 'ADD TASK' })`. A not-found names an element whose name differs only in case. `getByRole('heading')` finds a view the app marks as a heading.
+- **Finding a field:** find it by its resource id with `getByTestId`, or by its hint with `getByPlaceholder`. Android labels an empty field by its hint and a filled one by its text. So `getByLabel` finds a field by its hint only while it is empty. A label drawn beside the field is a text of its own, and no finder reaches the field through it.
+- **The app's own elements:** finders and checks search only the app's elements, never the status bar. When another window covers the app, such as the notification shade, a not-found names that window's package.
+- **Screens that slide in:** a tap waits until a new screen has slid into place.
+- **An emulator that stops:** the tests left for it are marked not run at once, with the reason.
+- **Several emulators:** one app with several Android targets runs every test on each, one process per target. On a 32-core Linux x64 machine, throughput stopped growing at eight emulators, about 44 tests a minute. Each emulator used about 4 GB of memory.
 
 ## Electron apps
 
@@ -193,7 +208,7 @@ export default defineConfig({
 
 ## Verify and score
 
-`retest verify` and `retest score` run tests on every target. `skip-action` skips a phone's or a Mac app's input step, such as a tap or a swipe. Retest cannot see a phone's or a Mac app's requests, so `network-fail` is `not_applicable` there, and a suite score grades app testability on browser pages and Electron windows only. Checked on an iOS 26.5 simulator through WebDriverAgent; not yet checked on Electron, macOS apps, Android or iOS through `agent-device`. See [Verify tests](verify.md#phones-mac-apps-and-electron).
+`retest verify` and `retest score` run tests on every target. `skip-action` skips a phone's or a Mac app's input step, such as a tap or a swipe. Retest cannot see a phone's or a Mac app's requests, so `network-fail` is `not_applicable` there, and a suite score grades app testability on browser pages and Electron windows only. Checked on an iOS 26.5 simulator through WebDriverAgent and on an Android 15 emulator; not yet checked on Electron, macOS apps or iOS through `agent-device`. See [Verify tests](verify.md#phones-mac-apps-and-electron).
 
 ## Native recording and diagnostics
 

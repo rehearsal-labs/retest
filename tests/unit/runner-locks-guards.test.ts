@@ -302,6 +302,20 @@ describe('shared locks', () => {
       assert.deepEqual([granted.lease.heldBy, granted.lease.heldElsewhere], [['run one > first'], 1])
       assert.deepEqual(locks.waiters(), [])
     })
+
+    test('a grant names the test that held the lock last, not the one holding it when the request came', async () => {
+      const locks = new SharedLocks()
+      const first = await locks.reserve({ names: ['device'], position: 0, holder: 'first', scope: 'run-1' }, never)
+      const second = locks.reserve({ names: ['device'], position: 1, holder: 'second', scope: 'run-1' }, never)
+      const third = locks.reserve({ names: ['device'], position: 2, holder: 'third', scope: 'run-1' }, never)
+      assert.ok(first.ok)
+      first.lease.release()
+      const taken = await second
+      assert.ok(taken.ok)
+      taken.lease.release()
+      const last = await third
+      assert.deepEqual(last.ok ? last.lease.heldBy : [], ['second'])
+    })
   })
 })
 

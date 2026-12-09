@@ -233,7 +233,9 @@ export async function takeDesktopLock(options: { readonly path: string; readonly
  */
 export function holdKernelLock(options: { readonly path: string; readonly tools: NativeTools; readonly name: string }): Promise<{ readonly ok: true; readonly holder: ChildProcess } | { readonly ok: false; readonly reason: string }> {
   return new Promise((resolve) => {
-    const holder = spawn(options.tools.lockf, ['-k', '-s', '-t', '0', options.path, '/bin/sh', '-c', 'echo locked; exec /bin/cat > /dev/null'], { stdio: ['pipe', 'pipe', 'ignore'], detached: true, env: childEnvironment(undefined, options.tools.hiddenVariables) })
+    // Linux has no lockf; its flock holds the same kind of lock and is told to answer a held one as lockf does, with 75.
+    const [program, ...flags] = process.platform === 'linux' ? ['flock', '-n', '-E', '75'] as const : [options.tools.lockf, '-k', '-s', '-t', '0'] as const
+    const holder = spawn(program, [...flags, options.path, '/bin/sh', '-c', 'echo locked; exec /bin/cat > /dev/null'], { stdio: ['pipe', 'pipe', 'ignore'], detached: true, env: childEnvironment(undefined, options.tools.hiddenVariables) })
     let settled = false
     holder.stdout.once('data', () => {
       if (settled) return

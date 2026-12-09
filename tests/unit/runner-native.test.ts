@@ -1043,8 +1043,8 @@ describe('native runner wiring', () => {
     })
   }
 
-  function lease(needs: readonly ResourceNeed[]): ResourceLease {
-    return new ResourceLease({ request: { attemptId: 'attempt', holder: 'test', scope: 'run', position: 0, needs, pastLeaseMs: 2000, releaseWithinMs: 2000, locks: new SharedLocks(), resources: new SharedLocks() }, locks: undefined, resources: undefined, sessions: undefined })
+  function lease(needs: readonly ResourceNeed[], attemptId = 'attempt'): ResourceLease {
+    return new ResourceLease({ request: { attemptId, holder: 'test', scope: 'run', position: 0, needs, pastLeaseMs: 2000, releaseWithinMs: 2000, locks: new SharedLocks(), resources: new SharedLocks() }, locks: undefined, resources: undefined, sessions: undefined })
   }
 
   test('the native pool refuses startup without the matching acquired resource', async () => {
@@ -1189,6 +1189,20 @@ describe('native runner wiring', () => {
     const free = partFree(need, new Map([['phone', pool.heldApp('attempt', 'phone') ?? {}]]))
     assert.ok(free !== undefined)
     await free
+    assert.deepEqual(await pool.close(), [])
+  })
+
+  test('an emulator whose boot failed is not booted again: each later test is refused at once with the reason', async () => {
+    let starts = 0
+    const pool = new NativePool({ logFolder: () => '/unused', setupMs: 2000, cleanupMs: 2000, signal: new AbortController().signal, hiddenVariables: [], redact: (text) => text, onLost: () => undefined, start: async () => {
+      starts += 1
+      return { ok: false, idle: true, bootFailed: true, failure: { class: 'setup_failed', message: 'agent-device did not boot the emulator device Pixel_9.' } }
+    } })
+    assert.equal((await pool.ensure('phone', target, owner, lease([need]))).ok, false)
+    const later = await pool.ensure('phone', target, { ...owner, attemptId: 'later' }, lease([need], 'later'))
+    assert.equal(later.ok ? '' : later.failure.message, 'An earlier test could not boot the emulator, so Retest did not try again: agent-device did not boot the emulator device Pixel_9.')
+    assert.equal(starts, 1)
+    assert.equal(pool.heldApp('later', 'phone'), undefined, 'the later test holds no part of the device')
     assert.deepEqual(await pool.close(), [])
   })
 
