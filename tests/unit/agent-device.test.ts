@@ -1142,6 +1142,7 @@ describe('agent-device Android runtime lifecycle', () => {
     assert.ok(started.ok, started.ok ? '' : started.failure.message)
     const { runtime } = started
     assert.equal(daemon.sent('devices.boot')[0]?.options['device'], 'Pixel_9')
+    assert.equal(daemon.sent('devices.boot')[0]?.options['headless'], true, 'a machine with no display boots it')
     assert.equal(daemon.started[0]?.env['RETEST_SECRET_VARIABLE'], undefined, "agent-device's daemon never sees a hidden variable")
     assert.deepEqual(runtime.execution, {
       platform: 'android',
@@ -1154,9 +1155,7 @@ describe('agent-device Android runtime lifecycle', () => {
     const folder = daemon.started[0]?.stateDir ?? ''
     assert.ok(existsSync(folder))
     await runtime.close(10_000)
-    const [closed] = daemon.sent('sessions.close')
-    assert.equal(closed?.options['shutdown'], true, 'the emulator Retest booted is shut down')
-    assert.equal(closed?.options['serial'], 'emulator-5554')
+    assert.equal(daemon.sent('devices.shutdown')[0]?.options['serial'], 'emulator-5554', 'the emulator Retest booted is shut down')
     assert.equal(daemon.closed, 1)
     assert.equal(existsSync(folder), false, "agent-device's state folder is removed")
   })
@@ -1168,6 +1167,7 @@ describe('agent-device Android runtime lifecycle', () => {
     assert.equal(daemon.sent('devices.boot').length, 0)
     await started.runtime.close(10_000)
     assert.equal(daemon.sent('sessions.close')[0]?.options['shutdown'], undefined)
+    assert.equal(daemon.sent('devices.shutdown').length, 0)
   })
 
   test('the APK is installed afresh through agent-device, and an install of another package is refused before any launch', androidHost, async (t) => {

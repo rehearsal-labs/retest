@@ -55,7 +55,7 @@ export type AgentDeviceRuntimeOptions = {
   readonly readBytes?: (path: string) => Promise<Uint8Array>
 }
 
-type StartFailure = { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }
+type StartFailure = { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true; readonly bootFailed?: true }
 
 type Platform =
   | { readonly kind: 'ios'; readonly udid: string; readonly folder: string; readonly exitHook: () => void }
@@ -199,7 +199,7 @@ export class AgentDeviceRuntime {
   async #close(timeoutMs: number): Promise<void> {
     const deadline = new Deadline(Math.max(1, Math.min(maxTimeout, Math.floor(timeoutMs))))
     const problems: string[] = []
-    const shutdown = this.#platform.kind === 'ios' || this.#platform.bootedHere
+    const shutdown = this.#platform.kind === 'ios'
     const selection = this.#platform.kind === 'ios' ? { platform: 'ios', udid: this.#platform.udid } : { platform: 'android', serial: this.#platform.serial }
     // The last test's Android app is still open: its interaction left it for a next test. A runtime agent-device lost
     // cannot close it.
@@ -210,6 +210,11 @@ export class AgentDeviceRuntime {
     const closed = await this.#host.port.call('sessions.close', { session: this.#session, ...selection, ...(shutdown ? { shutdown: true } : {}) }, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
     // A session never opened, as when no test launched the app, is one agent-device does not know.
     if (closed.status !== 'answered' && !(closed.status === 'refused' || (closed.status === 'failed' && closed.code === 'SESSION_NOT_FOUND'))) problems.push(this.#options.redact(`agent-device did not close its session: ${describeAnswer(closed)}`))
+    // Closing the session leaves an Android emulator running, so one this runtime booted is shut down by its serial.
+    if (this.#platform.kind === 'android' && this.#platform.bootedHere) {
+      const down = await this.#host.port.call('devices.shutdown', { platform: 'android', serial: this.#platform.serial }, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
+      if (down.status !== 'answered') problems.push(this.#options.redact(`agent-device did not shut down the emulator it booted: ${describeAnswer(down)}`))
+    }
     const host = await this.#host.close(deadline.commandTimeoutMs)
     if (!host.ok) problems.push(this.#options.redact(host.problem))
     else problems.push(...host.leftovers.map((line) => this.#options.redact(line)))
@@ -439,8 +444,9 @@ async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<
   let bootedHere = false
   if (!device.booted) {
     if (device.kind !== 'emulator') return giveUp({ class: 'setup_failed', message: options.redact(`The Android device ${wanted} is not running, and Retest boots only an emulator.`) })
-    const boot = await host.port.call('devices.boot', { platform: 'android', ...('serial' in target.device ? { serial: target.device.serial } : { device: target.device.name }) }, bounds())
-    if (boot.status !== 'answered') return giveUp({ class: 'setup_failed', message: options.redact(`agent-device did not boot the emulator ${wanted}: ${describeAnswer(boot)}`) })
+    // Headless, as a machine with no display cannot show the emulator's window and its boot never ends there.
+    const boot = await host.port.call('devices.boot', { platform: 'android', headless: true, ...('serial' in target.device ? { serial: target.device.serial } : { device: target.device.name }) }, bounds())
+    if (boot.status !== 'answered') return { ...(await giveUp({ class: 'setup_failed', message: options.redact(`agent-device did not boot the emulator ${wanted}: ${describeAnswer(boot)}`) })), bootFailed: true }
     bootedHere = true
     const again = await findAndroidDevice(host, target.device, bounds())
     if (!again.ok || !again.device.booted) return giveUp({ class: 'setup_failed', message: options.redact(again.ok ? `The emulator ${wanted} did not come up after agent-device booted it.` : again.problem) }, again.ok ? again.device.serial : undefined)
