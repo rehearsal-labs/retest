@@ -228,7 +228,7 @@ npm ci --ignore-scripts && npm run generate && npx --no-install wrangler dev --e
 ```
 
 - **Release setup:** create a GitHub environment named `docs` (allowing only `main`) with `CF_API_TOKEN` and `CF_ACCOUNT_ID`. Until those secrets exist, the promotion's docs job skips with a notice.
-- **Adding a page:** the site menu follows the fixed `USER_PAGE_ORDER` list in `docs/shared/docs-source.ts`. Add any new user page there, to the 17-page list in `src/cli/commands/guide.ts`, and to `files` in `package.json`.
+- **Adding a page:** the site menu follows the fixed `USER_PAGE_ORDER` list in `docs/shared/docs-source.ts`. Add any new user page there, to the 19-page list in `src/cli/commands/guide.ts`, and to `files` in `package.json`.
 
 ## The published manifest
 
