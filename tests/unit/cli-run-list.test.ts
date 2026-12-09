@@ -15,6 +15,7 @@ import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { findTestFiles, playwrightFileSuffixes, playwrightSpecSuffixes } from '../../src/shared/test-files.ts'
 import { tempFolder } from '../support/temp-folder.ts'
+import { escapePattern } from './builds-fixtures.ts'
 import { collecting, fakeCli, loadedConfig, playing } from './cli-fixtures.ts'
 import {
   browserPath,
@@ -28,11 +29,6 @@ import {
   showsCount,
   temporaryFolder,
 } from './reporters-fixtures.ts'
-
-// A path inside a pattern: a Windows path's backslashes and a file's dots are literal.
-function escapePattern(text: string): string {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
 
 describe('run without a config', () => {
   const root = projectFolder()

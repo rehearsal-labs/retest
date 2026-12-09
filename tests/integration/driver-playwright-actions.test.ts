@@ -4,7 +4,7 @@ import type { CommandResult } from '../../src/protocol/commands.ts'
 import type { LocatorRecipe } from '../../src/protocol/locator.ts'
 import type { OptionChoiceRecord } from '../../src/protocol/option-choices.ts'
 import type { FinishedRun } from './cli-harness.ts'
-import type { EngineName, TestEngine } from './engines.ts'
+import type { TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { playwrightCapabilities } from '../../src/driver/playwright/capabilities.ts'
@@ -12,7 +12,7 @@ import { guardRecordOf } from '../../src/driver/playwright/guard.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, byTestId, click, failureOf, fill, goto, observe, observeUntil, openPage, press, select, servePages, sharedBrowser, tap, timed } from './browser-harness.ts'
 import { budgets, configSource, runCli, runProject, testNamed, writeProject } from './cli-harness.ts'
-import { engineUnderTest } from './engines.ts'
+import { engineNamed, engineUnderTest } from './engines.ts'
 import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 
 // Playwright driver actions: drag, fill, focus, keys, pointer options, selectOption, setChecked, touch,
@@ -33,17 +33,6 @@ async function textOf(page: OwnedPage, testId: string): Promise<string | null> {
 async function heardWords(page: OwnedPage): Promise<readonly string[]> {
   const text = (await observe(page, 'heard')).text ?? ''
   return text === '' ? [] : text.split(' ')
-}
-
-function engineNamed(name: EngineName): TestEngine {
-  const saved = process.env['RETEST_TEST_ENGINE']
-  process.env['RETEST_TEST_ENGINE'] = name
-  try {
-    return engineUnderTest()
-  } finally {
-    if (saved === undefined) delete process.env['RETEST_TEST_ENGINE']
-    else process.env['RETEST_TEST_ENGINE'] = saved
-  }
 }
 
 // --- Drag ---

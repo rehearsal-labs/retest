@@ -18,9 +18,8 @@ import { lookAt } from '../../src/session/look.ts'
 import { holderPlace, thisSystem } from '../../src/session/place.ts'
 import { ScreenWatch } from '../../src/session/screen-watch.ts'
 import { listAnswerSchema, lookAnswerSchema } from '../../src/session/wire.ts'
-import { errorCode } from '../../src/shared/error-code.ts'
 import { assertOk, browserPath, closeMs, goto, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
-import { configSource, environmentOutsideJob, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
+import { browserGone, configSource, environmentOutsideJob, isRunning, linkPackage, repositoryRoot, scratchFolder, sourceCommand, waitFor, writeFiles } from './cli-harness.ts'
 import { filesHolding, reformattedForms, textHolds } from './secret-search.ts'
 
 type Command = { code: number | null; stdout: string; stderr: string }
@@ -191,17 +190,6 @@ function retest(folder: string, env: NodeJS.ProcessEnv, args: readonly string[])
       resolve({ code, stdout, stderr })
     })
   })
-}
-
-function browserGone(pid: number): boolean {
-  if (isRunning(pid)) return false
-  if (process.platform === 'win32') return true
-  try {
-    process.kill(-pid, 0)
-    return false
-  } catch (error) {
-    return errorCode(error) === 'ESRCH'
-  }
 }
 
 function shown(t: TestContext, what: string, command: Command): void {

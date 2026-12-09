@@ -9,7 +9,7 @@ import type { FrameSequenceRequest } from '../../src/media/protocol.ts'
 import type { Criterion, EvaluationRecord, EvidenceSelector } from '../../src/protocol/evaluation.ts'
 import type { RecordIdentity } from '../../src/protocol/identity.ts'
 import type { AppPage, PagesContext } from '../../src/runner/test-pages.ts'
-import type { EngineName, TestEngine } from './engines.ts'
+import type { TestEngine } from './engines.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -35,22 +35,11 @@ import { RunStore } from '../../src/store/run-store.ts'
 import { newRunFolder, quickTimeouts } from '../support/run-harness.ts'
 import { closeMs, groupExists, scratchFolder as browserScratchFolder, servePages, setupMs } from './browser-harness.ts'
 import { budgets, configSource, eventsOf, filesHolding, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeProject } from './cli-harness.ts'
-import { engineUnderTest } from './engines.ts'
+import { engineNamed, engineUnderTest } from './engines.ts'
 
 // Cross-engine AI evaluation over real browser screenshots and real recordings (Chrome, Firefox and WebKit).
 // When RETEST_TEST_ENGINE is unset, runs both screenshot evaluations and frame-sequence evaluations across all
 // three engines. If imported with RETEST_TEST_ENGINE set, runs frame-sequence checks for that engine only.
-
-function engineNamed(name: EngineName): TestEngine {
-  const saved = process.env['RETEST_TEST_ENGINE']
-  process.env['RETEST_TEST_ENGINE'] = name
-  try {
-    return engineUnderTest()
-  } finally {
-    if (saved === undefined) delete process.env['RETEST_TEST_ENGINE']
-    else process.env['RETEST_TEST_ENGINE'] = saved
-  }
-}
 
 const pinnedEngine = process.env['RETEST_TEST_ENGINE']
 const allEngines: readonly TestEngine[] = [engineNamed('chromium'), engineNamed('firefox'), engineNamed('webkit')]

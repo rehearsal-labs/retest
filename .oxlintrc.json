@@ -79,7 +79,6 @@
     ".claude/**",
     "tests/fixtures/**",
     "examples/**",
-    "media/**",
     "crates/supervisor/**",
     "coverage/**",
     "tests/types/fixtures/**",

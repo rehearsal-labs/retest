@@ -1165,10 +1165,3 @@ export const conformanceCases: readonly ConformanceCase[] = [
   ...workflow,
   ...runs,
 ]
-
-/** The group of this name. */
-export function groupNamed(name: GroupName): Group {
-  const found = groups.find((group) => group.name === name)
-  if (found === undefined) throw new Error(`No conformance group is named ${name}`)
-  return found
-}
