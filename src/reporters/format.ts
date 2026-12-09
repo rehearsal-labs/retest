@@ -345,14 +345,14 @@ export function shownLine(text: string): string {
 }
 
 /**
- * A recorded value in quotes, with escapes, cut for a terminal. The note gives the recorded length when
- * any part of it is missing.
+ * A recorded value in quotes, with escapes, cut for a terminal, or as it was written when `written` says a value check
+ * wrote it as code already. The note gives the recorded length when any part of it is missing.
  *
  * @example quoteRecorded({ text: 'Saving…', truncated: false, length: 7 }) // '"Saving…"'
  */
-export function quoteRecorded(value: TruncatedText): string {
+export function quoteRecorded(value: TruncatedText, written = false): string {
   const shown = truncateText(value.text, shownValueLength)
-  const quoted = printable(JSON.stringify(shown.text))
+  const quoted = printable(written ? shown.text : JSON.stringify(shown.text))
   if (!shown.truncated && !value.truncated) return quoted
   return `${quoted}… (${shown.text.length} of ${value.length} characters)`
 }

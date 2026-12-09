@@ -85,8 +85,8 @@ function valueLines(values: RecordedValues): Line[] {
   const { expected, actual } = values
   if (spansLines(values)) return [['Values', 'shown below as a diff, − expected and + received']]
   return [
-    ['− Expected', html`<span class="value expected">${JSON.stringify(expected.text)}</span>${cutNote(expected)}`],
-    ['+ Received', html`<span class="value received">${JSON.stringify(actual.text)}</span>${cutNote(actual)}`],
+    ['− Expected', html`<span class="value expected">${values.written ? expected.text : JSON.stringify(expected.text)}</span>${cutNote(expected)}`],
+    ['+ Received', html`<span class="value received">${values.written ? actual.text : JSON.stringify(actual.text)}</span>${cutNote(actual)}`],
   ]
 }
 

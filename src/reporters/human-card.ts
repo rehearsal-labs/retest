@@ -150,7 +150,7 @@ export function headline(card: FailureCard): string {
 function valueLines(values: RecordedValues, style: Style): string[] {
   const { expected, actual } = values
   if (!expected.text.includes('\n') && !actual.text.includes('\n')) {
-    return [field(style.green('- Expected'), quoteRecorded(expected)), field(style.red('+ Received'), quoteRecorded(actual))]
+    return [field(style.green('- Expected'), quoteRecorded(expected, values.written)), field(style.red('+ Received'), quoteRecorded(actual, values.written))]
   }
   const diff = diffShown(expected.text, actual.text, maxDiffLines)
   const lines = [field(style.green('- Expected'), ''), field(style.red('+ Received'), ''), '']

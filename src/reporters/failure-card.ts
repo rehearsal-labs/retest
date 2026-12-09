@@ -332,12 +332,15 @@ function isFailingCall(event: TestEvent): event is FailingCall {
   return event.type === 'action.failed' || event.type === 'assertion.failed'
 }
 
-export type RecordedValues = { expected: TruncatedText; actual: TruncatedText }
+export type RecordedValues = { expected: TruncatedText; actual: TruncatedText; written: boolean }
 
-/** Both values of a failed assertion. */
+/**
+ * Both values of a failed assertion. A value check, the one assertion with no locator and no session, wrote its values as code, as
+ * `'Receipt\n'` or `3`, so reports print them as written (`written`); text a look read is quoted.
+ */
 export function recordedValues(call: FailingCall | undefined): RecordedValues | undefined {
   if (call?.type !== 'assertion.failed' || call.expected === null || call.actual === null) return undefined
-  return { expected: call.expected, actual: call.actual }
+  return { expected: call.expected, actual: call.actual, written: call.locator === undefined && call.sessionId === undefined }
 }
 
 /**

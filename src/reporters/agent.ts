@@ -208,7 +208,7 @@ function failureLines(card: FailureCard): string[] {
     const sides = [['expected', values.expected], ['received', values.actual]] as const
     lines.push(...sides.filter(([, value]) => value.truncated).map(([side, value]) => `  ${side} shows ${value.text.length} of ${value.length} characters`))
   }
-  lines.push(values === undefined || diff !== undefined ? `  ${waited}` : `  expected ${quoteRecorded(values.expected)} received ${quoteRecorded(values.actual)} ${waited}`)
+  lines.push(values === undefined || diff !== undefined ? `  ${waited}` : `  expected ${quoteRecorded(values.expected, values.written)} received ${quoteRecorded(values.actual, values.written)} ${waited}`)
   if (hint !== undefined) lines.push(`  hint ${hint}`)
   if (values !== undefined && call.type === 'assertion.failed' && call.comparison !== undefined) lines.push(`  compared ${call.comparison}`)
   return lines

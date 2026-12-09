@@ -502,15 +502,16 @@ function failureOf(call: FailedCall | undefined, failure: Failure | undefined): 
   const label = callLabel(call)
   if (call.type === 'assertion.failed' && call.expected !== null && call.actual !== null) {
     const hint = shown?.class !== 'check_failed' ? undefined : (secretHint(call.matcher, call.expected, call.actual) ?? (call.matcher === 'toHaveText' ? wholeTextHint(call.expected.text, call.actual.text, call.comparison) : undefined))
-    return { call: label, expected: expectedShown(call.expected, call.comparison), saw: quoteRecorded(call.actual), ...(hint === undefined ? {} : { hint: printable(hint) }) }
+    const written = call.locator === undefined && call.sessionId === undefined
+    return { call: label, expected: expectedShown(call.expected, call.comparison, written), saw: quoteRecorded(call.actual, written), ...(hint === undefined ? {} : { hint: printable(hint) }) }
   }
   return problem === undefined ? { call: label } : { call: label, problem }
 }
 
 // What a check expected: a regular expression as the test wrote it, /^Order #\d+ is paid\.$/, since quoting it as text
-// doubles each of its backslashes; any other value quoted.
-function expectedShown(expected: TruncatedText, comparison: string | undefined): string {
-  return comparison?.startsWith('a RegExp') === true && !expected.truncated ? printable(expected.text) : quoteRecorded(expected)
+// doubles each of its backslashes; a value check's value as it wrote it; any other value quoted.
+function expectedShown(expected: TruncatedText, comparison: string | undefined, written: boolean): string {
+  return comparison?.startsWith('a RegExp') === true && !expected.truncated ? printable(expected.text) : quoteRecorded(expected, written)
 }
 
 function ruleOf(failure: Failure | undefined): string | undefined {
