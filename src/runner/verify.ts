@@ -94,7 +94,7 @@ function verdict(name: VerifyMutantName, result: TestResult | undefined, facts: 
   const ended = failure === undefined ? '' : `: ${failure.class}, ${failure.message.split('\n')[0] ?? ''}`
   if (facts?.acted !== true && failure !== undefined) return { outcome: 'error', message: `the test failed before the mutant acted${ended}` }
   if (facts?.acted !== true) return { outcome: 'error', message: name === 'network-fail' ? 'the test sent no such request while its body ran' : 'the test did not reach the step at its place' }
-  if (result.status === 'passed') return { outcome: 'survived' }
+  if (result.status === 'passed') return { outcome: 'survived', ...(name === 'network-fail' && facts.sentOnly === true ? { message: "add status to toHaveSent(), so the check waits for the server's answer" } : {}) }
   if (failure !== undefined && killing.has(failure.class) && facts.failedFirst === undefined) return { outcome: 'killed' }
   return { outcome: 'error', message: `the test failed ${facts.failedFirst ?? 'in a way a broken app cannot cause'}${ended}` }
 }

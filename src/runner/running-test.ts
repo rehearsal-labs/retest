@@ -1300,7 +1300,7 @@ export class RunningTest {
     const owned = hook === undefined
     // A check of a value once a download reached the test checks the file the page gave, as a check of the page does.
     if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy !== 'parent' && !this.#downloaded ? 'value' : owned ? 'page' : 'hooks']++
-    if (recorded.type === 'assertion.passed') this.#options.mutation?.passed(recorded.durationMs, owned && recorded.judgedBy === 'parent')
+    if (recorded.type === 'assertion.passed') this.#options.mutation?.passed(recorded.durationMs, owned && recorded.judgedBy === 'parent', owned && event.check?.matcher === 'toHaveSent' && event.check.request.status === undefined && event.check.not !== true)
     else this.#options.mutation?.failed(!owned)
     if (owned && recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)

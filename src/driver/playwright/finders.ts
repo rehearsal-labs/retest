@@ -461,7 +461,7 @@ export async function observePage(session: PageSession, command: Extract<Browser
   if ('failure' in read) return { ok: false, failure: read.failure }
   const { href, hrefLength, title, titleLength } = read
   const cut: PageLookPart[] = [...(hrefLength > titleReadLimit ? ['url' as const] : []), ...(title !== null && titleLength > titleReadLimit ? ['title' as const] : [])]
-  const requests = command.requests === undefined ? {} : { requests: session.inputs.sent(command.requests) }
+  const requests = command.requests === undefined ? {} : { requests: await session.inputs.sent(command.requests, command.allHeaders === true) }
   const observation: PageObservation = { url: href, title, ...(cut.length === 0 ? {} : { cut }), ...requests }
   const base = session.baseUrl === undefined ? null : URL.parse(session.baseUrl)
   const baseUrl = base === null || !isWebUrl(base) ? {} : { baseUrl: originAndPath(base) }

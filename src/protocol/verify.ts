@@ -18,7 +18,7 @@ export const survivedReason = 'mutant_survived'
 
 /**
  * One mutant of a test. `subject` is what it broke, redacted: `POST /api/tasks/:id`, or the step as `describeCommand`
- * words it. `message` says why an `error` has no verdict.
+ * words it. `message` says why an `error` has no verdict, or what a survivor's check should add.
  */
 export type VerifyMutant = { name: VerifyMutantName; outcome: VerifyOutcome; subject?: string; durationMs?: number; message?: string }
 

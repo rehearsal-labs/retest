@@ -46,6 +46,8 @@ survived tests/notes.retest.ts:12 saves a note
 
 The test saved a note and passed while the server refused it. Its checks read only what the page showed before the server answered. Check the answer instead: a message that says it was saved, or the note after a reload.
 
+When a `toHaveSent()` with no `status` passed, the next step reads `add status to toHaveSent(), so the check waits for the server's answer`.
+
 A `skip-action` survivor means the step changed nothing the test checked. Its checks read text that was there before the step.
 
 ## Read an error

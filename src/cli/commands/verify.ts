@@ -85,8 +85,8 @@ function verifyText(result: VerifyResult, { baseline, runFolder }: Shown): strin
   return `${lines.join('\n')}\n`
 }
 
-function survivorLines({ name, subject = '' }: VerifyMutant): string[] {
-  if (name === 'network-fail') return [`  mutant: network-fail (${subject} -> 500)`, `  test still passed when ${subject} returned 500 (${survivedReason})`, '  next: check what the server kept, such as the record after a reload, or its answer on the page']
+function survivorLines({ name, subject = '', message = 'check what the server kept, such as the record after a reload, or its answer on the page' }: VerifyMutant): string[] {
+  if (name === 'network-fail') return [`  mutant: network-fail (${subject} -> 500)`, `  test still passed when ${subject} returned 500 (${survivedReason})`, `  next: ${message}`]
   return [`  mutant: skip-action (${subject})`, `  test still passed when ${subject} sent nothing (${survivedReason})`, '  next: check what this step changes, not what the page showed before it']
 }
 

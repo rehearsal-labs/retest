@@ -213,7 +213,7 @@ function pagePlan(record: PageCheckRecord): Plan<PageLook> {
   const check = pageCheckOf(record)
   const sent = record.matcher === 'toHaveSent' ? record : undefined
   return {
-    command: (after) => ({ kind: 'observePage', ...(after === undefined ? {} : { after }), check: true, ...(sent === undefined ? {} : { requests: sent.scope ?? 'page' }) }),
+    command: (after) => ({ kind: 'observePage', ...(after === undefined ? {} : { after }), check: true, ...(sent === undefined ? {} : { requests: sent.scope ?? 'page' }), ...(sent?.request.headers === undefined ? {} : { allHeaders: true }) }),
     read: (result) => {
       if (result.kind !== 'observePage') return undefined
       return result.baseUrl === undefined ? result.observation : { ...result.observation, baseUrl: result.baseUrl }

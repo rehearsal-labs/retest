@@ -11,7 +11,8 @@ import { variantKey } from '../protocol/variant.ts'
  * What verify learned of an attempt's body: its last write request no route of the test answered, and its last input
  * step with a page check after it, by its position from 1 and its line; the longest wait of an assertion or inbox read
  * that passed; and, for a mutant, whether it acted and where the attempt failed first when that was not after it acted
- * in the body. `redact` hides every secret the run knows when it is called, so a subject is redacted after the run.
+ * in the body. `sentOnly` when a `toHaveSent` of the body that names no status passed, as it does before the server
+ * answers. `redact` hides every secret the run knows when it is called, so a subject is redacted after the run.
  */
 export type AttemptFacts = {
   readonly write?: { readonly app: string; readonly request: WriteRequest }
@@ -19,6 +20,7 @@ export type AttemptFacts = {
   readonly longestWaitMs: number
   readonly acted: boolean
   readonly failedFirst?: 'in a hook' | 'before the mutant acted'
+  readonly sentOnly?: true
   readonly redact: (text: string) => string
 }
 
@@ -67,6 +69,7 @@ export class AttemptMutation {
   #checkedSteps = 0
   #longestWaitMs = 0
   #acted = false
+  #sentOnly = false
   #failedFirst: AttemptFacts['failedFirst'] | 'in the body' | undefined
   #inBody: () => boolean = () => false
 
@@ -112,10 +115,14 @@ export class AttemptMutation {
     return nothingChanged(command)
   }
 
-  /** An assertion or an inbox read passed after `durationMs`; `afterStep` when it is a check of the page the body made. */
-  passed(durationMs: number, afterStep: boolean): void {
+  /**
+   * An assertion or an inbox read passed after `durationMs`; `afterStep` when it is a check of the page the body made,
+   * and `sentOnly` when it is a `toHaveSent` of the body that names no status.
+   */
+  passed(durationMs: number, afterStep: boolean, sentOnly = false): void {
     this.#longestWaitMs = Math.max(this.#longestWaitMs, durationMs)
     if (afterStep) this.#checkedSteps = this.#steps.length
+    this.#sentOnly ||= sentOnly
   }
 
   /** A check or a step failed, `inHook` or in the body. Only a first failure after the mutant acted, in the body, is its doing. */
@@ -133,6 +140,7 @@ export class AttemptMutation {
       longestWaitMs: this.#longestWaitMs,
       acted: this.#acted,
       ...(failedFirst === undefined ? {} : { failedFirst }),
+      ...(this.#sentOnly ? { sentOnly: true } : {}),
       redact,
     }
   }

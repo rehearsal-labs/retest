@@ -36,7 +36,7 @@ A test reads a secret its run typed as the secret's name, so it checks a field t
 `toHaveSent` reads each request's method, address, headers, its body up to 65,536 characters, and its answer's status:
 
 - A `url` path is compared with the request's path. Another string is a `page.route()` glob, and a `RegExp` searches the whole address.
-- `query` and `headers` match the names given, header names in any case. An object `body` matches its parts in a JSON body, a string the whole body.
+- `query` and `headers` match the names given, header names in any case. Headers the browser adds, such as `cookie`, are seen once the answer came. An object `body` matches its parts in a JSON body, a string the whole body.
 - With `status`, the check waits for the answer. With `times`, the count must be exact. `.not` does not wait.
 - A secret matches by its value and shows as `{{name}}`. A miss lists up to three requests closest to the one asked for.
 

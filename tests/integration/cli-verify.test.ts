@@ -209,15 +209,16 @@ test('sends the note and the server keeps it', async ({ page }) => {
 })
 `
 
-// Saves to a secret list, then looks for a save to the inbox that never went.
+// Saves to a secret list with a cookie the browser adds, then looks for a save to the inbox that never went.
 const sentSecretTests = `import { expect, secret, test } from 'retest'
 
 test('saves to a secret list', async ({ page }) => {
   await page.goto('/notes')
+  await page.context().addCookies([{ name: 'visit', value: 'n-1', domain: '127.0.0.1', path: '/' }])
   await page.getByLabel('List').fill(secret('token'))
   await page.getByLabel('Note', { exact: true }).fill('Tea')
   await page.getByRole('button', { name: /^Add to / }).click()
-  await expect(page.context()).toHaveSent({ method: 'POST', url: \`/notes/api/\${secret('token')}\`, status: 201, times: 1 })
+  await expect(page.context()).toHaveSent({ method: 'POST', url: \`/notes/api/\${secret('token')}\`, headers: { cookie: 'visit=n-1' }, status: 201, times: 1 })
   await expect(page).toHaveSent({ method: 'POST', url: '/notes/api/inbox' }, { timeout: 500 })
 })
 `
@@ -443,6 +444,9 @@ test('a test whose only check is toHaveSent is a real check, and network-fail fa
     'sends the note': ['network-fail: survived', 'skip-action: killed'],
     'sends the note and the server keeps it': ['network-fail: killed', 'skip-action: killed'],
   })
+  // The survivor's next step, as `retest verify` prints it after `next:`.
+  const hints = Object.fromEntries(readVerify(run).tests.map(({ name, mutants }) => [name, mutants.flatMap(({ message }) => message ?? [])]))
+  assert.deepEqual(hints, { 'sends the note': ["add status to toHaveSent(), so the check waits for the server's answer"], 'sends the note and the server keeps it': [] })
 })
 
 test('toHaveSent matches a secret by its value, and a miss lists the closest requests with the secret hidden', async (t) => {
@@ -451,7 +455,8 @@ test('toHaveSent matches a secret by its value, and a miss lists the closest req
   const run = await runCli(t, ['run', 'tests/sent-secret.retest.ts', '--output', output], { cwd: project.root, env: project.env })
 
   assert.equal(run.exit.code, 1, run.stderr)
-  // The context's check found the save by the secret list's value; the page's check missed and listed what went.
+  // The context's check found the save by the secret list's value and its cookie; the page's check missed and listed
+  // what went.
   assert.match(run.stdout, /\n {2}Checks {2}1 failed · 1 passed\n/)
   assert.match(
     run.stdout,
