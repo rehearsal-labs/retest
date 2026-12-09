@@ -51,7 +51,7 @@ export const verifyCommand: Command = {
       },
     }
     const result = await verifyFiles({ ...plan.options, ...(mutations === undefined ? {} : { mutations }) }, [keep])
-    dependencies.stdout.write(parsed.flag('json') ? `${JSON.stringify(result, null, 2)}\n` : verifyText(result, { baseline, runFolder: plan.runFolder }))
+    dependencies.stdout.write(parsed.flag('json') ? `${JSON.stringify(result)}\n` : verifyText(result, { baseline, runFolder: plan.runFolder }))
     // The baseline's own failure and each file that could not load, which no test explains, as `run` prints them; a
     // warned test's is printed with the test.
     const own = [baseline?.failure, ...(baseline?.files.map((file) => (file.collection === 'failed' ? file.failure : undefined)) ?? [])]
