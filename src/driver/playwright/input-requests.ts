@@ -61,14 +61,20 @@ export class InputRequestTracker {
     return () => (window.until = this.clock() + 50)
   }
 
-  /** The requests the page, or every page of its browser context, sent since it opened, each with its answer's status once it came. */
-  sent(scope: 'page' | 'context'): SentRequest[] {
-    return (scope === 'page' ? this.#sent : this.#contextSent).map((request) => {
+  /**
+   * The requests the page, or every page of its browser context, sent since it opened, each with its answer's status once
+   * it came. `allHeaders` reads the headers the browser added too, such as cookies, of a request whose answer came:
+   * Playwright has them by then, and reading them earlier waits for the answer.
+   */
+  async sent(scope: 'page' | 'context', allHeaders: boolean): Promise<SentRequest[]> {
+    const requests = (scope === 'page' ? this.#sent : this.#contextSent).map(async (request) => {
       const body = request.postData()
       const status = request.existingResponse()?.status()
       const cut = body !== null && body.length > sentBodyLimit ? `${body.slice(0, sentBodyLimit)}…` : body
-      return { method: request.method(), url: request.url(), headers: request.headers(), ...(cut === null ? {} : { body: cut }), ...(status === undefined ? {} : { status }) }
+      const headers = allHeaders && status !== undefined ? await request.allHeaders() : request.headers()
+      return { method: request.method(), url: request.url(), headers, ...(cut === null ? {} : { body: cut }), ...(status === undefined ? {} : { status }) }
     })
+    return Promise.all(requests)
   }
 
   // A request's frame is read only once it has one, so nothing here throws. A redirect's next hop takes its place.

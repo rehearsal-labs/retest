@@ -129,8 +129,11 @@ export type PageCommand =
   | { kind: 'storage'; method: (typeof storageMethods)[number]; args?: string }
   /** `facts` names what the look reads besides what every look reads, for a check or a read that needs it (`LookFacts`). */
   | { kind: 'observe'; locator: LocatorRecipe; after?: ObserveAfter; check?: true; facts?: LookFacts; near?: true }
-  /** `requests` also reads the requests the page, or every page of its browser context, sent, for `toHaveSent`. */
-  | { kind: 'observePage'; after?: ObserveAfter; check?: true; requests?: 'page' | 'context' }
+  /**
+   * `requests` also reads the requests the page, or every page of its browser context, sent, for `toHaveSent`, and
+   * `allHeaders` the headers the browser added, such as cookies, of each request whose answer came.
+   */
+  | { kind: 'observePage'; after?: ObserveAfter; check?: true; requests?: 'page' | 'context'; allHeaders?: true }
   /** `every` measures each match of `locator` and of each locator in `also`, as `toBeMisaligned` compares them. */
   | { kind: 'observeLayout'; locator?: LocatorRecipe; other?: LocatorRecipe; words?: true; every?: true; also?: LocatorRecipe[]; after?: ObserveAfter; check?: true }
   /**
@@ -357,7 +360,7 @@ export const pageCommandSchema: Schema<PageCommand> = s.discriminatedUnion('kind
   s.object({ kind: s.literal('request'), method: s.string(), url: s.string(), options: s.optional(requestOptionsSchema) }),
   s.object({ kind: s.literal('storage'), method: s.enum(storageMethods), args: s.optional(s.string()) }),
   s.object({ kind: s.literal('observe'), locator: locatorRecipeSchema, after, check: s.optional(s.literal(true)), facts: s.optional(lookFactsSchema), near: s.optional(s.literal(true)) }),
-  s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)), requests: s.optional(s.enum(['page', 'context'])) }),
+  s.object({ kind: s.literal('observePage'), after, check: s.optional(s.literal(true)), requests: s.optional(s.enum(['page', 'context'])), allHeaders: s.optional(s.literal(true)) }),
   s.object({
     kind: s.literal('observeLayout'),
     locator: s.optional(locatorRecipeSchema),

@@ -252,7 +252,7 @@ test('checks layout properties', async ({ page }) => {
 
 - `url` is required. A path such as `/api/cart` is compared with the request's path. Any other string is a glob, as `page.route()` reads it. A `RegExp` is searched for in the whole address.
 - `method`: one method or a list, in any case.
-- `query` and `headers`: each one you name must match. Header names match in any case.
+- `query` and `headers`: each one you name must match. Header names match in any case. Headers the browser adds, such as `cookie`, are seen once the answer came.
 - `body`: an object matches the parts it names in a JSON body. A string must equal the whole body. A `RegExp` is searched for in it.
 - `status`: a number or a list. The check then waits for the answer.
 - `times`: the exact count. Without it, one request or more passes.
