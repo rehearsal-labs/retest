@@ -3,6 +3,7 @@ import type { LayoutCheckRecord } from './layout-checks.ts'
 import type { TextPattern } from './locator.ts'
 import type { LookFacts, ObservedFacts } from './look-facts.ts'
 import type { UrlPatternParts } from './routes.ts'
+import { ariaLines, ariaMatches, ariaShown, ariaSnapshotProblem } from './aria-snapshot.ts'
 import { observedItemLimit } from './commands.ts'
 import { layoutCheckRecordSchema, layoutMatchers } from './layout-checks.ts'
 import { describeTextMatch, patternMatches, patternProblem, textPatternSchema } from './locator.ts'
@@ -79,6 +80,8 @@ export type LocatorCheckRecord = Negation &
     | { matcher: 'toHaveCSS'; name: string; pattern: TextPattern }
     | { matcher: 'toHaveId'; value: string }
     | { matcher: 'toHaveId'; pattern: TextPattern }
+    | { matcher: 'toMatchAriaSnapshot'; text: string; name?: string }
+    | { matcher: 'toMatchAriaSnapshot'; name: string }
   )
 
 /** A page matcher and its arguments, whole, and `not` when the test negated it. */
@@ -129,6 +132,8 @@ export const locatorCheckRecordSchema: Schema<LocatorCheckRecord> = s.union([
   s.object({ matcher: s.literal('toHaveCSS'), name: s.string(), pattern: textPatternSchema, not }),
   s.object({ matcher: s.literal('toHaveId'), value: s.string(), not }),
   s.object({ matcher: s.literal('toHaveId'), pattern: textPatternSchema, not }),
+  s.object({ matcher: s.literal('toMatchAriaSnapshot'), text: s.string(), name: s.optional(s.string()), not }),
+  s.object({ matcher: s.literal('toMatchAriaSnapshot'), name: s.string(), not }),
 ])
 
 export const pageCheckRecordSchema: Schema<PageCheckRecord> = s.union([
@@ -189,6 +194,7 @@ const lookMatchers: ReadonlySet<string> = new Set([
   'toHaveClass',
   'toHaveCSS',
   'toHaveId',
+  'toMatchAriaSnapshot',
   'toHaveURL',
   'toHaveTitle',
   ...layoutMatchers,
@@ -213,6 +219,7 @@ export function decidedByLook(matcher: string): boolean {
  */
 export function checkRecordProblem(record: CheckRecord): string | undefined {
   if (isScreenshotCheck(record)) return screenshotCheckProblem(record)
+  if (record.matcher === 'toMatchAriaSnapshot') return ariaSnapshotProblem(record)
   if (record.matcher === 'toBeInViewport' && record.ratio !== undefined && record.ratio > 1) return `a ratio of ${record.ratio}, past 1`
   if ((record.matcher === 'toHaveAttribute' || record.matcher === 'toHaveCSS') && record.name === '') return `a ${record.matcher} check with no name`
   if ('urlPattern' in record) return urlPatternProblem(record.urlPattern)
@@ -338,6 +345,8 @@ export function locatorCheck(record: LocatorCheckRecord): LocatorCheck {
       return single(factRule({ matcher: 'toHaveCSS', what: `CSS ${record.name}`, expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.css }), negated)
     case 'toHaveId':
       return single(factRule({ matcher: 'toHaveId', what: 'id', expected: 'pattern' in record ? record.pattern : record.value, read: (facts) => facts.id }), negated)
+    case 'toMatchAriaSnapshot':
+      return single(ariaRule('text' in record ? ariaLines(record.text) : record.name), false)
   }
 }
 
@@ -366,6 +375,8 @@ export function lookFactsFor(record: CheckRecord): LookFacts | undefined {
       return { classes: true }
     case imageLoaded:
       return { image: true }
+    case 'toMatchAriaSnapshot':
+      return { aria: true }
     default:
       return undefined
   }
@@ -468,6 +479,28 @@ const visibleRule: SingleRule = {
   unmet: (_observation, locator) => `${locator} is hidden.`,
   met: (_observation, locator) => `${locator} is visible.`,
   absentIsFalse: true,
+}
+
+// The one match's ARIA tree against a snapshot's lines, the whole tree, line by line. A snapshot given as a baseline's
+// name alone is one the run writes: any tree passes it.
+function ariaRule(snapshot: readonly string[] | string): SingleRule {
+  const expected = typeof snapshot === 'string' ? undefined : snapshot
+  const tree = (observation: Observation): string[] | undefined => (observation.facts?.aria === undefined ? undefined : ariaLines(observation.facts.aria))
+  return {
+    matcher: 'toMatchAriaSnapshot',
+    expected: expected?.join('\n') ?? `a tree to write as the baseline ${quoteText(String(snapshot))}`,
+    comparison: 'the whole tree, line by line and exactly, once both lose their blank first and last lines and the indentation all their lines share; a name written /pattern/ is a RegExp search in the name',
+    holds: (observation) => {
+      const lines = tree(observation)
+      return lines === undefined ? undefined : expected === undefined || ariaMatches(expected, lines)
+    },
+    actual: (observation) => {
+      const lines = tree(observation)
+      return lines === undefined ? null : ariaShown(expected ?? lines, lines)
+    },
+    unmet: (observation, locator) => (tree(observation) === undefined ? `Retest could not read the ARIA tree of ${locator}.` : `The ARIA tree of ${locator} does not match the snapshot.`),
+    met: (_observation, locator) => `The ARIA tree of ${locator} matches the snapshot.`,
+  }
 }
 
 const selectedRule: SingleRule = {

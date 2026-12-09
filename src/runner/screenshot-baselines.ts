@@ -17,6 +17,7 @@ import { notSupported, undeclared } from '../driver/capabilities.ts'
 import { monotonicClock } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
+import { ariaBaselineFile } from '../protocol/aria-snapshot.ts'
 import { baselineFile, baselineHoldMs, defaultScreenshotThreshold, pictureOptionsOf, screenshotCheck, screenshotRequestProblem, settleGapMs } from '../protocol/screenshot.ts'
 import { comparePixels, differencePicture, samePixels } from '../shared/image-diff.ts'
 import { readPng, writePng } from '../shared/png.ts'
@@ -48,14 +49,17 @@ type WrittenBaseline = { ok: true; replaced: boolean; again: boolean } | { ok: f
  */
 export class ScreenshotBaselines {
   readonly update: boolean
+  /** Whether the run writes ARIA baselines, from `--update-snapshots`, as `update` does pictures. */
+  readonly updateSnapshots: boolean
   readonly #root: string
   readonly #platform: string
   readonly #written = new Map<string, string>()
   readonly #cache = new Map<string, { size: number; modifiedMs: number; read: ReadBaseline }>()
 
-  constructor(options: { rootDir: string; update: boolean; platform?: string }) {
+  constructor(options: { rootDir: string; update: boolean; updateSnapshots?: boolean; platform?: string }) {
     this.#root = options.rootDir
     this.update = options.update
+    this.updateSnapshots = options.updateSnapshots === true
     this.#platform = options.platform ?? `${process.platform}-${process.arch}`
   }
 
@@ -92,10 +96,28 @@ export class ScreenshotBaselines {
   /** Writes a baseline in place of any there, from a settled picture and the scale it was taken at. */
   write(path: string, picture: RgbaImage, scale: number | undefined): WrittenBaseline {
     const digest = `${scale ?? ''}:${sha256Hex(picture.data)}:${picture.width}x${picture.height}`
+    return this.#store(path, digest, () => writePng(picture, scale === undefined ? {} : { text: { [scaleKeyword]: String(scale) } }), 'picture')
+  }
+
+  /** Reads an ARIA baseline's text. */
+  readText(path: string): { ok: true; text: string } | Exclude<ReadBaseline, { ok: true }> {
+    try {
+      return { ok: true, text: readFileSync(join(this.#root, ...path.split('/')), 'utf8') }
+    } catch (error) {
+      return isMissing(error) ? { ok: false, missing: true } : { ok: false, missing: false, problem: `Retest could not read the baseline at ${path}: ${errorMessage(error)}` }
+    }
+  }
+
+  /** Writes an ARIA baseline's text in place of any there, once each run, as `write` does a picture. */
+  writeText(path: string, text: string): WrittenBaseline {
+    return this.#store(path, sha256Hex(text), () => text, 'tree')
+  }
+
+  #store(path: string, digest: string, content: () => Uint8Array | string, what: 'picture' | 'tree'): WrittenBaseline {
     const earlier = this.#written.get(path)
     if (earlier !== undefined) {
       if (earlier === digest) return { ok: true, replaced: true, again: true }
-      return { ok: false, failure: failure('usage', `Two checks in this run took different pictures for the baseline at ${path}, so Retest kept the first. Give each picture its own name.`) }
+      return { ok: false, failure: failure('usage', `Two checks in this run took different ${what}s for the baseline at ${path}, so Retest kept the first. Give each ${what} its own name.`) }
     }
     const file = join(this.#root, ...path.split('/'))
     const partial = `${file}.${process.pid}-${Date.now()}.partial`
@@ -103,7 +125,7 @@ export class ScreenshotBaselines {
     try {
       replaced = exists(file)
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(partial, writePng(picture, scale === undefined ? {} : { text: { [scaleKeyword]: String(scale) } }), { flag: 'wx' })
+      writeFileSync(partial, content(), { flag: 'wx' })
       renameSync(partial, file)
     } catch (error) {
       rmSync(partial, { force: true })
@@ -154,7 +176,18 @@ export type ScreenshotAccess = {
   take(app: string, command: PictureCommand, timeoutMs: number, signal: AbortSignal): Promise<TakenLook>
   keep(served: ServedPicture): void
   settle(judged: JudgedPicture): SettledAssertion
+  ariaBaseline(name: string): AriaBaseline
+  writeAria(written: AriaWritten): Failure | undefined
 }
+
+/**
+ * An ARIA baseline as a check compares with it: where it is, and its text, read; or no text in a run that writes ARIA
+ * baselines; or the failure of a baseline that is missing, empty or cannot be read.
+ */
+export type AriaBaseline = { path: string; text?: string } | { failure: Failure }
+
+/** The tree a passed ARIA check settled on, to be written as its baseline, and the look and place it came from. */
+export type AriaWritten = { app: string; name: string; path: string; tree: string; observationId: string; stepId?: string | undefined; location?: SourceLocation | undefined }
 
 type Served = { app: string; key: string; command: PictureCommand; picture: KeptPicture | undefined; look: ScreenshotLook; followed: boolean }
 
@@ -252,25 +285,45 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const written = this.#baselines.write(look.baseline, decoded, scale)
     if (!written.ok) return { failure: written.failure }
     if (written.again) return {}
+    const size = { width: decoded.width, height: decoded.height, ...(scale === undefined ? {} : { scale }) }
+    this.#emitWritten({ ...judged, app, name: judged.check.name, path: look.baseline }, written.replaced, size)
+    return {}
+  }
+
+  ariaBaseline(name: string): AriaBaseline {
+    const path = ariaBaselineFile(this.#testFile, name)
+    if (this.#baselines.updateSnapshots) return { path }
+    const read = this.#baselines.readText(path)
+    if (read.ok) return read.text.trim() === '' ? { failure: failure('usage', `The baseline at ${path} is empty. Run with --update-snapshots to write it again.`) } : { path, text: read.text }
+    if (!read.missing) return { failure: failure('setup_failed', read.problem) }
+    return { failure: failure('check_failed', `No baseline named ${JSON.stringify(name)} exists at ${path}. Run with --update-snapshots to save the tree as the baseline.`) }
+  }
+
+  writeAria(written: AriaWritten): Failure | undefined {
+    const done = this.#baselines.writeText(written.path, `${written.tree}\n`)
+    if (!done.ok) return done.failure
+    if (!done.again) this.#emitWritten(written, done.replaced, {})
+    return undefined
+  }
+
+  #emitWritten(written: Omit<AriaWritten, 'tree'>, replaced: boolean, size: { width?: number; height?: number; scale?: number }): void {
     const { testId, attemptId } = this.#context
+    const { app, observationId, name, path, stepId, location } = written
     const body: EventBody = {
       type: 'baseline.written',
       testId,
       attemptId,
-      ...(judged.stepId === undefined ? {} : { stepId: judged.stepId }),
+      ...(stepId === undefined ? {} : { stepId }),
       session: app,
       sessionId: this.#identity(app).sessionId,
-      observationId: judged.observationId,
-      name: judged.check.name,
-      path: look.baseline,
-      width: decoded.width,
-      height: decoded.height,
-      ...(scale === undefined ? {} : { scale }),
-      replaced: written.replaced,
-      ...(judged.location === undefined ? {} : { location: judged.location }),
+      observationId,
+      name,
+      path,
+      ...size,
+      replaced,
+      ...(location === undefined ? {} : { location }),
     }
     this.#context.emit(body)
-    return {}
   }
 
   // A failed comparison leaves the picture, and, when there is a baseline to compare it with, the baseline and the

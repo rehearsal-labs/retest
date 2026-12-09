@@ -37,7 +37,7 @@ A test reads a secret its run typed as the secret's name, so it checks a field t
 - `.not.toBeVisible()`, `.not.toBeAttached()`, `.not.toBeInViewport()`, `.not.toHaveCount(n)` and `.not.toHaveText([...])` pass when zero elements match. Every other `.not` matcher requires 1 match (0 fails `not_found`).
 - If every page check in a test passes on a locator that matched nothing during the test, the test triggers `Warning: R2 must-check` (`never_matched`). Check that an element appeared before checking that it disappeared.
 
-Refused by name (`unsupported`): options `useInnerText`, `indeterminate`, `pseudo`, and matchers `toContainClass`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`, `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toHaveValues`, `toMatchAriaSnapshot`.
+Refused by name (`unsupported`): options `useInnerText`, `indeterminate`, `pseudo`, and matchers `toContainClass`, `toHaveJSProperty`, `toHaveRole`, `toHaveAccessibleName`, `toHaveAccessibleDescription`, `toHaveAccessibleErrorMessage`, `toHaveValues`.
 
 ## Layout matchers
 
@@ -71,6 +71,25 @@ await expect(page.getByTestId('chart')).toHaveScreenshot('chart', {
 - Compares after pixels stay identical for 100 ms. Retest paints masks in its own process on isolated-world boxes and scrolls elements into view first.
 - Missing baselines fail rather than silently passing. Failed comparisons save `<name>-<look>-expected.png`, `-actual.png` and `-diff.png` under `artifacts/<attempt>/<app>/`.
 - Checked on Chromium, Firefox and WebKit (elements inside frames checked on Chromium; Firefox and WebKit frame screenshots not yet checked). Refused on Electron and native apps, and when `pixels.<app>.screenshots: 'never'`. While the guard on pictures is on, a failed comparison attaches no expected, actual or diff picture. `.not`, `fullPage`, `clip`, `omitBackground`, `stylePath` and `signal` are refused.
+
+## ARIA snapshot comparison (`toMatchAriaSnapshot`)
+
+```ts
+await expect(page.getByRole('main')).toMatchAriaSnapshot(`
+  - main:
+    - heading "Checkout" [level=2]
+    - button /Pay/
+`)
+await expect(page).toMatchAriaSnapshot('checkout', { timeout: 5000 })
+```
+
+- Compares the tree Playwright's `ariaSnapshot()` reads, line by line. The whole tree must match, unlike Playwright, where a snapshot may hold only part of the tree. Both sides first lose blank first and last lines and the indentation all their lines share.
+- A name written `/pattern/` matches as a RegExp search in the name. Every other line must be equal.
+- Text with a line break, or that starts with `-` once trimmed, is the tree. Other text names a baseline at `__snapshots__/<test-file>/<name>.aria.yml`, one file for every engine and platform. Write baselines with `retest run --update-snapshots` (waits until the tree holds still for 1 second).
+- `expect(page)` compares the tree of `body`. A locator must match one element.
+- A secret the test typed reads as `{{name}}` in the tree, the baseline and the diff. A password field shows `•••`, never its value.
+- Missing baselines fail. A failed comparison prints a line diff.
+- Checked on Chromium, Firefox and WebKit; Electron is not yet checked. Phone and Mac apps refuse it. `.not` and an empty snapshot are refused, and so is Playwright's options-first form `toMatchAriaSnapshot({ name })`.
 
 ## Value matchers and `expect.poll`
 

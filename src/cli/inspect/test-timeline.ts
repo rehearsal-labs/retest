@@ -211,7 +211,7 @@ function describe(entry: EventEntry, stepNames: Map<string, string>, options: Ti
     case 'media.leftovers':
       return [`media leftovers from ${event.previousRunId}: ${event.status}, ${event.removed.length} removed, ${event.skipped} skipped`, event.reference]
     case 'baseline.written':
-      return [`baseline ${event.replaced ? 'replaced' : 'written'} for ${JSON.stringify(event.name)}: ${event.path}`, `${event.width} by ${event.height} pixels${event.scale === undefined ? '' : ` at scale ${event.scale}`}, from look ${event.observationId}`]
+      return [`baseline ${event.replaced ? 'replaced' : 'written'} for ${JSON.stringify(event.name)}: ${event.path}`, `${event.width === undefined ? 'a tree' : `${event.width} by ${event.height} pixels`}${event.scale === undefined ? '' : ` at scale ${event.scale}`}, from look ${event.observationId}`]
     case 'capture.withheld':
     case 'capture.resumed':
     case 'capture.native_entry':

@@ -132,6 +132,12 @@ export type RunOptions = {
    */
   updateScreenshots?: true
   /**
+   * Writes every ARIA baseline the run's checks compare against, from the tree each settled on, in place of any there,
+   * and passes those checks. The result counts what it wrote with the screenshots'. Absent: each check compares with its
+   * baseline.
+   */
+  updateSnapshots?: true
+  /**
    * A strict run counts only clean proof. A test that passed with a rule's warning, as when it checked nothing on the page,
    * stops the run: the run fails with its own failure, `no_assertions` with `details.rule` naming the rules, and exit code
    * 2, or 1 when a test failed. Every test keeps its status; an advisory AI check's warning stays advisory. Given, it

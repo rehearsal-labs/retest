@@ -450,7 +450,7 @@ export class RunSession {
     this.#browserCount = options.browsers ?? defaultBrowsers(this.#workers)
     this.#store = store
     this.#rootDir = resolve(options.rootDir)
-    this.#baselines = new ScreenshotBaselines({ rootDir: this.#rootDir, update: options.updateScreenshots === true })
+    this.#baselines = new ScreenshotBaselines({ rootDir: this.#rootDir, update: options.updateScreenshots === true, updateSnapshots: options.updateSnapshots === true })
     this.#allFiles = options.files.map((file) => relativePosixPath(this.#rootDir, resolve(this.#rootDir, file)))
     const shardProblems = shardRepeatProblems(options.shard, options.repeatEach)
     const valid = shardProblems.length === 0

@@ -16,6 +16,7 @@ import { isThenable } from '../api/operation.ts'
 import { urlPatternParts } from '../api/route.ts'
 import { Secret } from '../api/secret.ts'
 import { failure } from '../protocol/failures.ts'
+import { ariaSnapshotProblem } from '../protocol/aria-snapshot.ts'
 import { alignEdges, misaligned } from '../protocol/layout-checks.ts'
 import { containsAnything, imageLoaded } from '../protocol/locator-checks.ts'
 import { describeLocator, textPatternOf } from '../protocol/locator.ts'
@@ -91,6 +92,7 @@ const misplaced = {
   toHaveScreenshot: 'toHaveScreenshot is for locators and pages. Use toEqual on a value.',
   screenshotNot: 'toHaveScreenshot has no .not. Save a baseline of the picture you expect instead.',
   screenshotNative: 'toHaveScreenshot compares web pages. Retest compares no picture of a native app yet.',
+  ariaNot: 'toMatchAriaSnapshot has no .not, since a tree that differs in any line would pass it. Write the tree you expect instead.',
   twice: '.not is written once.',
   webOnly: "This matcher reads a state of a web page's element. A native app's elements have none Retest reads.",
   toContainClass: 'toContainClass is not in Retest. Use toHaveClass(/(^|\\s)selected(\\s|$)/), which finds one whole class among the others in the class attribute.',
@@ -100,7 +102,6 @@ const misplaced = {
   toHaveAccessibleDescription: 'toHaveAccessibleDescription is not in Retest. Check the text of the element that describes it with toHaveText().',
   toHaveAccessibleErrorMessage: "toHaveAccessibleErrorMessage is not in Retest. Check the error's own element with toHaveText(), and the field with toHaveAttribute('aria-invalid', 'true').",
   toHaveValues: 'toHaveValues is not in Retest. Check the first chosen value with toHaveValue(), or read them all with page.evaluate() and check them with toEqual(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().',
-  toMatchAriaSnapshot: 'toMatchAriaSnapshot is not in Retest. Check each part you need with getByRole() and toBeVisible() or toHaveText().',
   useInnerText: "useInnerText is not in Retest, which reads the element's text nodes. Leave it out, or read innerText with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
   indeterminate: "toBeChecked({ indeterminate }) is not in Retest. Check aria-checked with toHaveAttribute('aria-checked', 'mixed').",
   pseudo: "toHaveCSS(…, { pseudo }) is not in Retest, which reads the element's own style. Read the pseudo-element's style with page.evaluate() and check it with toBe(), a check that does not count as a check of the page (R2). Raw Playwright access has page.evaluate(): give the test { raw: true } and call page.raw().",
@@ -366,7 +367,6 @@ export interface WebLocatorMatchers {
   readonly toHaveAccessibleDescription: RetestTypeError<Misplaced['toHaveAccessibleDescription']>
   readonly toHaveAccessibleErrorMessage: RetestTypeError<Misplaced['toHaveAccessibleErrorMessage']>
   readonly toHaveValues: RetestTypeError<Misplaced['toHaveValues']>
-  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['toMatchAriaSnapshot']>
 }
 
 /**
@@ -426,6 +426,18 @@ export interface LocatorAssertions extends LocatorMatchers, WebLocatorMatchers, 
    * @example await expect(page.getByTestId('chart')).toHaveScreenshot('chart', { maxDiffPixels: 50 })
    */
   toHaveScreenshot(name: string, options?: ScreenshotOptions): Promise<void>
+  /**
+   * Waits until exactly one element matches and its ARIA tree, as Playwright's `ariaSnapshot()` writes it, matches the
+   * snapshot: text with a line break, or that starts with `-`, is the tree; any other text names a baseline beside the
+   * test file, which a run with `--update-snapshots` writes. The whole tree must match, line by line, unlike Playwright's
+   * partial match. A name written `/pattern/` matches by that RegExp. A secret reads as `{{name}}` in the tree.
+   *
+   * @example await expect(page.getByRole('main')).toMatchAriaSnapshot(`
+   *   - heading "Checkout" [level=2]
+   *   - button "Pay"
+   * `)
+   */
+  toMatchAriaSnapshot(snapshot: string, options?: AssertionOptions): Promise<void>
 }
 
 /** The matchers of a web page's element, refused on a native app's locator. */
@@ -440,6 +452,7 @@ export interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals
   readonly toHaveClippedText: RetestTypeError<Misplaced['layout']>
   readonly not: NativeNegatedLocatorAssertions
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['webOnly']>
 }
 export interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals {
   readonly [misaligned]: RetestTypeError<Misplaced['layout']>
@@ -449,11 +462,13 @@ export interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeR
   readonly toHaveClippedText: RetestTypeError<Misplaced['layout']>
   readonly not: RetestTypeError<Misplaced['twice']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['webOnly']>
 }
 
 export interface NegatedLocatorAssertions extends LocatorMatchers, WebLocatorMatchers, LayoutMatchers {
   readonly not: RetestTypeError<Misplaced['twice']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNot']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['ariaNot']>
 }
 
 /** A page's matchers, as they are and after `.not`. Each looks at the page again until it passes or time runs out. */
@@ -503,12 +518,19 @@ export interface PageAssertions extends PageMatchers {
    * @example await expect(page).toHaveScreenshot('dashboard')
    */
   toHaveScreenshot(name: string, options?: ScreenshotOptions): Promise<void>
+  /**
+   * Waits until the ARIA tree of the page's body matches the snapshot, as a locator's does.
+   *
+   * @example await expect(page).toMatchAriaSnapshot('checkout')
+   */
+  toMatchAriaSnapshot(snapshot: string, options?: AssertionOptions): Promise<void>
 }
 
 /** A page's matchers after `.not`. */
 export interface NegatedPageAssertions extends PageMatchers {
   readonly not: RetestTypeError<Misplaced['twice']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNot']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['ariaNot']>
 }
 
 /** Matchers that compare a value. `Result` is `void` for `expect`, and a promise for `expect.poll`. */
@@ -1023,9 +1045,10 @@ class LocatorExpectation {
     throw notInRetest('toHaveValues', misplaced.toHaveValues, this.#scope)
   }
 
-  // It takes Playwright's arguments, so the Playwright dialect hands them on and the refusal reads the same.
-  toMatchAriaSnapshot(_expected?: unknown, _options?: unknown): never {
-    throw notInRetest('toMatchAriaSnapshot', misplaced.toMatchAriaSnapshot, this.#scope)
+  toMatchAriaSnapshot(snapshot: unknown, options?: unknown): Promise<void> {
+    if (this.#sense.negated) throw misuse(misplaced.ariaNot, this.#scope.run)
+    const { timeoutMs } = this.#read('toMatchAriaSnapshot', options)
+    return this.#assert(ariaRecord(snapshot, this.#scope), timeoutMs)
   }
 
   toOverlap(other: unknown, options?: unknown): Promise<void> {
@@ -1173,6 +1196,20 @@ class PageExpectation {
     if ('kind' in call) throw screenshotProblem(call, this.#scope)
     const label = `${soft ? 'expect.soft' : 'expect'}(page).toHaveScreenshot()`
     return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: undefined, record: call.record, location, soft, timeoutMs: call.timeoutMs }), app)
+  }
+
+  // The page's tree is its body's, as Playwright's page.ariaSnapshot() reads it.
+  toMatchAriaSnapshot(snapshot: unknown, options?: unknown): Promise<void> {
+    const { run, stepId } = this.#scope
+    const { app } = this.#target
+    const { soft, negated } = this.#sense
+    const location = run.location()
+    if (negated) throw misuse(misplaced.ariaNot, run)
+    if (this.#target.run !== run) throw misuse('This page belongs to another test. Use the page this test was given.', run)
+    const { timeoutMs } = readMatcherOptions('toMatchAriaSnapshot', options, this.#scope)
+    const record = ariaRecord(snapshot, this.#scope)
+    const label = `${soft ? 'expect.soft' : 'expect'}(page).toMatchAriaSnapshot()`
+    return run.assertion(label, location, () => askCheck({ run, stepId, app, recipe: { by: 'css', selector: 'body' }, record, location, soft, timeoutMs }), app)
   }
 
   toBe(): never {
@@ -1667,6 +1704,16 @@ function caseOption(values: Readonly<Record<string, boolean | number>>): { ignor
 function notInRetest(matcher: string, message: string, scope: Scope): RetestError {
   const { run } = scope
   return run.fail({ ...failure('unsupported', message, run.location()), details: { matcher } })
+}
+
+// toMatchAriaSnapshot's snapshot: the tree, when the text has a line break or starts with `-`, and else a baseline's name.
+function ariaRecord(snapshot: unknown, scope: Scope): LocatorCheckRecord {
+  if (typeof snapshot !== 'string') throw misuse(`toMatchAriaSnapshot() takes the tree or the name of its baseline first, and options after it, such as toMatchAriaSnapshot('checkout', { timeout: 5000 }), received ${formatValue(snapshot)}.`, scope.run)
+  const inline = snapshot.includes('\n') || snapshot.trim().startsWith('-') || snapshot.trim() === ''
+  const record = inline ? { matcher: 'toMatchAriaSnapshot' as const, text: snapshot } : { matcher: 'toMatchAriaSnapshot' as const, name: snapshot }
+  const problem = ariaSnapshotProblem(record)
+  if (problem !== undefined) throw misuse(`toMatchAriaSnapshot() ${problem}`, scope.run)
+  return record
 }
 
 // What toHaveScreenshot throws for options it cannot take: a misuse as `usage`, an option Retest leaves out as

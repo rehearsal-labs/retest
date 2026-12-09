@@ -11,7 +11,7 @@ import { describeLeaseParts } from '../runner/resources.ts'
 import { listWords } from '../shared/list-words.ts'
 
 /** How many characters of a recorded value a terminal report shows. `inspect --json` keeps them all. */
-export const shownValueLength = 300
+const shownValueLength = 300
 
 const failureLabels: Record<FailureClass, string> = {
   check_failed: 'Check failed',
@@ -170,13 +170,13 @@ export function runNotes(result: { status: RunStatus; complete: boolean; narrowe
 }
 
 /**
- * How many screenshot baselines a run wrote, as reports say it, so a run that wrote them never reads as an ordinary
- * pass: its checks compared nothing with what they wrote.
+ * How many screenshot and ARIA baselines a run wrote, as reports say it, so a run that wrote them never reads as an
+ * ordinary pass: its checks compared nothing with what they wrote.
  *
- * @example describeBaselinesWritten(2) // '2 written by --update-screenshots'
+ * @example describeBaselinesWritten(2) // '2 written by --update-screenshots or --update-snapshots'
  */
 export function describeBaselinesWritten(count: number): string {
-  return `${count} written by --update-screenshots`
+  return `${count} written by --update-screenshots or --update-snapshots`
 }
 
 /**

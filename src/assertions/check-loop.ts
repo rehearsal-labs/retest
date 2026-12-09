@@ -13,7 +13,7 @@ import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
 import { isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, lookFactsFor, pageCheck } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
-import { pictureWaits, screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
+import { baselineHoldMs, pictureWaits, screenshotCheck, screenshotRequest } from '../protocol/screenshot.ts'
 import { lookUntil } from './look-until.ts'
 
 /** A look a check sends: at a locator's elements, at the page, a layout measure, or a picture. */
@@ -91,7 +91,7 @@ export async function runCheck(request: CheckRequest, options: CheckOptions): Pr
   if (isLayoutCheck(check)) return runPlan(layoutPlan(check, locator), request, options)
   if (isPageCheck(check)) return runPlan(pagePlan(check), request, options)
   if (locator === undefined) throw new Error(`A ${check.matcher} check reached the check loop without its locator; checkShapeProblem refuses such a request first.`)
-  return runPlan(locatorPlan(check, locator), request, options)
+  return runPlan(locatorPlan(check, locator, options.time), request, options)
 }
 
 /**
@@ -150,7 +150,7 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
   return { assertion: { type: 'assertion.failed', ...fields, ...(request.soft ? { soft: true as const } : {}), failure: unmet }, failure: unmet, soft: request.soft }
 }
 
-function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Observation> {
+function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe, time: RunTime): Plan<Observation> {
   const check = locatorCheck(record)
   // The one element a check is not made on at all, as an element that is not an image for toBeLoaded, by name.
   const refusedOn = (observation: Observation): string | undefined => (observation.count === 1 ? check.refused?.(observation, describeLocator(recipe)) : undefined)
@@ -159,7 +159,7 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Ob
   return {
     command: (after) => ({ kind: 'observe', locator: recipe, ...(after === undefined ? {} : { after }), check: true, ...(facts === undefined ? {} : { facts }) }),
     read: (result) => (result.kind === 'observe' ? result.observation : undefined),
-    settled: check.passes,
+    settled: record.matcher === 'toMatchAriaSnapshot' && !('text' in record) ? steadyTree(check.passes, time) : check.passes,
     ambiguous: (observation) => (check.single && observation.count > 1) || refusedOn(observation) !== undefined,
     passes: check.passes,
     described: (last) => ({
@@ -189,6 +189,17 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe): Plan<Ob
       if (refused !== undefined) return { ...failure('unsupported', refused), details }
       return { ...failure('check_failed', `${check.mismatch(last, named)} ${looked}`), details }
     },
+  }
+}
+
+// A tree a run writes as an ARIA baseline must have read the same for `baselineHoldMs`, so a page that shows a loading
+// state for a moment never writes that state. A tree that never holds still is written as the last look read it.
+function steadyTree(passes: (observation: Observation) => boolean, time: RunTime): (observation: Observation) => boolean {
+  let held: { tree: string | undefined; since: number } | undefined
+  return (observation) => {
+    const tree = observation.facts?.aria
+    if (held === undefined || held.tree !== tree) held = { tree, since: time.now() }
+    return passes(observation) && time.now() - held.since >= baselineHoldMs
   }
 }
 

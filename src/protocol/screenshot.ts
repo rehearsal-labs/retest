@@ -220,15 +220,16 @@ export const attachmentSchema: Schema<Attachment> = s.object({
 })
 
 /**
- * Why a screenshot's name cannot name a baseline file, or undefined when it can: lowercase letters, digits, dots,
- * dashes and underscores, starting with a letter or a digit, so it is one file name on every file system.
+ * Why a screenshot's name, or another `kind` of baseline's, cannot name a baseline file, or undefined when it can:
+ * lowercase letters, digits, dots, dashes and underscores, starting with a letter or a digit, so it is one file name on
+ * every file system.
  *
  * @example screenshotNameProblem('Dashboard') // 'A screenshot's name is lowercase letters, …'
  */
-export function screenshotNameProblem(name: string): string | undefined {
-  if (name.length > screenshotNameLimit) return `A screenshot's name is at most ${screenshotNameLimit} characters, and this one has ${name.length}.`
+export function screenshotNameProblem(name: string, kind = 'screenshot'): string | undefined {
+  if (name.length > screenshotNameLimit) return `A ${kind}'s name is at most ${screenshotNameLimit} characters, and this one has ${name.length}.`
   if (/^[a-z0-9][a-z0-9._-]*$/.test(name)) return undefined
-  return "A screenshot's name is lowercase letters, digits, dots, dashes and underscores, starting with a letter or a digit, such as 'dashboard' or 'chart-empty'."
+  return `A ${kind}'s name is lowercase letters, digits, dots, dashes and underscores, starting with a letter or a digit, such as 'dashboard' or 'chart-empty'.`
 }
 
 /**
