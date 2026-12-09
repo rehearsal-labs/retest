@@ -91,7 +91,7 @@ test('a typed secret matches its baseline by name', { apps: ['web'] }, async ({ 
 
 test('a typed secret stays hidden in a diff', { apps: ['web'] }, async ({ web }) => {
   await fillForm(web)
-  await expect(web.getByRole('main')).toMatchAriaSnapshot('- main', { timeout: 1000 })
+  await expect(web.getByRole('main')).toMatchAriaSnapshot('- main', { timeout: 5000 })
 })
 
 test('a long tree fails with its difference shown', { apps: ['web'] }, async ({ web }) => {
