@@ -64,14 +64,15 @@ export class InputRequestTracker {
   /**
    * The requests the page, or every page of its browser context, sent since it opened, each with its answer's status once
    * it came. `allHeaders` reads the headers the browser added too, such as cookies, of a request whose answer came:
-   * Playwright has them by then, and reading them earlier waits for the answer.
+   * Playwright has them by then, and reading them earlier waits for the answer. A closed page's requests have only the
+   * headers the page set.
    */
   async sent(scope: 'page' | 'context', allHeaders: boolean): Promise<SentRequest[]> {
     const requests = (scope === 'page' ? this.#sent : this.#contextSent).map(async (request) => {
       const body = request.postData()
       const status = request.existingResponse()?.status()
       const cut = body !== null && body.length > sentBodyLimit ? `${body.slice(0, sentBodyLimit)}…` : body
-      const headers = allHeaders && status !== undefined ? await request.allHeaders() : request.headers()
+      const headers = allHeaders && status !== undefined ? await request.allHeaders().catch(() => request.headers()) : request.headers()
       return { method: request.method(), url: request.url(), headers, ...(cut === null ? {} : { body: cut }), ...(status === undefined ? {} : { status }) }
     })
     return Promise.all(requests)
