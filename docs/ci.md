@@ -102,8 +102,6 @@ docker run --rm --init --cap-drop ALL \
 
 Docker gives `/dev/shm` 64 MB by default; pass `--shm-size` for large pages on Google Chrome.
 
-The package's own [`docker/linux/Dockerfile`](../docker/linux/Dockerfile) is Retest's test image, not a base for your tests. It holds Google Chrome, Debian's Chromium, all three of Playwright's browsers and `ffmpeg`, and runs Retest's own checks.
-
 ## Reports and GitHub Actions
 
 Pass `--reporter junit` to print the terminal report and write `<run>/junit.xml`. The default path is `.retest/runs/<time>/junit.xml`, or `<dir>/junit.xml` with `--output <dir>`:

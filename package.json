@@ -70,7 +70,6 @@
     "docs/compatibility/conformance.md",
     "docs/compatibility/firefox.md",
     "docs/compatibility/webkit.md",
-    "docker/linux/Dockerfile",
     "docker/linux/chromium-seccomp.json",
     "CHANGELOG.md",
     "crates/supervisor/Cargo.toml",

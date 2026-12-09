@@ -460,7 +460,6 @@ test('checks a locator like a value', async ({ page }) => {
         'crates/supervisor/src/jobs.rs',
         'crates/supervisor/src/main.rs',
         'crates/supervisor/src/reply.rs',
-        'docker/linux/Dockerfile',
         'docker/linux/chromium-seccomp.json',
         'docs/ci.md',
         'docs/coding-agents.md',
@@ -503,7 +502,7 @@ test('checks a locator like a value', async ({ page }) => {
         assert.ok(published.includes(path), `${path} is published`)
       }
       assert.deepEqual(published.filter((path) => /^dist\/browser\/|\/(cdp|firefox|webkit)\//.test(path)), [], "no code of Retest's own browser drivers is published")
-      assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|crates\/supervisor\/NOTICES|docker\/linux\/Dockerfile)$/.test(path)), [], 'no binary is published')
+      assert.deepEqual(published.filter((path) => !path.startsWith('dist/') && !/\.(rs|toml|lock|txt|json|md)$|^(LICENSE|NOTICE|crates\/supervisor\/NOTICES)$/.test(path)), [], 'no binary is published')
       for (const path of published.filter((file) => file.endsWith('.js'))) {
         const source = join(repositoryRoot, 'src', path.slice('dist/'.length).replace(/\.js$/, '.ts'))
         assert.ok(existsSync(source), `${path} is built from a source file that still exists`)
