@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { readRunFolder } from '../../src/store/read-run-folder.ts'
 import { openApp } from './browser-harness.ts'
-import { budgets, configSource, runCli, runProject, writeProject } from './cli-harness.ts'
+import { appServerCommand, budgets, configSource, freePort, runCli, runProject, writeProject } from './cli-harness.ts'
 
 describe('sharding, report merge and --repeat-each', () => {
   const passTest = (name: string): string => `import { expect, test } from 'retest'
@@ -159,6 +159,25 @@ test('checks a different title', async ({ page }) => {
       assert.equal(share.result?.failure?.message, expectedMessage)
       assert.doesNotMatch(share.stdout, /has no tests to run/)
     }
+  })
+
+  test('a file of setups alone is in no share, and an empty share runs no setup', async (t) => {
+    const port = await freePort()
+    const url = `http://127.0.0.1:${port}`
+    const opens = "  await page.goto('/')\n  await expect(page.getByRole('heading')).toHaveText('Served by the app server')\n"
+    const root = await writeProject(t, {
+      'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)}, start: { command: ${JSON.stringify(appServerCommand(port))}, ready: ${JSON.stringify(url)} } }) }, states: ['opened'] }`),
+      'tests/a.setup.retest.ts': `import { expect, test } from 'retest'\n\ntest.setup('opened', async ({ page }) => {\n${opens}})\n`,
+      'tests/b.retest.ts': `import { expect, test } from 'retest'\n\ntest('starts from the opened page', { state: 'opened' }, async ({ page }) => {\n${opens}})\n`,
+    })
+
+    const first = await runProject(t, root, { args: ['--shard=1/2'], reporter: 'human', timeouts: budgets() })
+    assert.equal(first.exit.code, 0, first.stderr)
+    assert.deepEqual(first.result?.files.flatMap((file) => file.tests).map((item) => item.name).sort(), ['opened', 'starts from the opened page'])
+    const second = await runProject(t, root, { args: ['--shard=2/2'], reporter: 'human', timeouts: budgets() })
+    assert.equal(second.exit.code, 0, second.stderr)
+    assert.match(second.stdout, /Share 2\/2 has no tests to run\./)
+    assert.deepEqual(second.result?.files, [])
   })
 
   test('test.only with three shares runs only what the whole run runs', async (t) => {
