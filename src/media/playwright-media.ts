@@ -1,6 +1,5 @@
 import type { MediaExit } from './client.ts'
 import type { EncoderProbe, Ended, FrameSequence, FrameSequenceRequest, Hello, LeftoverFile, Leftovers, Released, StartRecording } from './protocol.ts'
-import type { ProcessExit } from '../shared/process-exit.ts'
 import { lstatSync, unlinkSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { errorMessage } from '../protocol/failures.ts'
@@ -49,23 +48,20 @@ export async function startPlaywrightMedia(location: PlaywrightMediaLocation, ti
 }
 
 /**
- * The recorder in Retest's own process. Its `pid` is Retest's own, since it runs there; `exited` settles when it is
- * closed. Each recording's encoder is a child of this process that ends with its recording, and `close` stops every one.
+ * The recorder in Retest's own process. Its `pid` is Retest's own, since it runs there. Each recording's encoder is a
+ * child of this process that ends with its recording, and `close` stops every one.
  */
 export class PlaywrightMedia {
   readonly hello: Hello
   readonly pid: number = process.pid
-  readonly exited: Promise<ProcessExit>
   readonly #ffmpeg: string
   readonly #encoder: EncoderProbe
   readonly #recordings = new Map<string, PlaywrightRecording>()
-  readonly #exit = Promise.withResolvers<ProcessExit>()
   #closing: Promise<MediaExit> | undefined
 
   constructor(ffmpeg: string, encoder: EncoderProbe) {
     this.#ffmpeg = ffmpeg
     this.#encoder = encoder
-    this.exited = this.#exit.promise
     const revision = /^ffmpeg-(\d+)$/.exec(basename(dirname(ffmpeg)))?.[1]
     this.hello = {
       type: 'hello',
@@ -160,7 +156,7 @@ export class PlaywrightMedia {
 
   /**
    * Closes the recorder: every recording still running ends `stopped`, every finishing one gets the time left to end,
-   * every recording's kept frames are removed, and `exited` settles. A second call waits for the first.
+   * every recording's kept frames are removed. A second call waits for the first.
    * `forced` says an encoder was killed; it rejects when an encoder's end is not seen within `timeoutMs`.
    */
   close(timeoutMs: number): Promise<MediaExit> {
@@ -183,9 +179,7 @@ export class PlaywrightMedia {
       recording.release()
     }
     const gone = await Promise.all(recordings.map((recording) => recording.encoderGone(until - performance.now())))
-    const exit: ProcessExit = { code: 0, signal: null }
-    this.#exit.resolve(exit)
     if (gone.includes(false)) throw new Error(`${gone.filter((ended) => !ended).length} of Playwright's ffmpeg encoders did not end within the recorder's ${timeoutMs} ms close.`)
-    return { ...exit, forced }
+    return { code: 0, signal: null, forced }
   }
 }
