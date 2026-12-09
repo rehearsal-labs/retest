@@ -475,7 +475,7 @@ describe('agent-device snapshot trees and locators', () => {
 
   // toMatchAriaSnapshot through the parent's own check on the benchmark app's recorded Android tree, the saved task's
   // title a secret's value. Android refuses typing a secret, but a value the app shows is redacted.
-  test('toMatchAriaSnapshot reads an Android screen, shows a secret the app shows as its name, and fails with the tree it read', async (t) => {
+  test('toMatchAriaSnapshot reads an Android screen, shows a secret typed into a field as its value under the hint, and fails with the tree it read', async (t) => {
     const typed = 'Release checklist 7'
     let saved: string | undefined
     const port: AgentDevicePort = {
@@ -515,8 +515,9 @@ describe('agent-device snapshot trees and locators', () => {
     const empty = ['- textbox "Task title"', '- button "Save"', '- text: saved_task'].join('\n')
     assert.deepEqual(await check(empty, 1000), { expected: empty, actual: empty })
     saved = typed
-    const filled = ['- textbox "{{task}}"', '- button "Save"', '- text: {{task}}'].join('\n')
-    assert.deepEqual(await check(`\n    - textbox /\\{\\{task\\}\\}/\n    - button "Save"\n    - text: {{task}}\n  `, 1000), { expected: ['- textbox /\\{\\{task\\}\\}/', '- button "Save"', '- text: {{task}}'].join('\n'), actual: ['- textbox /\\{\\{task\\}\\}/', '- button "Save"', '- text: {{task}}'].join('\n') })
+    const filled = ['- textbox "Task title": {{task}}', '- button "Save"', '- text: {{task}}'].join('\n')
+    const pattern = ['- textbox "Task title": /\\{\\{task\\}\\}/', '- button "Save"', '- text: {{task}}'].join('\n')
+    assert.deepEqual(await check(pattern, 1000), { expected: pattern, actual: pattern })
     const failed = await check(empty, 300)
     assert.deepEqual([failed.failure?.class, failed.expected, failed.actual], ['check_failed', empty, filled])
     assert.equal(failed.failure?.message, `The ARIA tree of a look at getByTestId('android:id/content') does not match the snapshot. Element: the Other "android:id/content".`)

@@ -120,6 +120,10 @@ export type StandInRunOptions = {
   readonly screen: (app: FakeApp) => FakeElement[]
   /** The test file's source; its tests use the app `phone`, or `desk` on macOS. */
   readonly tests: string
+  /** More test files, by their paths in the project. */
+  readonly moreTests?: Readonly<Record<string, string>>
+  /** The network file an iOS target reads for its client. */
+  readonly network?: string
   /** Settles or throws as the runtime's own close does. */
   readonly closeRuntime?: () => Promise<void>
   /** The runtime deletes its device when the run discards it, and then says it is gone. */
@@ -139,7 +143,7 @@ export type StandInRunOptions = {
 export type StandInRun = { readonly result: RunResult; readonly events: RetestEvent[]; readonly app: FakeApp; readonly starts: number }
 
 /** Runs `tests` against one native stand-in app through the whole runner. */
-export async function standInRun(t: TestContext, { platform = 'ios-simulator', screen, tests, closeRuntime, deletes = false, prepare, options: extra = {}, device = 'iPhone 17', configFields = '', secretEnvironment = {} }: StandInRunOptions): Promise<StandInRun> {
+export async function standInRun(t: TestContext, { platform = 'ios-simulator', screen, tests, moreTests = {}, network, closeRuntime, deletes = false, prepare, options: extra = {}, device = 'iPhone 17', configFields = '', secretEnvironment = {} }: StandInRunOptions): Promise<StandInRun> {
   const app = new FakeApp({ platform, screen })
   const port = await app.listen()
   t.after(() => app.close())
@@ -170,8 +174,9 @@ export async function standInRun(t: TestContext, { platform = 'ios-simulator', s
   }
   const target = platform === 'macos' ? `desk: { platform: 'macos', appPath: 'TaskDesk.app'` : `phone: { platform: 'ios-simulator', appPath: 'TaskPhone.app', device: ${JSON.stringify(device)}, runtime: '26.5'`
   const root = tempProject({
-    [configFileName]: `import { defineConfig, env } from 'retest'\nexport default defineConfig({ apps: { ${target}, diagnostics: { logs: 'none' } } }, ${configFields} })\n`,
+    [configFileName]: `import { defineConfig, env } from 'retest'\nexport default defineConfig({ apps: { ${target}, diagnostics: { logs: 'none'${network === undefined ? '' : `, network: { path: ${JSON.stringify(network)}, client: 'ios' }`} } } }, ${configFields} })\n`,
     'tests/app.retest.ts': tests,
+    ...moreTests,
   })
   const loaded = await loadConfig(join(root, configFileName))
   assert.ok(loaded.ok, loaded.ok ? '' : loaded.failure.message)
@@ -180,7 +185,7 @@ export async function standInRun(t: TestContext, { platform = 'ios-simulator', s
   const folder = newRunFolder()
   const store = RunStore.create(folder)
   const options: RunOptions = {
-    files: ['tests/app.retest.ts'],
+    files: ['tests/app.retest.ts', ...Object.keys(moreTests)],
     rootDir: root,
     apps: { kind: 'config', config: loaded.config, secrets: secrets.secrets },
     timeouts: { ...quickTimeouts, setup: 5000, action: 3000, assertion: 1000, cleanup: 600, test: 15_000 },

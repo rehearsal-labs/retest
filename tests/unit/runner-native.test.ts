@@ -665,6 +665,19 @@ test('checks a state the app never shows', { apps: ['phone'] }, async ({ phone }
       assert.equal(run.starts, 2, 'the second test started a runtime of its own')
       assert.equal(run.events.some((event) => event.type === 'lease.expired'), false, 'no lease outlived its test')
     })
+    test('two workers take turns on one simulator for a target that reads a network file, so neither is refused the file', { timeout: 60_000, ...nativeApps }, async (t) => {
+      const testFile = (name: string): string => `import { expect, test } from 'retest'\ntest('${name} sees the state', { apps: ['phone'] }, async ({ phone }) => {\n  await expect(phone.getByTestId('state')).toHaveText('Open')\n  await new Promise((done) => setTimeout(done, 500))\n})\n`
+      const run = await standInRun(t, {
+        device: 'iPhone 17 read for its network file',
+        network: join(tempFolder('native-network-workers-'), 'network.jsonl'),
+        screen: stateScreen,
+        tests: testFile('first'),
+        moreTests: { 'tests/second.retest.ts': testFile('second') },
+        options: { workers: 2 },
+      })
+      const results = run.result.files.flatMap((file) => file.tests)
+      assert.deepEqual(results.map((result) => result.status), ['passed', 'passed'], JSON.stringify(run.result.files))
+    })
   })
 
   describe('the native page adapter', () => {

@@ -478,11 +478,12 @@ function targetOf(source: NeedsSource, app: string): LoadedTarget | undefined {
 
 // The desktop is one, the Mac Retest runs on; an Android emulator or device is one by its name or serial; a data folder
 // is its real path. A simulator is one device and runtime for each worker, since each worker keeps a simulator of its own.
+// A target that reads a network file takes turns on one: the file's records could not tell two tests apart.
 function targetResource(target: LoadedTarget, worker: number | undefined): { kind: 'desktop' | 'device' | 'data-folder'; name: string; key: string } | undefined {
   if ('platform' in target) {
     if (target.platform === 'macos') return { kind: 'desktop', name: 'macos', key: 'macos' }
     const name = nativeRuntimeKey(target)
-    return { kind: 'device', name, key: target.platform === 'ios-simulator' && worker !== undefined ? `${name} #${worker}` : name }
+    return { kind: 'device', name, key: target.platform === 'ios-simulator' && worker !== undefined && target.diagnostics?.network === undefined ? `${name} #${worker}` : name }
   }
   if (target.browser === 'electron' && target.userDataDir !== undefined) return { kind: 'data-folder', name: target.userDataDir, key: folderKey(target.userDataDir) }
   return undefined

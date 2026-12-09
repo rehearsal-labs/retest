@@ -79,9 +79,21 @@ Retest never uses or changes a simulator you made.
 | The app and its data | Removes them; the next test installs the app again |
 | The app's privacy grants | Resets them |
 | Keychain, pasteboard, status bar overrides | Resets them |
-| Photos, contacts, settings, logs, other apps | Keeps them |
 
-Set `fresh: true` on the target to get a new simulator for each test, deleted after it:
+Retest does not reset these, so a test may find them as an earlier test left them:
+
+- A web sign-in made through Safari or a web sheet
+- The app's notification permission
+- The keyboard's first-run card, shown only once, and the words the keyboard learned
+- A location a test set
+- Appearance, such as dark mode, and text size
+- A system app or a system alert left in front
+- Other apps, such as one another project installed
+- The orientation
+- Photos, contacts, settings and logs
+
+Use `fresh: true` when a test needs a simulator no earlier test touched, such as for a first sign-in.
+Retest then makes a new simulator for each test and deletes it after:
 
 ```ts
 phone: { platform: 'ios-simulator', appPath: './TaskPhone.app', device: 'iPhone 17', runtime: '26.5', fresh: true },
@@ -92,8 +104,10 @@ The run says so in one line: `Retest deleted its kept simulator and made a new o
 This was checked with a stand-in only, not yet on a real simulator.
 When a test's clean-up fails, Retest deletes its simulator, so the next test does not wait for it.
 Each worker keeps a simulator of its own, so tests on one device type and runtime run side by side, such as on `retest-kept-2 iPhone 17 (26.5)`.
+A target with `diagnostics.network` takes turns on one simulator instead, since its file's records cannot tell two tests apart.
 A second Retest process running at the same time keeps its own too.
-Delete the kept simulators with `npx retest doctor --remove-simulators`. One that a run is using stays.
+Kept simulators stay booted after a run, until `npx retest doctor --remove-simulators` deletes them.
+One that a run is using stays.
 
 On one Mac with 14 cores and 36 GB, a small test took 11 to 12 s on a kept simulator and 45 to 59 s on a new one.
 On the same Mac, 12 small tests on six device types took 208 s with 1 worker, 122 s with 2, 98 s with 4 and 66 s with 6, and all passed.
@@ -101,6 +115,7 @@ On the same Mac, 8 small tests on one iPhone took 89 s with 1 worker, 55 to 57 s
 That was once each worker had its simulator.
 Retest makes new kept simulators one at a time, about 40 s each.
 A worker whose simulator exists does not wait for that.
+The wait for a turn does not count against the setup timeout; the making does.
 The first run with 4 workers took 195 s, and 6 of 8 tests passed.
 Each first boot still loaded the Mac, up to a load of 547.
 Two tests failed where Retest could not read the Mac's processes in time.
@@ -147,7 +162,8 @@ Each element type shows under one role, a role `getByRole` finds it by:
 - On Android the tree holds only the app's own elements. The status bar and any window over the app are left out.
 - An element of any other type shows as `generic` with its name. One with no name is left out, and what it holds shows in its place.
 - A scroll indicator is left out, since it shows where a view is scrolled, not what it holds. On iOS that is an adjustable element that is not an accessibility element, and on macOS a ScrollBar.
-- A field shows its value and a secure field shows `•••`. An iOS field whose value equals its placeholder shows none, since Retest cannot tell the two apart.
+- A field shows its value and a secure field shows `•••`, even when the value equals the field's name. An iOS field whose value equals its placeholder shows none, since Retest cannot tell the two apart.
+- On Android a filled field is named by its hint, since Android labels it by its text: `- textbox "Task title": Buy milk`.
 - A switch or checkbox that is on shows `[checked]`, a disabled control `[disabled]`, and a selected one `[selected]`.
 - A secret typed into a field reads as `{{name}}` in the tree, the baseline and the diff.
 - Only a locator takes it. `expect(app)` has no page form on a phone or Mac app.
