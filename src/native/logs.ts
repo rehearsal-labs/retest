@@ -8,7 +8,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { boundText, sanitizeText } from '../diagnostics/sanitize.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { childEnvironment, commandOf, endProblem, endRecorded, killRecordedNow } from './processes.ts'
+import { childEnvironment, commandOf, endProblem, endRecorded, killRecordedNow, offExit, onExit } from './processes.ts'
 import { simulatorAppProcesses } from './ios-simulator.ts'
 
 export type NativeLogSourceName = 'simctl-stdout' | 'macos-stdout'
@@ -163,7 +163,7 @@ export async function launchLoggedNativeApp(options: LoggedNativeLaunchOptions):
     if (presence.state !== 'present' || !(presence.command === target.executable || presence.command.startsWith(`${target.executable} `))) { source.unavailable('the app log source could not be opened'); throw new Error('The launched app command could not be reconciled.') }
     const app = { pid: started, command: presence.command, startedAt: presence.startedAt }
     const lastResort = (): void => killRecordedNow([app], tools)
-    process.on('exit', lastResort)
+    onExit(lastResort)
     source.bind(app, 'macos-stdout'); source.attach(child.stdout)
     let stopping: Promise<void> | undefined
     return { process: app, stop: () => stopping ??= (async () => {
@@ -171,7 +171,7 @@ export async function launchLoggedNativeApp(options: LoggedNativeLaunchOptions):
       child.stdout.destroy()
       // The hook stays while the app may still run.
       if (problem !== undefined) throw new Error(problem)
-      process.off('exit', lastResort)
+      offExit(lastResort)
     })() }
   }
   // Console mode streams the owned app without a raw spool. It does not reliably print a launch pid.

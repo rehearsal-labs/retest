@@ -36,7 +36,7 @@ import { describeElement, elementTypeNumbers, enabledReading, identifierOf, loca
 import { launchLoggedNativeApp, NativeLogSource } from '../../src/native/logs.ts'
 import { NativeOutputLines } from '../../src/native/output.ts'
 import { decodePng, pngSize } from '../../src/native/png.ts'
-import { commandOf, endRecorded, listProcesses, OwnedProcess, processExists, systemTools } from '../../src/native/processes.ts'
+import { commandOf, endRecorded, exitHooks, listProcesses, OwnedProcess, processExists, systemTools } from '../../src/native/processes.ts'
 import { scopeSource } from '../../src/native/source-scope.ts'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
 import { ariaLines, ariaMatches } from '../../src/protocol/aria-snapshot.ts'
@@ -1057,20 +1057,20 @@ describe('native logs', () => {
   }
 
   test('a logged macOS app runs in a process group of its own, and an exit hook ends it until it is stopped', macDriver, async (t) => {
-    const before = new Set(process.listeners('exit'))
+    const before = new Set(exitHooks)
     const launched = await launchLoggedNativeApp({ source: source(), tools: systemTools, launch: { arguments: ['600'], environment: {} }, timeoutMs: 5000, target: { platform: 'macos', executable: '/bin/sleep' } })
     t.after(() => launched.stop().catch(() => undefined))
     const pid = launched.process.pid
     assert.equal(launched.process.command, '/bin/sleep 600')
     assert.equal(typeof launched.process.startedAt, 'string', 'the app is recorded by its start too')
     assert.equal(groupOf(pid), pid, 'a stop meant for the Retest process group never reaches the app')
-    const hooks = process.listeners('exit').filter((listener) => !before.has(listener))
+    const hooks = [...exitHooks].filter((listener) => !before.has(listener))
     assert.equal(hooks.length, 1, 'an exit hook stands for the app while it runs')
-    hooks[0]?.(0)
+    hooks[0]?.()
     for (let tries = 0; tries < 100 && processExists(pid); tries += 1) await sleep(20)
     assert.equal(processExists(pid), false, 'the exit hook ended the recorded app')
     await launched.stop()
-    assert.equal(process.listeners('exit').filter((listener) => !before.has(listener)).length, 0, 'the hook goes once the app is confirmed ended')
+    assert.equal([...exitHooks].filter((listener) => !before.has(listener)).length, 0, 'the hook goes once the app is confirmed ended')
   })
 
   test('a logged iOS launch that cannot be reconciled ends the console launcher Retest started, and nothing else', macDriver, async (t) => {
