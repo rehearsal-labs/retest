@@ -611,8 +611,10 @@ describe('context options', () => {
     assert.equal(browsersOpenFailure(new Error('browser.newContext: Unknown permission: x'), undefined, 'chromium'), undefined)
   })
 
-  test('a browser that is not installed says how to install it, with retest install', () => {
+  test('a browser that is not installed says how to install it, with retest install, and where Retest looked when PLAYWRIGHT_BROWSERS_PATH names a folder', () => {
     assert.equal(installAdvice('Firefox', undefined), 'Install it with npx retest install firefox.')
+    assert.equal(installAdvice('Chromium', undefined, '/ms-playwright'), 'Install it with npx retest install chromium; Retest looked in /ms-playwright, the folder PLAYWRIGHT_BROWSERS_PATH names.')
+    assert.equal(installAdvice('Chromium', undefined, '0'), 'Install it with npx retest install chromium.')
     assert.equal(installAdvice('Chromium', 'chrome'), 'Install it with npx retest install chrome.')
     assert.equal(installAdvice('Chromium', 'msedge'), 'Install it with npx retest install msedge.')
     assert.equal(installAdvice('Chromium', 'chrome-beta'), "Install it from Google's own download page; retest install installs the stable release of Chrome and Edge alone.")

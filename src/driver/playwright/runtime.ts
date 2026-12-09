@@ -546,7 +546,7 @@ function launchFailure(named: string, error: unknown, timeoutMs: number, launch:
   const missing = /Executable doesn't exist|distribution '[^']+' is not found/.test(playwrightErrorText(error))
   // Playwright ends a missing channel's first line with its own "Failed to launch browser", which the advice replaces.
   const said = missing ? playwrightErrorText(error).replace(/\s*Failed to launch browser\.?$/, '') : playwrightErrorText(error)
-  const install = missing ? ` ${installAdvice(named, launch.channel)}` : ''
+  const install = missing ? ` ${installAdvice(named, launch.channel, process.env['PLAYWRIGHT_BROWSERS_PATH'])}` : ''
   return `${named} did not start on the Playwright driver: ${said}${said.endsWith('.') ? '' : '.'}${install}`
 }
 
@@ -570,12 +570,14 @@ export function startedChannel(engine: WebEngine, channel: string | undefined, e
 /**
  * What to run to install a browser the Playwright driver starts: `retest install`, which runs Playwright's installer, for
  * Playwright's own build of an engine and for the stable releases of Chrome and Edge. Their other channels come from
- * Google's and Microsoft's own downloads.
+ * Google's and Microsoft's own downloads. A folder `PLAYWRIGHT_BROWSERS_PATH` names, other than 0, is where Retest
+ * looked for Playwright's own build.
  *
  * @example installAdvice('Firefox', undefined) // 'Install it with npx retest install firefox.'
  */
-export function installAdvice(named: string, channel: string | undefined): string {
-  if (channel === undefined) return `Install it with npx retest install ${named.toLowerCase()}.`
+export function installAdvice(named: string, channel: string | undefined, browsersPath?: string): string {
+  const looked = browsersPath === undefined || ['', '0'].includes(browsersPath) ? '' : `; Retest looked in ${browsersPath}, the folder PLAYWRIGHT_BROWSERS_PATH names`
+  if (channel === undefined) return `Install it with npx retest install ${named.toLowerCase()}${looked}.`
   if (channel === 'chrome' || channel === 'msedge') return `Install it with npx retest install ${channel}.`
   return `Install it from ${channel.startsWith('msedge') ? "Microsoft's" : "Google's"} own download page; retest install installs the stable release of Chrome and Edge alone.`
 }
