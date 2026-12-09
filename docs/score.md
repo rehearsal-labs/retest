@@ -49,7 +49,9 @@ Fix next:
   2. (+5 pts) http://localhost:3000/notes/tools: 2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Add an aria-label, a label or a data-testid.
 ```
 
-Test honesty comes from verify. App testability is graded on the page each passing test ends on, as the test left it, with what the page threw, logged and got a 5xx answer for while the test ran. An answer the test's own route gave is not counted. Each page is graded once for each origin and path, and each part is the average over those pages. Tests on phone, Mac and Electron targets are left out, and one line says how many.
+Test honesty comes from verify. App testability is graded on the page each passing test ends on, as the test left it, with what the page threw, logged and got a 5xx answer for while the test ran. An answer the test's own route gave is not counted. Each page is graded once for each origin and path, and each part is the average over those pages.
+
+Test honesty counts tests on every target. App testability is graded on browser pages and Electron windows only, the pages whose controls Retest reads: a passing test that ends on a phone or a Mac app adds no page. When no page could be graded, the honesty parts alone make the score, strict tests out of 42 and mutants killed out of 58, and the card says in one line that app testability was not graded. A suite score is not yet checked on Electron, phones or Mac apps.
 
 ## What each part measures
 
@@ -75,13 +77,13 @@ A control is an element the page shows with the role `button`, `link`, `textbox`
 | Layout | 20 | 8 | the four layout checks that are clean, over 4 |
 | Runtime errors | 20 | 8 | the three runtime checks that are clean (no uncaught error, no console error, no 5xx answer), over 3 |
 
-A suite's four app parts are a page's points times 0.4, with each page's share averaged. Each part is its points times its share, rounded to a whole number. The score is the sum of the parts, so the card adds up. A part with nothing to count, such as a page with no controls, keeps all its points and says `0 controls`.
+A suite's four app parts are a page's points times 0.4, with each page's share averaged. With no page graded, strict tests are worth 42 and mutants killed 58. Each part is its points times its share, rounded to a whole number. The score is the sum of the parts, so the card adds up. A part with nothing to count, such as a page with no controls, keeps all its points and says `0 controls`.
 
 ## Read "Fix next"
 
 Every point a part lost is on one line of "Fix next". A part with several problems shares its lost points between them by their size: 2 unnamed buttons and 1 unnamed link share Named controls' lost points two to one. The lines are ranked by points. A page's card shows the five with the most, and a suite's card shows them all.
 
-Each line names the page, or a test by its file and line, what Retest counted, and what to change. A suite's card heads its parts with test honesty, out of 60, and app testability, out of 40. A line about unnamed controls shows the start of the tag of up to three of them, with its `id`, `class`, `type` and `name`. A line about a shared name says where each control is, when the page gives it a landmark or a heading. Fix the first line, score the page again, and repeat. `--agent` prints that next step at the end of the card.
+Each line names the page, or a test by its file and line, what Retest counted, and what to change. A suite's card heads its parts with test honesty, out of 60, and app testability, out of 40, or with test honesty alone when no page was graded. A line about unnamed controls shows the start of the tag of up to three of them, with its `id`, `class`, `type` and `name`. A line about a shared name says where each control is, when the page gives it a landmark or a heading. Fix the first line, score the page again, and repeat. `--agent` prints that next step at the end of the card.
 
 ## Options and exit codes
 

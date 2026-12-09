@@ -2,14 +2,10 @@ import type { OwnedPage, RequestResult, WriteRequest } from '../driver/contract.
 import type { CommandResult, PageCommand } from '../protocol/commands.ts'
 import type { SourceLocation } from '../protocol/failures.ts'
 import type { Variant } from '../protocol/variant.ts'
-import type { Selection } from './contract.ts'
-import type { Plan } from './plan.ts'
-import type { RunConfig } from './run-config.ts'
 import { describeCommand } from '../protocol/commands.ts'
 import { failure } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { variantKey } from '../protocol/variant.ts'
-import { testSelected, variantSelected } from './selection.ts'
 
 /**
  * What verify learned of an attempt's body: its last write request no route of the test answered, and its last input
@@ -30,10 +26,10 @@ export type AttemptFacts = {
 export type Mutant = ({ readonly name: 'network-fail'; readonly app: string; readonly request: WriteRequest } | { readonly name: 'skip-action'; readonly position: number; readonly line: string }) & { readonly subject: string; readonly waitMs: number }
 
 /**
- * How a run takes part in verify: it keeps each attempt's facts and each test it left out by `mutationKey`, and runs
- * each test's mutant. A score's first run also watches each attempt's pages (`Watch`).
+ * How a run takes part in verify: it keeps each attempt's facts by `mutationKey`, and runs each test's mutant. A score's
+ * first run also watches each attempt's pages (`Watch`).
  */
-export type Mutation = { readonly facts: Map<string, AttemptFacts>; readonly leftOut: Set<string>; readonly mutants?: ReadonlyMap<string, Mutant>; readonly watch?: Watch }
+export type Mutation = { readonly facts: Map<string, AttemptFacts>; readonly mutants?: ReadonlyMap<string, Mutant>; readonly watch?: Watch }
 
 /**
  * Told an attempt's pages before its body runs, with the run's redaction, it answers what to do once the body ended:
@@ -56,32 +52,9 @@ export function mutantWaitMs(configuredMs: number, longestWaitMs: number): numbe
   return Math.max(1000, Math.min(configuredMs, 3 * longestWaitMs))
 }
 
-/**
- * The plan without the variants of each test on a target that is not a browser, Electron's included: verify runs on
- * browsers only. Each one the selection chose, setups and skipped tests apart, goes into `leftOut`.
- */
-export function onBrowsersOnly(plan: Plan, config: RunConfig, selection: Selection, leftOut: Set<string>): Plan {
-  const onBrowsers = (targets: Variant): boolean =>
-    Object.entries(targets).every(([app, name]) => {
-      const target = config.apps.get(app)?.targets.get(name)
-      return target !== undefined && 'browser' in target && target.browser !== 'electron'
-    })
-  const files = plan.files.map((file) => {
-    if (!file.ok) return file
-    const tests = file.tests.map((test) => {
-      const chosen = test.registered.setup !== true && test.registered.skip !== true && testSelected(test, selection)
-      // Only a run from a config has targets that are not browsers, and its variants are named.
-      for (const targets of test.variants.filter((each) => !onBrowsers(each))) if (chosen && variantSelected(test.testId, targets, selection)) leftOut.add(mutationKey(test.testId, targets))
-      return { ...test, variants: test.variants.filter(onBrowsers) }
-    })
-    return { ...file, tests }
-  })
-  return { ...plan, files }
-}
-
 // Input steps by command kind: click with dblclick and tap, fill with typing key by key and clear, press, check,
-// uncheck, select and dragTo.
-const inputKinds: ReadonlySet<string> = new Set(['click', 'tap', 'fill', 'clear', 'press', 'check', 'uncheck', 'select', 'dragTo'])
+// uncheck, select, dragTo and a phone's swipe. A scroll and a read send the app no input.
+const inputKinds: ReadonlySet<string> = new Set(['click', 'tap', 'fill', 'clear', 'press', 'check', 'uncheck', 'select', 'dragTo', 'swipe'])
 
 /**
  * One attempt's part in verify. The running test tells it each input step of the body, each assertion and inbox read
@@ -180,6 +153,7 @@ function nothingChanged(command: PageCommand): CommandResult | undefined {
     case 'fill':
     case 'clear':
     case 'press':
+    case 'swipe':
       return { ok: true, kind: command.kind }
     default:
       return undefined

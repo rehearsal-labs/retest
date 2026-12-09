@@ -18,11 +18,11 @@ import { runWith } from './run.ts'
 export type VerifyOptions = Omit<RunOptions, 'updateScreenshots' | 'updateSnapshots' | 'repeatEach' | 'shard'> & { readonly mutations?: readonly VerifyMutantName[] }
 
 /**
- * Proves that a test that passes fails when the app breaks. A strict first run with no retry runs the tests on browser
- * targets as `runFiles` would, with `reporters`, and notes what each attempt's body did; tests on other targets are
- * left out and counted. Then each test that passed cleanly runs once for each mutant it gives something to break: its
- * last write request answered with 500 (`network-fail`), or its last input step before a page check sending nothing
- * (`skip-action`). Each mutant is a run of its own, with no retry and no reporter, in the run folder's `mutants`
+ * Proves that a test that passes fails when the app breaks. A strict first run with no retry runs the tests on every
+ * target as `runFiles` would, with `reporters`, and notes what each attempt's body did. Then each test that passed
+ * cleanly runs once for each mutant it gives something to break: its last write request answered with 500
+ * (`network-fail`), on a page whose driver sees its requests, or its last input step before a page check sending
+ * nothing (`skip-action`). Each mutant is a run of its own, with no retry and no reporter, in the run folder's `mutants`
  * folder, so a mutant attempt is never a result of the first run.
  *
  * @example const result = await verifyFiles(options, [reporter])
@@ -37,7 +37,7 @@ export async function verifyWith(options: VerifyOptions, reporters: readonly Rep
   const { mutations: named = verifyMutantNames, ...runOptions } = options
   const { onOutput: _shownInFirstRun, ...quiet } = runOptions
   const mutations = verifyMutantNames.filter((name) => named.includes(name))
-  const first: Mutation = { facts: new Map(), leftOut: new Set(), ...(watch === undefined ? {} : { watch }) }
+  const first: Mutation = { facts: new Map(), ...(watch === undefined ? {} : { watch }) }
   const baseline = await runWith({ ...runOptions, strict: true, retries: 0 }, reporters, undefined, first)
   const tests = baseline.files.flatMap((file) => file.tests).filter((test) => test.setup !== true && test.status !== 'skipped')
   const clean = tests.filter((test) => test.status === 'passed' && test.warning === undefined)
@@ -52,7 +52,7 @@ export async function verifyWith(options: VerifyOptions, reporters: readonly Rep
     }
     if (mutants.size === 0) continue
     const lastFailed = clean.filter((test) => mutants.has(keyOf(test))).map((test) => ({ testId: test.testId, ...(test.variantKey === undefined ? {} : { variantKey: test.variantKey }), status: 'failed' as const }))
-    const mutated: Mutation = { facts: new Map(), leftOut: new Set(), mutants }
+    const mutated: Mutation = { facts: new Map(), mutants }
     const run = await runWith({ ...quiet, outputDir: join(options.outputDir, 'mutants', name), selection: { ...options.selection, lastFailed }, retries: 0, lastRunFile: false }, [], undefined, mutated)
     const results = new Map(run.files.flatMap((file) => file.tests).map((test) => [keyOf(test), test] as const))
     for (const [key, { subject }] of mutants) {
@@ -64,7 +64,7 @@ export async function verifyWith(options: VerifyOptions, reporters: readonly Rep
   const verified = tests.map((test) => verifiedTest(test, mutations.flatMap((name) => outcomes.get(`${name}\n${keyOf(test)}`) ?? [])))
   const all = verified.flatMap((test) => test.mutants)
   const count = (outcome: VerifyMutant['outcome']): number => all.filter((mutant) => mutant.outcome === outcome).length
-  const totals = { tests: verified.length, killed: count('killed'), survived: count('survived'), notApplicable: count('not_applicable'), error: count('error'), leftOut: first.leftOut.size }
+  const totals = { tests: verified.length, killed: count('killed'), survived: count('survived'), notApplicable: count('not_applicable'), error: count('error') }
   const exitCode = options.signal.aborted ? interruptedExitCode(options.signal) : exitOf(baseline.exitCode, totals)
   return { exitCode, durationMs: elapsedMs(startedAt), tests: verified, totals }
 }

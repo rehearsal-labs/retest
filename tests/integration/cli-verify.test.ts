@@ -204,10 +204,6 @@ test('passes on its second try', async ({ page }) => {
   writeFileSync('tried', '')
   await expect(page.getByRole('heading', { name: first ? 'Tasks' : 'Notes' })).toBeVisible({ timeout: 500 })
 })
-
-test('reads the phone app', { apps: ['phone'] }, async ({ phone }) => {
-  await expect(phone.getByText('Notes')).toBeVisible()
-})
 `
 
 type Project = { root: string; env: Readonly<Record<string, string>> }
@@ -267,7 +263,7 @@ test('a hollow test survives the mutant that breaks what it never checked, its h
     // The hook's save and its inputs are not the test's own.
     'with a note a hook saved > reads the heading': ['network-fail: not_applicable', 'skip-action: not_applicable'],
   })
-  assert.deepEqual(result.totals, { tests: 7, killed: 8, survived: 4, notApplicable: 2, error: 0, leftOut: 0 })
+  assert.deepEqual(result.totals, { tests: 7, killed: 8, survived: 4, notApplicable: 2, error: 0 })
   const [first] = result.tests
   assert.deepEqual(first?.mutants.map((mutant) => mutant.subject), ['POST /notes/api/inbox', "getByRole('button', { name: 'Add to inbox' }).click()"])
   // Each test is named as the run names it, and no mutant attempt is a result of the run: all seven passed there.
@@ -302,7 +298,7 @@ test('a mutant gets a verdict only when it acted, and only from a failure a brok
     // The hook's save goes through: only the body's write fails.
     'after a note a hook saved > adds a second note and checks only the list': ['network-fail: survived', 'skip-action: killed'],
   })
-  assert.deepEqual(result.totals, { tests: 6, killed: 6, survived: 3, notApplicable: 1, error: 2, leftOut: 0 })
+  assert.deepEqual(result.totals, { tests: 6, killed: 6, survived: 3, notApplicable: 1, error: 2 })
   const mutant = (name: string, mutation: string): VerifyResult['tests'][number]['mutants'][number] | undefined => result.tests.find((each) => each.name === name)?.mutants.find((each) => each.name === mutation)
   assert.equal(mutant('saves to a list of its own', 'network-fail')?.subject, 'POST /notes/api/:id')
   assert.equal(mutant('saves a note, naming the list again on a later visit', 'skip-action')?.message, 'the test did not reach the step at its place')
@@ -315,12 +311,11 @@ test('a mutant gets a verdict only when it acted, and only from a failure a brok
   )
 })
 
-test('the first run takes no retry, and a test on a target that is not a browser is left out without running', async (t) => {
+test('the first run takes no retry', async (t) => {
   const app = await openApp(t)
   const engine = engineUnderTest()
-  const phone = "{ platform: 'ios-simulator', driver: 'agent-device', appPath: '/nowhere/Notes.app', device: 'iPhone 17', runtime: '26.5' }"
   const root = await writeProject(t, {
-    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)}, phone: ${phone} }, defaultApp: 'web', retries: 1 }`),
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)} }, retries: 1 }`),
     'tests/retry.retest.ts': retryTests,
   })
   const run = await runCli(t, ['verify'], { cwd: root, env: engine.environment })
@@ -328,7 +323,7 @@ test('the first run takes no retry, and a test on a target that is not a browser
   assert.equal(run.exit.code, 1, run.stderr)
   assert.match(
     run.stdout,
-    /^retest verify: 0 survived, 0 killed \(1 test\) in [\d.]+(s| ms), exit 1\nfailed tests\/retry\.retest\.ts:4 passes on its second try\n {2}baseline: .+\n {2}next: npx retest run tests\/retry\.retest\.ts:4, then verify again\nleft out 1 test on phone, Mac or Electron targets: verify runs on browser targets only\n$/,
+    /^retest verify: 0 survived, 0 killed \(1 test\) in [\d.]+(s| ms), exit 1\nfailed tests\/retry\.retest\.ts:4 passes on its second try\n {2}baseline: .+\n {2}next: npx retest run tests\/retry\.retest\.ts:4, then verify again\n$/,
   )
 })
 

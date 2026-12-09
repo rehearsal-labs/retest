@@ -17,16 +17,22 @@ npx retest verify --playwright tests/notes.spec.ts --browser chromium --base-url
 
 First it runs the tests as `retest run` does, strict and with no retry. A test that failed, or passed with a rule's warning, is reported as it is and gets no mutants. Fix it with `retest run` first.
 
-Then each test that passed cleanly runs again once for each mutant. Each of these runs is a whole attempt with its own hooks, a fresh browser context and no retry. It is never a result of your run: the run folder's `result.json` holds the first run only, and the mutants' runs go in its `mutants` folder.
+Then each test that passed cleanly runs again once for each mutant. Each of these runs is a whole attempt with its own hooks and no retry, in a fresh browser context, or with its app started as `retest run` starts it. It is never a result of your run: the run folder's `result.json` holds the first run only, and the mutants' runs go in its `mutants` folder.
 
 ## The two mutants
 
 - `network-fail` takes the last write request the test sent: a `fetch` or XHR `POST`, `PUT`, `PATCH` or `DELETE` to the page's own origin, sent while the test body ran. A request one of the test's own routes answered does not count. Each request the test's page sends with the same method, origin and path then gets `500` with `{"error":"retest-mutant"}`, and none reaches your server. The query is ignored, and a path segment that is a number, an id or a token counts as `:id`, so `/api/notes/41` and `/api/notes/42` are the same request.
-- `skip-action` takes the last input step with at least one check after it: a click (double click and tap too), fill (typing and clear too), press, check, uncheck, select or drag. A key held down or let up alone is not a step. That step returns at once and sends nothing to the page, and only when the step at its place is on the same line as in the first run.
+- `skip-action` takes the last input step with at least one check after it: a click (double click and tap too), fill (typing and clear too), press, check, uncheck, select, drag or a phone's swipe. A key held down or let up alone is not a step, nor is a scroll. That step returns at once and sends nothing to the page, and only when the step at its place is on the same line as in the first run.
 
 Steps in hooks and fixtures never count. A test with nothing for a mutant to break says `not_applicable` for it, such as a test that only reads a page.
 
 Each check waits less while a mutant runs: three times the longest wait a check, a poll or an inbox read needed in the first run, at least 1 second, at most your `assertion` timeout. A killed mutant fails in a second or two instead of waiting out your timeout. A check with its own `timeout` keeps it.
+
+## Phones, Mac apps and Electron
+
+`retest verify` runs tests on every target. `skip-action` skips a phone's or a Mac app's input step as it skips a browser's. Retest cannot see the requests a phone or a Mac app sends, so `network-fail` is `not_applicable` there, never an error. An Electron window is a Playwright page, so `network-fail` breaks a request its own page sends; a request the app's main process sends is not seen.
+
+This is checked on an iOS 26.5 simulator through WebDriverAgent. It is not yet checked on Electron, macOS apps, Android or iOS through `agent-device`.
 
 ## Read a survivor
 
@@ -74,4 +80,4 @@ Open the mutant's run with `retest inspect`, make the test do the same each time
 - A request sent after the save, such as an error report or a page view, becomes the one `network-fail` breaks.
 - An API with one address for reads and writes, such as `POST /graphql`, gets every request to it failed, reads included.
 - Write requests from a popup, and requests a service worker answers, are not seen.
-- It runs on browser targets only. Tests on phone, Mac and Electron targets are left out with one line.
+- A phone or a Mac app gives `network-fail` nothing to break, so a test there is proved by `skip-action` alone.

@@ -46,10 +46,12 @@ export function scorePage(audit: PageAudit, minScore?: number): ScoreResult {
 
 /**
  * A suite's score: how honest its tests are, from verify's result, and the four app parts measured on each page a
- * passing test ended on, averaged over the pages and worth 0.4 of their points in a page's score.
+ * passing test ended on, averaged over the pages and worth 0.4 of their points in a page's score. With no page to grade,
+ * as when every test ends on a phone or a Mac app, the two honesty parts alone make the 100, still 25 to 35.
  */
 export function scoreSuite(tests: readonly VerifyTest[], pages: readonly PageAudit[], minScore?: number): ScoreResult {
-  return scored('suite', [strict(tests), killRate(tests), ...appParts(pages, 0.4)], pages.length, minScore)
+  const graded = pages.length > 0
+  return scored('suite', [strict(tests, graded ? 25 : 42), killRate(tests, graded ? 35 : 58), ...(graded ? appParts(pages, 0.4) : [])], pages.length, minScore)
 }
 
 function scored(mode: ScoreResult['mode'], measured: readonly Measured[], pages: number, minScore: number | undefined): ScoreResult {
@@ -95,23 +97,23 @@ function runtime(pages: readonly PageAudit[], max: number): Measured {
 }
 
 // Tests with no rule's warning, no stale_check and no raw access, over the tests verify reported.
-function strict(tests: readonly VerifyTest[]): Measured {
+function strict(tests: readonly VerifyTest[], max: number): Measured {
   const loose = tests.filter((test) => test.warning !== undefined || test.raw === true)
   const failed = tests.filter((test) => test.baseline === 'failed' || test.baseline === 'error').length
   const problems = loose.map((test) => ({ share: 1 / tests.length, where: formatLine(test.location), what: [...(test.warning === undefined ? [] : [`The test passed with the warning ${test.warning}. Run it with retest run to read why, and fix it.`]), ...(test.raw === true ? ['The test uses { raw: true }, so no rule checks its steps. Write them with the test API.'] : [])].join(' ') }))
-  return { id: 'strict', max: 25, problems, facts: tests.length === 0 ? '0 tests' : `${tests.length - loose.length} of ${counted(tests.length, 'test')} strict${failed === 0 ? '' : `, ${failed} failed`}` }
+  return { id: 'strict', max, problems, facts: tests.length === 0 ? '0 tests' : `${tests.length - loose.length} of ${counted(tests.length, 'test')} strict${failed === 0 ? '' : `, ${failed} failed`}` }
 }
 
 // Killed mutants over the mutants that acted, killed or survived. One that was not applicable or ended in an error, or
 // any outcome the score does not know, proves nothing: it is no part of the rate, and an error is a fix line of no points.
-function killRate(tests: readonly VerifyTest[]): Measured {
+function killRate(tests: readonly VerifyTest[], max: number): Measured {
   const mutants = tests.flatMap((test) => test.mutants.map((mutant) => ({ where: formatLine(test.location), mutant })))
   const acted = mutants.filter(({ mutant }) => mutant.outcome === 'killed' || mutant.outcome === 'survived')
   const survivors = acted.filter(({ mutant }) => mutant.outcome === 'survived').map(({ where, mutant }) => ({ share: 1 / acted.length, where, what: survivedLine(mutant) }))
   const notes = mutants.filter(({ mutant }) => !['killed', 'survived', 'not_applicable'].includes(mutant.outcome)).map(({ where, mutant }) => ({ share: 0, where, what: `The ${mutant.name} mutant ended in an error, so it proved nothing. Run retest verify ${where} to read why.` }))
   const ended = notes.length === 0 ? '' : `, ${notes.length} ended in an error`
-  if (acted.length === 0) return { id: 'kill-rate', max: 35, problems: [{ share: 1, where: 'the suite', what: 'No mutant could act, since no test sends a write request or checks the page after an input step. Add a test that saves something and checks it.' }, ...notes], facts: `nothing could be proven: no mutant acted${ended}` }
-  return { id: 'kill-rate', max: 35, problems: [...survivors, ...notes], facts: `${acted.length - survivors.length} of ${counted(acted.length, 'mutant')} killed${ended}` }
+  if (acted.length === 0) return { id: 'kill-rate', max, problems: [{ share: 1, where: 'the suite', what: 'No mutant could act, since no test sends a write request or checks the page after an input step. Add a test that saves something and checks it.' }, ...notes], facts: `nothing could be proven: no mutant acted${ended}` }
+  return { id: 'kill-rate', max, problems: [...survivors, ...notes], facts: `${acted.length - survivors.length} of ${counted(acted.length, 'mutant')} killed${ended}` }
 }
 
 function survivedLine({ name, subject }: VerifyMutant): string {

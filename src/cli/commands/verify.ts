@@ -30,7 +30,8 @@ export const verifyCommand: Command = {
     'network-fail answers its last write request with 500, and skip-action sends nothing for its last input step before a check.',
     'A test that still passes lets the mutant survive. A test with nothing for a mutant to break says not applicable.',
     'A mutant that never acted, or a test that then failed in a way a broken app cannot cause, is an error with no verdict.',
-    'Tests on phone, Mac and Electron targets are left out. The mutants run in the mutants folder of the run folder.',
+    "It runs on every target. Retest cannot see a phone or Mac app's requests, so network-fail is not applicable there.",
+    'The mutants run in the mutants folder of the run folder.',
   ].join('\n'),
   options,
   notes: "Exit codes: 0 every mutant was killed or not applicable, 1 a mutant survived or a test failed its checks, 2 as for retest run, a rule's warning included, or a mutant with no verdict, 130 interrupted, 143 stopped by SIGTERM.",
@@ -70,9 +71,9 @@ function readMutations(text: string | undefined): VerifyMutantName[] | undefined
 type Shown = { baseline: RunResult | undefined; runFolder: string }
 
 // The report for people and coding agents alike: the counts, then each survivor with its next step, each mutant with no
-// verdict and why, each test whose baseline did not pass cleanly, and the tests left out.
+// verdict and why, and each test whose baseline did not pass cleanly.
 function verifyText(result: VerifyResult, { baseline, runFolder }: Shown): string {
-  const { survived, killed, notApplicable, error, tests, leftOut } = result.totals
+  const { survived, killed, notApplicable, error, tests } = result.totals
   const counts = [`${survived} survived`, `${killed} killed`, ...(notApplicable === 0 ? [] : [`${notApplicable} not applicable`]), ...(error === 0 ? [] : [`${error} ${error === 1 ? 'error' : 'errors'}`])].join(', ')
   const lines = [`retest verify: ${counts} (${plural(tests, 'test')}) in ${formatDuration(result.durationMs)}, exit ${result.exitCode}`]
   for (const test of result.tests) {
@@ -81,7 +82,6 @@ function verifyText(result: VerifyResult, { baseline, runFolder }: Shown): strin
     for (const mutant of test.mutants) if (mutant.outcome === 'error') lines.push(`error ${place}`, `  mutant: ${mutant.name} (${mutant.subject ?? ''})`, `  no verdict: ${mutant.message ?? ''}`, `  next: ${retestCommand} inspect ${runFolder}/mutants/${mutant.name}, then verify again`)
     if (test.baseline !== 'passed') lines.push(`${test.baseline} ${place}`, `  baseline: ${baselineWhy(test, baseline)}`, `  next: ${retestCommand} run ${formatLine(test.location)}, then verify again`)
   }
-  if (leftOut > 0) lines.push(`left out ${plural(leftOut, 'test')} on phone, Mac or Electron targets: verify runs on browser targets only`)
   return `${lines.join('\n')}\n`
 }
 

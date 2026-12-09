@@ -96,7 +96,7 @@ import { declaredBackend, preparationsScopeProblem, preparationsShapeProblem, pr
 import { endedAfterFinishing, endedBeforeTest, fileProcessFailure, laterTestsReason, reportedErrors } from './process-failures.ts'
 import { AttemptFiles } from './files.ts'
 import { keepOptionProblem, PageKeeper } from './held-page.ts'
-import { AttemptMutation, mutationKey, onBrowsersOnly, type Mutation } from './mutants.ts'
+import { AttemptMutation, mutationKey, type Mutation } from './mutants.ts'
 import { AttemptInbox } from './inbox.ts'
 import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
@@ -843,8 +843,7 @@ export class RunSession {
   async #plan(config: RunConfig, selection: Selection): Promise<{ wholePlan: Plan; wholeSchedule: Schedule; plan: Plan; schedule: Schedule }> {
     const collected = await this.#collectAll()
     const search = this.#options.apps.kind === 'config' ? await searchSetups({ rootDir: this.#rootDir, collected, collect: (file) => this.#look(file) }) : undefined
-    const planned = planTests(collected, config, search)
-    const wholePlan = this.#mutation === undefined ? planned : onBrowsersOnly(planned, config, selection, this.#mutation.leftOut)
+    const wholePlan = planTests(collected, config, search)
     const focus = focusOf(wholePlan)
     const activeFocus = focus !== undefined && this.#stopReason === undefined && this.#options.forbidOnly === undefined ? focus : undefined
     const wholeSchedule = scheduleRun(wholePlan, selection, config.variants, activeFocus, this.#repeatEach)

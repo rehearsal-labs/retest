@@ -841,10 +841,7 @@ export class RunningTest {
     // Typed key by key at the caret, as pressSequentially types it, a secret through the same checks.
     const typing = { ...(command.sequentially === true ? { sequentially: true as const } : {}), ...(command.delay === undefined ? {} : { delay: command.delay }) }
     if (typeof value === 'string') return act({ kind: 'fill', locator, value, ...typing }, timeoutMs)
-    // A native app has no address: the bundle id read from its installed app is where the secret would go. A page can be
-    // read again, so a fill that finds it on no address yet can wait for its first.
-    const destination = page instanceof NativePageAdapter ? { pageUrl: undefined, bundleId: page.bundleId } : { pageUrl: page.url, currentUrl: () => page.url }
-    const context: SecretFillContext = { app: message.app, ...destination, timeoutMs, signal: stop.signal }
+    const context: SecretFillContext = { app: message.app, ...destinationOf(page), timeoutMs, signal: stop.signal }
     const resolved = await this.#resolveFill(locator, value, context)
     if (!resolved.ok) return { ok: false, failure: resolved.failure }
     const ended = 'secret' in value ? this.#options.secretEntry?.(message.app) : undefined
@@ -855,7 +852,7 @@ export class RunningTest {
 
   // A step verify skips sends nothing. A secret it would have typed is read all the same, so the run's redactor knows it.
   async #skip({ command, app }: CommandMessage, page: OwnedPage, skipped: CommandResult, call: { timeoutMs: number; signal: AbortSignal }): Promise<CommandResult> {
-    if (command.kind === 'fill' && typeof command.value !== 'string' && 'secret' in command.value && !(page instanceof NativePageAdapter)) await this.#resolveFill(command.locator, command.value, { app, pageUrl: page.url, currentUrl: () => page.url, ...call })
+    if (command.kind === 'fill' && typeof command.value !== 'string' && 'secret' in command.value) await this.#resolveFill(command.locator, command.value, { app, ...destinationOf(page), ...call })
     return skipped
   }
 
@@ -2095,6 +2092,12 @@ function changedOf(result: CommandResult): { changed?: boolean } {
 function recordedKind(sent: ActionKind, result: CommandResult, touch: boolean): ActionKind {
   if (result.ok && result.kind !== 'observe' && result.kind !== 'observePage' && result.kind !== 'observeLayout' && result.kind !== 'observeScreenshot' && result.kind !== 'observeLoadState') return result.kind
   return sent === 'click' && touch ? 'tap' : sent
+}
+
+// Where a fill's secret would go: a native app has no address, so the bundle id read from its installed app. A page can
+// be read again, so a fill that finds it on no address yet can wait for its first.
+function destinationOf(page: OwnedPage): Pick<SecretFillContext, 'pageUrl' | 'currentUrl' | 'bundleId'> {
+  return page instanceof NativePageAdapter ? { pageUrl: undefined, bundleId: page.bundleId } : { pageUrl: page.url, currentUrl: () => page.url }
 }
 
 function noSecrets(name: string): Failure {
