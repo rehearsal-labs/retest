@@ -128,6 +128,7 @@ function main(): void {
   const agentFiles = walkFiles(root, root, rel => rel === 'AGENTS.md' || rel.endsWith('/AGENTS.md')).toSorted();
   const docFiles = walkFiles(join(root, 'docs'), root, rel => rel.endsWith('.md')).toSorted();
   const skillFiles = walkFiles(join(root, 'skill'), root, rel => rel.endsWith('.md')).toSorted();
+  const internalSkillFiles = walkFiles(join(root, '.agents/skills'), root, rel => rel.endsWith('.md')).toSorted();
   const rootDocs = ['README.md', 'CONTRIBUTING.md', 'CHANGELOG.md'].filter(name => existsSync(join(root, name)));
 
   for (const rel of agentFiles) {
@@ -135,12 +136,12 @@ function main(): void {
     checkSizeBudget(root, rel, budget, problems);
     checkEmDashes(root, rel, problems);
   }
-  for (const rel of skillFiles) {
+  for (const rel of [...skillFiles, ...internalSkillFiles]) {
     checkEmDashes(root, rel, problems);
   }
 
   const shipped = shippedFiles(root);
-  for (const rel of [...new Set([...agentFiles, ...docFiles, ...skillFiles, ...rootDocs])]) {
+  for (const rel of [...new Set([...agentFiles, ...docFiles, ...skillFiles, ...internalSkillFiles, ...rootDocs])]) {
     checkLinks(root, rel, problems, shipped);
   }
 
@@ -156,7 +157,7 @@ function main(): void {
   }
 
   process.stdout.write(
-    `Agent docs check passed (${agentFiles.length} AGENTS.md, ${docFiles.length} docs, ${skillFiles.length} skill files).\n`,
+    `Agent docs check passed (${agentFiles.length} AGENTS.md, ${docFiles.length} docs, ${skillFiles.length} shipped skill files, ${internalSkillFiles.length} repo skills).\n`,
   );
 }
 
