@@ -583,10 +583,14 @@ describe('browser text match', () => {
     return Reflect.apply(matches, undefined, [text])
   }
 
-  test('text matches with the ends trimmed and whitespace collapsed: whole and case-sensitive, or any part in any case', () => {
+  test('text matches with the ends trimmed and whitespace collapsed: whole unless exact is false, in the same case unless ignoreCase', () => {
     for (const [text, wanted, exact, expected] of cases) {
-      assert.equal(matchesText(text, wanted, exact), expected, JSON.stringify({ text, wanted, exact }))
+      assert.equal(matchesText(text, wanted, { exact, ignoreCase: !exact }), expected, JSON.stringify({ text, wanted, exact }))
     }
+    assert.ok(matchesText('Save draft', ' save  DRAFT', { exact: true, ignoreCase: true }))
+    assert.ok(!matchesText('Save draft', 'save', { exact: true, ignoreCase: true }))
+    assert.ok(matchesText('Save draft', 'e d', { exact: false, ignoreCase: false }))
+    assert.ok(!matchesText('Save draft', 'save', { exact: false, ignoreCase: false }))
   })
 
   test('the page applies the same rule to text as Retest applies to accessible names', () => {
@@ -610,7 +614,7 @@ describe('browser text match', () => {
     assert.ok(typeof make === 'function')
     for (const [text, pattern, flags, expected] of patterns) {
       const wanted = { pattern, flags }
-      assert.equal(matchesText(text, wanted, true), expected, JSON.stringify({ text, pattern, flags }))
+      assert.equal(matchesText(text, wanted, { exact: true, ignoreCase: false }), expected, JSON.stringify({ text, pattern, flags }))
       const matches: unknown = Reflect.apply(make, undefined, [wanted, true])
       assert.ok(typeof matches === 'function')
       assert.equal(Reflect.apply(matches, undefined, [text]), expected, `page: ${JSON.stringify({ text, pattern, flags })}`)

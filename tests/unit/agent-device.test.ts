@@ -548,7 +548,7 @@ describe('agent-device snapshot trees and locators', () => {
       const found = locate(tree, { by: 'label', text: 'Title' })
       assert.ok(found.ok, platform)
       assert.deepEqual(found.matches.map((element) => element.type), ['TextField'], platform)
-      const loose = locate(tree, { by: 'label', text: 'tit', exact: false })
+      const loose = locate(tree, { by: 'label', text: 'itl', exact: false })
       assert.ok(loose.ok && loose.matches.length === 1, platform)
     }
   })

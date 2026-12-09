@@ -43,13 +43,13 @@ test('a name, a label, a text and a placeholder match exactly by default: case a
   await expect(page.getByPlaceholder('Search everything')).toHaveValue('everything')
 })
 
-test('exact: false matches any case and any part, and keeps only the innermost text', async ({ page }) => {
+test('exact: false with ignoreCase: true matches any case and any part, and keeps only the innermost text', async ({ page }) => {
   await page.goto('/lookup/find')
-  await expect(page.getByRole('button', { name: 'delete', exact: false })).toHaveCount(4)
-  await expect(page.getByRole('heading', { name: 'arch', exact: false })).toHaveText('Archive')
-  await expect(page.getByLabel('mail', { exact: false })).toHaveValue('ada@tasks.example')
-  await expect(page.getByText('walk the', { exact: false })).toHaveText('Walk the dog')
-  await expect(page.getByPlaceholder('search', { exact: false })).toHaveCount(3)
+  await expect(page.getByRole('button', { name: 'delete', exact: false, ignoreCase: true })).toHaveCount(4)
+  await expect(page.getByRole('heading', { name: 'arch', exact: false, ignoreCase: true })).toHaveText('Archive')
+  await expect(page.getByLabel('mail', { exact: false, ignoreCase: true })).toHaveValue('ada@tasks.example')
+  await expect(page.getByText('walk the', { exact: false, ignoreCase: true })).toHaveText('Walk the dog')
+  await expect(page.getByPlaceholder('search', { exact: false, ignoreCase: true })).toHaveCount(3)
 })
 
 test('a regular expression matches a name, a label, a text and a placeholder with its own flags', async ({ page }) => {

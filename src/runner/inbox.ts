@@ -122,7 +122,7 @@ export class AttemptInbox {
         answered = true
         held = look.messages
         fresh = this.#fresh(held, history)
-        const chosen = fresh.find((message) => request.subject === undefined || matchesText(this.#hidden(message, message.subject), request.subject, false))
+        const chosen = fresh.find((message) => request.subject === undefined || matchesText(this.#hidden(message, message.subject), request.subject, { exact: false, ignoreCase: true }))
         if (chosen !== undefined) return ended(this.#give(request.inbox, chosen, history), held.length, looks)
       }
       const last = look.kind === 'timed_out' ? (answered ? 'unanswered' : 'silent') : 'answered'

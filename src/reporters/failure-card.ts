@@ -217,7 +217,7 @@ function shownByHostChecks(
 
 function shownByCall(call: FailingCall | undefined): ReadonlyMap<string, FailureDetail> {
   const shown = new Map<string, FailureDetail>()
-  const nearKeys = call?.failure.class === 'not_found' ? ['near', 'longerText'] : []
+  const nearKeys = call?.failure.class === 'not_found' ? ['near', 'foundText'] : []
   for (const key of nearKeys) {
     const detail = call?.failure.details?.[key]
     if (detail !== undefined) shown.set(key, detail)

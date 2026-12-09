@@ -16,7 +16,7 @@ import { hostCheckRecord } from '../../src/protocol/host-check.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
 import { textComparison } from '../../src/protocol/text.ts'
 import { mustCheckWarning } from '../../src/protocol/warnings.ts'
-import { nearRequestFor, notFoundNearDetails } from '../../src/shared/near-match.ts'
+import { describeNotFoundNear, nearRequestFor, notFoundNearDetails } from '../../src/shared/near-match.ts'
 import { rawAccessStamp } from '../../src/protocol/raw-access.ts'
 import { parse } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -1786,12 +1786,12 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
     assert.doesNotMatch(renderBoth(cardEvents({ ...secretValue, failure: repeated })).human, /\n {4}(expected|also) /, 'the card says the values and the failure once')
 
     const emptyLook = { count: 0, visible: null, text: null, value: null, checked: null, enabled: null, items: [], itemsTruncated: false, near: ['Signed in as sam. Help', 'Lamp shop'] }
-    assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Signed in as sam.' }, emptyLook), { longerText: 'Signed in as sam. Help' })
+    assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Signed in as sam.' }, emptyLook), { foundText: 'Signed in as sam. Help' })
     const finderFailure: Failure = {
       class: 'not_found',
       message: "getByText('Signed in as sam.') matched no element. Looked 13 times in 5000 ms.",
       location: at(7),
-      details: { expected: truncateText('visible'), received: null, attempts: 13, timeoutMs: 5000, longerText: 'Signed in as sam. Help' },
+      details: { expected: truncateText('visible'), received: null, attempts: 13, timeoutMs: 5000, foundText: 'Signed in as sam. Help' },
     }
     const finderAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
       type: 'assertion.failed',
@@ -1814,15 +1814,19 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
       finderCard,
       [
         '    Not found        toBeVisible',
-        '    No element has the whole text "Signed in as sam.". A longer text holds the words: "Signed in as sam. Help".',
+        '    No element has the text "Signed in as sam.". Found "Signed in as sam. Help". Your text is a part of it.',
         "    Locator          getByText('Signed in as sam.')",
         '    Page             "Lamp shop" at http://127.0.0.1:4173/shop',
         '    Waited           5s for toBeVisible, looked 13 times, limit 5s',
       ].join('\n'),
     )
-    assert.match(finder.agent, /\n {2}No element has the whole text "Signed in as sam\."\. A longer text holds the words: "Signed in as sam\. Help"\.\n/)
-    assert.doesNotMatch(finder.human + finder.agent + finder.trace, /Hint|hint|exact:\s*false|RegExp/)
-    assert.match(finder.trace, /No element has the whole text "Signed in as sam\."/)
+    assert.match(finder.agent, /\n {2}No element has the text "Signed in as sam\."\. Found "Signed in as sam\. Help"\. Your text is a part of it\.\n/)
+    assert.doesNotMatch(finder.human + finder.agent + finder.trace, /Hint|hint|exact:\s*false|ignoreCase|RegExp/)
+    assert.match(finder.trace, /No element has the text "Signed in as sam\."/)
+    const caseOnly = notFoundNearDetails({ by: 'text', text: 'Sign in' }, { ...emptyLook, near: ['sign in'] })
+    assert.equal(describeNotFoundNear({ by: 'text', text: 'Sign in' }, caseOnly), 'No element has the text "Sign in". Found "sign in". It differs only in case.')
+    const anyCase = notFoundNearDetails({ by: 'text', text: 'sign in', ignoreCase: true }, { ...emptyLook, near: ['Sign in to Acme'] })
+    assert.equal(describeNotFoundNear({ by: 'text', text: 'sign in', ignoreCase: true }, anyCase), 'No element has the text "sign in". Found "Sign in to Acme". Your text is a part of it.')
   })
 
   test('review high points: no weakening hint for Not saved, no Did you mean for text, scoped and placeholder candidates dropped', () => {
@@ -1830,7 +1834,7 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
 
     // 1. "Not saved" against getByText('Saved') states only the fact, with no instruction to weaken.
     const notSavedDetails = notFoundNearDetails({ by: 'text', text: 'Saved' }, empty(['Not saved']))
-    assert.deepEqual(notSavedDetails, { longerText: 'Not saved' })
+    assert.deepEqual(notSavedDetails, { foundText: 'Not saved' })
     const notSavedAssertion: Extract<EventBody, { type: 'assertion.failed' }> = {
       type: 'assertion.failed',
       ...scope,
@@ -1847,8 +1851,8 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
       failure: { class: 'not_found', message: "getByText('Saved') matched no element. Looked 6 times in 1000 ms.", location: at(7), details: { ...notSavedDetails } },
     }
     const notSaved = renderBoth(cardEvents(notSavedAssertion))
-    assert.match(notSaved.human, /No element has the whole text "Saved"\. A longer text holds the words: "Not saved"\./)
-    assert.doesNotMatch(notSaved.human + notSaved.agent + notSaved.trace, /exact:\s*false|toContainText|RegExp|Hint|hint/)
+    assert.match(notSaved.human, /No element has the text "Saved"\. Found "Not saved"\. Your text is a part of it, in another case\./)
+    assert.doesNotMatch(notSaved.human + notSaved.agent + notSaved.trace, /exact:\s*false|ignoreCase|toContainText|RegExp|Hint|hint/)
 
     // 2. "Payment accepted" against a page with "Payment rejected" prints no "Did you mean".
     assert.deepEqual(notFoundNearDetails({ by: 'text', text: 'Payment accepted' }, empty(['Payment rejected', 'Order failed'])), {})
@@ -1894,7 +1898,7 @@ describe('failure card improvements: no Scope paragraph, near matches and R9 who
       timeoutMs: 5000,
       durationMs: 5002,
       location: at(7),
-      failure: { class: 'not_found', message: "getByTestId('cart').getByText('Total') matched no element. Looked 14 times in 5000 ms.", location: at(7), details: { longerText: 'Total due' } },
+      failure: { class: 'not_found', message: "getByTestId('cart').getByText('Total') matched no element. Looked 14 times in 5000 ms.", location: at(7), details: { foundText: 'Total due' } },
     }
     const scoped = renderBoth(cardEvents(scopedAssertion))
     assert.match(scoped.human, /getByTestId\('cart'\)\.getByText\('Total'\) matched no element\./)

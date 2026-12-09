@@ -879,11 +879,15 @@ describe('native locators', () => {
     assert.deepEqual(nativeRoleTypes.macos.checkbox, ['CheckBox'])
   })
 
-  test('a role name, a label and a text compare as the web compares them: whole and case-sensitive, or a case-insensitive part, or a pattern', () => {
+  test('a role name, a label and a text compare as the web compares them: whole unless exact is false, in the same case unless ignoreCase, or a pattern', () => {
     const mac = macos(macElement('Button', { identifier: 'a', label: 'Sign  in\n' }) + macElement('Button', { identifier: 'b', title: 'Show' }) + macElement('TextField', { identifier: 'c', label: 'Task id' }))
     assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'Sign in' }), ['Button:a'], 'whitespace runs read as one space, ends trimmed')
     assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign in' }), [])
-    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign', exact: false }), ['Button:a'])
+    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign in', ignoreCase: true }), ['Button:a'])
+    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'Sign', exact: false }), ['Button:a'])
+    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign', exact: false }), [], 'a part keeps the case')
+    assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'sign', exact: false, ignoreCase: true }), ['Button:a'])
+    assert.deepEqual(matched(mac, { by: 'label', text: 'task ID', ignoreCase: true }), ['TextField:c'])
     assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: 'Show' }), ['Button:b'], 'a macOS title names an element with no label')
     assert.deepEqual(matched(mac, { by: 'role', role: 'button', name: { pattern: '^s', flags: 'i' } }), ['Button:a', 'Button:b'])
     assert.deepEqual(matched(mac, { by: 'label', text: 'Task id' }), ['TextField:c'])

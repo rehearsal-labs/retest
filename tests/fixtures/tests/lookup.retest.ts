@@ -25,7 +25,7 @@ test('CSS, placeholders and patterns find elements, and a step never finds the e
   await expect(page.locator('section').first().locator('li')).toHaveCount(3)
   await expect(page.getByTestId('inbox').locator('section')).toHaveCount(0)
   await expect(page.getByPlaceholder('Search archive')).toHaveValue('archive search')
-  await expect(page.getByPlaceholder('search', { exact: false })).toHaveCount(3)
+  await expect(page.getByPlaceholder('search', { exact: false, ignoreCase: true })).toHaveCount(3)
   await expect(page.getByPlaceholder('Search everything')).toHaveValue('everything')
   await expect(page.getByPlaceholder(/^search (inbox|archive)$/i)).toHaveCount(2)
   await expect(page.getByTestId('archive').getByPlaceholder(/search/i)).toHaveValue('archive search')

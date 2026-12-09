@@ -20,17 +20,18 @@ import type { APIResponse, BrowserContext as PlaywrightContext, Clock, Mouse, We
 export type { Clock, Mouse, WebStorage }
 
 /**
- * What `getByRole` asks of an element besides its role. The accessible name and description match whole and
- * case-sensitive, or with `exact: false` a case-insensitive part; a `RegExp` is searched for with its own flags, and
- * `exact` beside it is left out. The states match what the element's ARIA attributes or native state say: `checked`,
+ * What `getByRole` asks of an element besides its role. The accessible name and description match whole and in the
+ * same case. `exact: false` matches a part, and `ignoreCase: true` any case. A `RegExp` is searched for with its own
+ * flags and takes neither. The states match what the element's ARIA attributes or native state say: `checked`,
  * `disabled`, `expanded`, `pressed` and `selected` true or false, and `level` the heading, list item, row or tree item
- * level. `includeHidden` finds elements the accessibility tree leaves out too. Every option but `name` and `exact`
- * needs the Playwright driver.
+ * level. `includeHidden` finds elements the accessibility tree leaves out too. Every option but `name`, `exact` and
+ * `ignoreCase` needs the Playwright driver.
  */
 export type RoleOptions = {
   readonly name?: string | RegExp | undefined
   readonly description?: string | RegExp | undefined
   readonly exact?: boolean | undefined
+  readonly ignoreCase?: boolean | undefined
   readonly checked?: boolean | undefined
   readonly disabled?: boolean | undefined
   readonly expanded?: boolean | undefined
@@ -40,27 +41,28 @@ export type RoleOptions = {
   readonly selected?: boolean | undefined
 }
 
-/**
- * How a native app's `getByRole` reads the accessible name: whole and case-sensitive, or with `exact: false` a
- * case-insensitive part. A `RegExp` name is searched for in the name with its own flags, and takes no `exact`.
- */
-export type NativeRoleOptions = { readonly name?: string | RegExp | undefined; readonly exact?: boolean | undefined }
+/** How a native app's `getByRole` reads the accessible name, as `TextOptions` read text. */
+export type NativeRoleOptions = { readonly name?: string | RegExp | undefined } & TextOptions
 
-/** `exact: false` matches a case-insensitive part of the text instead of the whole text. A `RegExp` takes no `exact`. */
-export type TextOptions = { readonly exact?: boolean | undefined }
+/**
+ * Text matches whole and in the same case. `exact: false` matches a part, and `ignoreCase: true` any case. A `RegExp`
+ * takes neither.
+ */
+export type TextOptions = { readonly exact?: boolean | undefined; readonly ignoreCase?: boolean | undefined }
 
 /**
  * What `filter()` and `locator(selector, options)` keep of their matches. `has` keeps those that hold an element its
  * locator finds inside them, and `hasNot` those that hold none; each takes a locator of the same page and frame, whose
  * steps look inside each match, and which holds no `has`, `hasNot`, `and()` or `or()` of its own. `hasText` keeps those
- * whose whole text is this text, case and all, and `hasNotText` those whose whole text is not; a `RegExp` is searched
- * for in the text instead. Needs the Playwright driver.
+ * whose whole text is this text, case and all, and `hasNotText` those whose whole text is not; `ignoreCase: true`
+ * compares both in any case. A `RegExp` is searched for in the text instead. Needs the Playwright driver.
  */
 export type LocatorOptions<Touch extends boolean = boolean> = {
   readonly has?: Locator<Touch> | undefined
   readonly hasNot?: Locator<Touch> | undefined
   readonly hasText?: string | RegExp | undefined
   readonly hasNotText?: string | RegExp | undefined
+  readonly ignoreCase?: boolean | undefined
 }
 
 /**
@@ -1022,8 +1024,8 @@ export interface Locator<Touch extends boolean = boolean> extends Finders<Touch>
  */
 export type NativeLocatorStep =
   | { readonly by: 'testId'; readonly value: TestIdValue; readonly pick?: NativeStepPick | undefined }
-  | { readonly by: 'role'; readonly role: AriaRole; readonly name?: string | RegExp | undefined; readonly exact?: boolean | undefined; readonly pick?: NativeStepPick | undefined }
-  | { readonly by: 'label' | 'text'; readonly text: string | RegExp; readonly exact?: boolean | undefined; readonly pick?: NativeStepPick | undefined }
+  | ({ readonly by: 'role'; readonly role: AriaRole; readonly name?: string | RegExp | undefined; readonly pick?: NativeStepPick | undefined } & TextOptions)
+  | ({ readonly by: 'label' | 'text'; readonly text: string | RegExp; readonly pick?: NativeStepPick | undefined } & TextOptions)
 
 /** The match a step keeps: the first, the last, or the one at an index from 0, counted from the end when negative. */
 export type NativeStepPick = 'first' | 'last' | number

@@ -984,10 +984,10 @@ function stepRecipe(step: Record<string, unknown>, written: Record<string, unkno
     case 'testId':
       return unknownKey(['value']) ?? testIdRecipe(rest['value'])
     case 'role':
-      return unknownKey(['role', 'name', 'exact']) ?? roleRecipe(rest['role'], definedOptions({ name: rest['name'], exact: rest['exact'] }))
+      return unknownKey(['role', 'name', 'exact', 'ignoreCase']) ?? roleRecipe(rest['role'], definedOptions({ name: rest['name'], exact: rest['exact'], ignoreCase: rest['ignoreCase'] }))
     case 'label':
     case 'text':
-      return unknownKey(['text', 'exact']) ?? textRecipe(by, rest['text'], definedOptions({ exact: rest['exact'] }))
+      return unknownKey(['text', 'exact', 'ignoreCase']) ?? textRecipe(by, rest['text'], definedOptions({ exact: rest['exact'], ignoreCase: rest['ignoreCase'] }))
     default:
       return { problem: `locator() takes a CSS selector, or on a native app a step by testId, role, label or text, received ${formatValue(written)}.` }
   }

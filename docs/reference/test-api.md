@@ -106,17 +106,17 @@ test('saves a task through a fixture', async ({ form, page }) => {
 Available on `page`, frames and locators (chaining narrows matches inside the parent match):
 
 - `getByTestId(id | RegExp)`: exact match on `data-testid` (or `testIdAttribute`), or `RegExp` search (web only).
-- `getByRole(role, { name?, exact?, description?, checked?, disabled?, expanded?, includeHidden?, level?, pressed?, selected? })`: extra options beyond `name` and `exact` are web only. Table rows match by joined cell text.
-- `getByLabel(text | RegExp, { exact? })`: form controls and labelled file inputs.
-- `getByText(text | RegExp, { exact? })`: innermost elements matching text (skips `script`, `style`, `template`, `noscript`).
-- `getByPlaceholder(text | RegExp, { exact? })`: matches the `placeholder` attribute.
-- `getByAltText(text | RegExp, { exact? })` and `getByTitle(text | RegExp, { exact? })`: web only.
-- `locator(selector, { has?, hasNot?, hasText?, hasNotText? })`: plain CSS or XPath (`//`, `..`, `xpath=`). Filter options are web only.
-- `filter({ has?, hasNot?, hasText?, hasNotText?, visible? })`, `and(other)`, `or(other)`: web only; nested one level deep, same page and frame.
+- `getByRole(role, { name?, exact?, ignoreCase?, description?, checked?, disabled?, expanded?, includeHidden?, level?, pressed?, selected? })`: extra options beyond `name`, `exact` and `ignoreCase` are web only. Table rows match by joined cell text.
+- `getByLabel(text | RegExp, { exact?, ignoreCase? })`: form controls and labelled file inputs.
+- `getByText(text | RegExp, { exact?, ignoreCase? })`: innermost elements matching text (skips `script`, `style`, `template`, `noscript`).
+- `getByPlaceholder(text | RegExp, { exact?, ignoreCase? })`: matches the `placeholder` attribute.
+- `getByAltText(text | RegExp, { exact?, ignoreCase? })` and `getByTitle(text | RegExp, { exact?, ignoreCase? })`: web only.
+- `locator(selector, { has?, hasNot?, hasText?, hasNotText?, ignoreCase? })`: plain CSS or XPath (`//`, `..`, `xpath=`). Filter options are web only.
+- `filter({ has?, hasNot?, hasText?, hasNotText?, ignoreCase?, visible? })`, `and(other)`, `or(other)`: web only; nested one level deep, same page and frame.
 - `first()`, `last()`, `nth(index)`: negative index counts from the end.
 - `page.frame(locator)` and `frameLocator(selector)`: look inside an `<iframe>` or `<frame>` (nestable).
 
-Matching rules (R9): strings trim whitespace, collapse internal whitespace runs to one space, and match whole and case-sensitive unless `exact: false`. `RegExp` searches anywhere in the trimmed text and cannot be paired with `exact`. Every finder traverses open shadow roots automatically; closed shadow roots stay unreachable.
+Matching rules (R9): strings trim whitespace and collapse internal whitespace runs to one space. They match the whole text in the same case. `exact: false` matches a part, and `ignoreCase: true` any case; pass both for a part in any case. In a filter, `ignoreCase` reads `hasText` and `hasNotText`. A `RegExp` searches anywhere in the trimmed text and takes neither option. Every finder traverses open shadow roots automatically; closed shadow roots stay unreachable.
 
 ## Actions and pointer options
 
