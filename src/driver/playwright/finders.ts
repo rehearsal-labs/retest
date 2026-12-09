@@ -190,7 +190,7 @@ function roleOptions(step: Extract<FinderStep, { by: 'role' }>, dialect: Locator
 
 /**
  * The Playwright selector a CSS or XPath step goes as: the test's own string, as the one CSS part or the one XPath part
- * the recipe's check read it as. This is the one place a test's string becomes a Playwright selector, so it is checked
+ * the recipe's check read it as. Every step's finder (`stepFinder`) is built from it, so the string is checked
  * again here: a string Playwright would read as anything more, such as another engine, Retest's own included, `>>` or
  * one of its own pseudo-classes, is refused by name and reaches no engine.
  *
@@ -235,7 +235,7 @@ function withText<L>(text: TextMatch, exact: boolean | undefined, dialect: Locat
 }
 
 // A test id by Playwright's own getByTestId for the default attribute, and by the selector it builds for one the config
-// names (C-004). The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
+// names. The attribute is checked again here, as a selector is in `selectorOf`, whatever made the recipe.
 function testIdFinder<L extends Matches<L>>(scope: FinderScope<L>, step: Extract<FinderStep, { by: 'testId' }>): L {
   if (step.attribute === undefined) return scope.getByTestId(textOf(step.value))
   const problem = testIdAttributeProblem(step.attribute)
@@ -393,7 +393,7 @@ async function readOnce(session: PageSession, reads: readonly Read[], framed: bo
 
 function observationOf(read: EngineRead, empty: Pick<Observation, 'emptyStep'>, frameArea: Edges | undefined): Observation {
   const { count, items, single } = read
-  // Lanes D2 and D6: the facts a check or a read asked for, the one match's, each listed match's class attribute and
+  // The facts a check or a read asked for, the one match's, each listed match's class attribute and
   // every match's text, and the part of the one match a person could see, its own document's part cut by the frames on
   // the way.
   const inView = single?.inView === undefined ? {} : { viewportRatio: inViewRatio(single.inView, frameArea) }
@@ -442,8 +442,8 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
 
 /**
  * `observePage`: the page's whole address and its title, as the page has them, each read up to `titleReadLimit` code
- * units, in Playwright's own world in one task. While another document is on its way nothing is read, as for any look
- * (C-054): the look waits for that document, and fails once its time is up, naming the address it was opening.
+ * units, in Playwright's own world in one task. While another document is on its way nothing is read, as for any look:
+ * the look waits for that document, and fails once its time is up, naming the address it was opening.
  */
 export async function observePage(session: PageSession, command: Extract<BrowserCommand, { kind: 'observePage' }>, call: Call): Promise<CommandResult> {
   const waitedMs = await waitAfter(session, command.after, call)

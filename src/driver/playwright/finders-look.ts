@@ -103,7 +103,7 @@ export async function enterFrames(page: Page, recipe: LocatorRecipe, call: Call,
 
 /**
  * The navigations of a page's frames that are on their way, as Playwright tells them: from a frame's navigation request
- * until the frame commits a document, the request ends, or the frame goes. The main frame's are the navigation lane's.
+ * until the frame commits a document, the request ends, or the frame goes. The main frame's are followed in runtime.ts.
  */
 class FrameNavigations {
   readonly #pending = new Map<Request, Frame>()

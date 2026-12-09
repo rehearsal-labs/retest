@@ -8,13 +8,13 @@ import type { LocatorRecipe } from '../protocol/locator.ts'
 import { commandLocators } from '../protocol/commands.ts'
 import { newerFinder } from '../protocol/locator.ts'
 
-// The driver contract's capabilities (SURFACE.md part 5, "What a driver declares"). A driver exports the list of what it
+// The driver contract's capabilities. A driver exports the list of what it
 // has, and the runner reads that list before it calls: a call to a capability the driver did not declare never reaches
 // the driver, and fails with the one error, `notSupported`. A driver that declares a capability and cannot do it for
 // one element or one case says so with the same error. One list serves the runner, the test API's types and the
-// agent's door.
+// agent.
 
-/** Every capability a driver may declare, by group, as SURFACE.md part 5 names them. */
+/** Every capability a driver may declare, by group. */
 export const capabilityGroups = {
   actions: ['click', 'doubleClick', 'clickAt', 'tap', 'longPress', 'hover', 'fill', 'press', 'holdKeys', 'typeKeys', 'selectOption', 'check', 'scroll', 'swipe', 'dragTo', 'setInputFiles', 'focus', 'mouse'],
   navigation: ['navigate', 'address', 'title', 'loadStates', 'referer'],
@@ -40,7 +40,7 @@ type ExtraCapability = `extra.${string}`
 /** A capability a driver may declare. */
 export type Capability = NamedCapability | ExtraCapability
 
-/** Every named capability, in the order part 5 lists them. */
+/** Every named capability, in the order of its group. */
 export const capabilityNames: readonly NamedCapability[] = Object.values(capabilityGroups).flat()
 
 /** The drivers that declare capabilities: the Playwright driver, and the native drivers. */
@@ -161,7 +161,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'goForward':
       return ['navigate', ...navigationOptions(command)]
     case 'fill': {
-      // Typed key by key, as pressSequentially types it (C-023), with a wait before each release.
+      // Typed key by key, as pressSequentially types it, with a wait before each release.
       const needs: readonly (readonly [boolean, Capability])[] = [
         [typeof command.value !== 'string', 'secretFill'],
         [command.sequentially === true, 'typeKeys'],
@@ -190,8 +190,8 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'hover':
       return [command.kind, ...pointerCapabilities(command)]
     case 'press': {
-      // Every key Playwright names (C-022), a key held down or let up and text typed on the page's keyboard
-      // (C-023), and a wait before each release.
+      // Every key Playwright names, a key held down or let up and text typed on the page's keyboard, and a wait before
+      // each release.
       const needs: readonly (readonly [boolean, Capability])[] = [
         [command.typed === undefined && needsEveryKey(command.key), everyKeyCapability],
         [command.stroke !== undefined, 'holdKeys'],
@@ -206,11 +206,11 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'setInputFiles':
       return [command.kind]
     case 'select':
-      // Playwright's forms of selectOption and the values it chose (C-020).
+      // Playwright's forms of selectOption and the values it chose.
       return command.method === 'selectOption' ? ['selectOption', selectOptionFormsCapability] : ['selectOption']
     case 'check':
     case 'uncheck': {
-      // setChecked() is a member of its own, which only a driver that declares it takes (C-018).
+      // setChecked() is a member of its own, which only a driver that declares it takes.
       const setChecked: readonly Capability[] = command.method === 'setChecked' ? [setCheckedCapability] : []
       return ['check', ...pointerCapabilities(command), ...setChecked]
     }
@@ -242,7 +242,7 @@ function navigationOptions(command: Extract<PageCommand, { kind: 'goto' | 'reloa
   return command.kind === 'goto' && command.referer !== undefined ? [...waits, 'referer'] : waits
 }
 
-// What a picture for a comparison needs beyond the viewport (C-061): one element, masks painted over it,
+// What a picture for a comparison needs beyond the viewport: one element, masks painted over it,
 // animations stopped or the caret hidden, and CSS scale. An option that asks what every driver's picture already is
 // (`animations: 'allow'`, `caret: 'initial'`, `scale: 'device'`) needs nothing.
 function pictureCapabilities(command: Extract<PageCommand, { kind: 'observeScreenshot' }>): NamedCapability[] {
@@ -255,7 +255,7 @@ function pictureCapabilities(command: Extract<PageCommand, { kind: 'observeScree
 }
 
 /**
- * What a pointer action's options need beyond the action (C-017, C-024, C-025): two or three presses in a row a double
+ * What a pointer action's options need beyond the action: two or three presses in a row a double
  * click, a point of the element a click at a point, and a button other than the left, modifiers held through the press
  * or a delay before the release each an extra of the drivers that have it.
  *
@@ -282,13 +282,13 @@ export const clickModifiersCapability = 'extra.clickModifiers'
 /** A wait between each press and its release, of a mouse button or a key. */
 export const inputDelayCapability = 'extra.inputDelay'
 
-/** A tick or an untick written as `setChecked(checked)`, as Playwright writes it (C-018). */
+/** A tick or an untick written as `setChecked(checked)`, as Playwright writes it. */
 export const setCheckedCapability = 'extra.setChecked'
 
-/** Options chosen by Playwright's forms of `selectOption`, with the values chosen in the answer (C-020). */
+/** Options chosen by Playwright's forms of `selectOption`, with the values chosen in the answer. */
 export const selectOptionFormsCapability = 'extra.selectOptionForms'
 
-/** Every key Playwright's keyboard names, as `F1`, `Insert`, `KeyA` or `Shift+a`, beyond the named keys of every driver (C-022). */
+/** Every key Playwright's keyboard names, as `F1`, `Insert`, `KeyA` or `Shift+a`, beyond the named keys of every driver. */
 export const everyKeyCapability = 'extra.everyKey'
 
 /**
@@ -306,9 +306,9 @@ export function openingCapabilities(options: NewPageOptions): readonly Capabilit
 /** A part of R7 or R8 and the capability it stands on, as an execution record names it. */
 type RulePart = NotEnforced & { readonly capability: NamedCapability }
 
-// The capabilities the parts of R7 and R8 stand on (SURFACE.md part 5). A web page's dialogs, file pickers, windows and
+// The capabilities the parts of R7 and R8 stand on. A web page's dialogs, file pickers, windows and
 // keys stand on four; a native app has none of them, and R8's dialog part stands on its alerts, while its drivers keep
-// the rest of R7 and R8 in their own code this round. A driver that lacks the capability cannot enforce that part.
+// the rest of R7 and R8 in their own code. A driver that lacks the capability cannot enforce that part.
 const webParts: readonly RulePart[] = [
   { rule: 'R8', part: 'dialog', capability: 'dialogs' },
   { rule: 'R8', part: 'file-picker', capability: 'filePicker' },
@@ -321,7 +321,7 @@ const nativeKinds: ReadonlySet<Driven> = new Set<NativeKind>(['ios-simulator', '
 /**
  * The parts of R7 and R8 a driver does not enforce, because it lacks the capability each stands on, so the session's
  * record can name them. R8's window part does not apply to an
- * Electron app, which opens its own windows as a matter of course (DECISIONS.md D104). Empty for a driver that
+ * Electron app, which opens its own windows as a matter of course. Empty for a driver that
  * enforces every part.
  *
  * @example unenforcedRuleParts(agentDeviceOnAndroid) // [{ rule: 'R8', part: 'dialog', capability: 'alerts' }]

@@ -8,10 +8,10 @@ import { pinnedTo } from './finders-identity.ts'
 import { frameScope, stepIn } from './finders.ts'
 import { checkJoined } from './joined-selector.ts'
 
-// The one entry point every lane uses to turn a locator recipe into Playwright locators. It checks the recipe as the
-// parent does, finds the frame the recipe names, and builds one step after another, each inside the elements the step
-// before it kept. How a single step becomes a Playwright finder, and how frames are found, is the finders lane's, in
-// finders.ts; this file only composes them, and only the foundation changes it. The building is written over any
+// The one entry point every part of the driver uses to turn a locator recipe into Playwright locators. It checks the
+// recipe as the parent does, finds the frame the recipe names, and builds one step after another, each inside the
+// elements the step before it kept. How a single step becomes a Playwright finder, and how frames are found, is in
+// finders.ts; this file only composes them. The building is written over any
 // locator type with Playwright's finders, so a test can follow it with no browser.
 
 /** The options Playwright's `getByRole` takes. */

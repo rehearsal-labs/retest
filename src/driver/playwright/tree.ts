@@ -13,7 +13,7 @@ import { unreadWhileOpening } from './finders.ts'
 import { ownPartIn } from './joined-selector.ts'
 import { locate } from './locators.ts'
 
-// The page as a short tree of roles and names, for the door's look: what a person can act on and what announces
+// The page as a short tree of roles and names, for the agent's look: what a person can act on and what announces
 // itself, read once, on the Playwright driver only. The tree is Playwright's own: its accessibility snapshot of the page
 // or of one part of it, in Playwright's "ai" form, which names each element a person can reach by a reference. Retest
 // keeps the roles below and the lines of text and rows in document order, up to the caller's limits, then reads each

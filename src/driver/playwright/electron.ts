@@ -46,7 +46,7 @@ import { registerFilesFinder } from './page-events-files.ts'
 import { endGroup, groupAlive } from './runtime.ts'
 import { watchGroup } from './runtime-watch.ts'
 
-// Electron (V2): an Electron app on Playwright's Electron support, `_electron.launch` with the app's own
+// An Electron app on Playwright's Electron support, `_electron.launch` with the app's own
 // binary. What Playwright leaves out when it is
 // given a binary, Retest adds (electron-launch.ts): its own environment, never the whole of this process's; a data
 // folder for each launch, or the one the config names; the sandbox on, on Linux too; Chromium's fake keychain on
@@ -140,7 +140,7 @@ type Started = {
 }
 
 // Everything is heard from the moment the launch returns, while Retest's hold keeps the app from its 'ready': the app's
-// output, its windows and their dialogs. The page lanes' scripts go into the app's context, then the app is let go, so
+// output, its windows and their dialogs. The page scripts go into the app's context, then the app is let go, so
 // every window's first document has them and is heard from its start. Then the main process's own facts are read, and
 // the first window waited for.
 async function startApp(started: Started): Promise<ElectronRuntime> {
@@ -375,7 +375,7 @@ class PlaywrightElectronApp implements ElectronRuntime {
 
   /**
    * The app's first window, given once, as the test's page. The app has no address of its own and takes no emulated
-   * screen, proxy or saved sign-in state, each refused by name (C-091, C-096). The window's downloads are saved in the
+   * screen, proxy or saved sign-in state, each refused by name. The window's downloads are saved in the
    * folder the options name, and a window in a session of its own refuses a wait for one by name.
    */
   async newPage(options: NewPageOptions, timeoutMs: number): Promise<WebSession> {

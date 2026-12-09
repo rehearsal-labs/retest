@@ -22,11 +22,11 @@ import { playwrightCapabilities } from './capabilities.ts'
 // Firefox and WebKit. Each page's routes and records are kept here, by the Playwright page, and reached through the page
 // class. network-routes.ts answers the routes and keeps which documents a route served; network-records.ts collects the
 // records from Playwright's events. It also holds the routes of a browser context, which answer every page of it, its
-// popups' first documents included (C-042), and Playwright's own pattern rules (C-041, network-patterns.ts).
+// popups' first documents included, and Playwright's own pattern rules (network-patterns.ts).
 //
 // The proxy is a setting of the page's own browser context, so every request of the page and of its frames and workers
 // goes through it, and Retest never signs in to one: a proxy's user name and password are never passed. Playwright's
-// loopback rule holds (C-080): on Chromium, a loopback address goes through the proxy unless `bypass` names one.
+// loopback rule holds: on Chromium, a loopback address goes through the proxy unless `bypass` names one.
 
 /** The routes of each page, made with its first change. */
 const pageRoutes = new WeakMap<Page, RouteTable>()
@@ -49,7 +49,7 @@ const changeCommand = 'change the routes'
 const windowsWebKitProxies = new WeakMap<Browser, Map<BrowserContext, string>>()
 
 /**
- * Why a page cannot open with these options on this lane, or undefined when it can, as measured on GitHub's machines.
+ * Why a page cannot open with these network options, or undefined when it can, as measured on GitHub's machines.
  * On macOS, Playwright's WebKit puts a new page's proxy in place only after the page's first requests have gone, through
  * the proxy of a page before it or around any proxy, so a proxy is refused there by name. On Windows, it keeps one proxy
  * for its whole browser, the one of the context set up last, so a page whose proxy differs from that of a page already
@@ -102,8 +102,8 @@ function describeProxyKey(key: string): string {
 }
 
 /**
- * What the page's new browser context is given for this lane: its proxy's server, and the bypass rules as Playwright
- * takes them, one text with commas. Playwright's loopback rule holds (C-080): Chromium sends a loopback address through
+ * What the page's new browser context is given for its network: its proxy's server, and the bypass rules as Playwright
+ * takes them, one text with commas. Playwright's loopback rule holds: Chromium sends a loopback address through
  * the proxy unless a rule names a loopback host, and Firefox and WebKit send it through.
  *
  * @example networkContextOptions({ proxy: { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>'] } }) // { proxy: { server: 'http://127.0.0.1:8080', bypass: '<-loopback>' } }
@@ -265,7 +265,7 @@ export function throughProxy(session: PageSession, result: CommandResult): Comma
 
 /**
  * Whether an address goes around the proxy by its bypass rules: its host is named, or ends with a name given as
- * `.example.com` or `*.example.com`. Loopback addresses go through, by Playwright's rule (C-080).
+ * `.example.com` or `*.example.com`. Loopback addresses go through, by Playwright's rule.
  *
  * @example goesAround('http://localhost:4173/', { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>', 'localhost'] }) // true
  */

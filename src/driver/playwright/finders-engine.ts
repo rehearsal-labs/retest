@@ -14,7 +14,7 @@ import { ownPart } from './joined-selector.ts'
 import { pinGoneText } from './pin-gone.ts'
 
 // The look engine: one Playwright selector engine, registered with `contentScript`, so Playwright runs it in its own
-// world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit (probe A1). Every
+// world in each document, the world no script of the page can reach on Chromium, Firefox or WebKit. Every
 // look of the driver goes through it, so nothing a page replaces in its own world, such as `document.querySelectorAll`
 // or `Element.prototype.getBoundingClientRect`, changes what a look reports.
 //

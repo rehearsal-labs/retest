@@ -6,7 +6,7 @@ import { errorMessage } from '../protocol/failures.ts'
 import { errorCode } from '../shared/error-code.ts'
 import { LaunchError } from './contract.ts'
 
-// An Electron app as the runner and `retest doctor` know it, whichever launcher starts it: how it is launched, what a
+// An Electron app as the runner and `retest doctor` know it: how it is launched, what a
 // launched app is, the windows it opened, and the checks of its files before anything starts.
 
 // Electron's own build names its binary Electron inside Electron.app on macOS, and electron.exe on Windows.

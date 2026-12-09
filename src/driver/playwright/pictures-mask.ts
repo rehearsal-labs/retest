@@ -14,7 +14,7 @@ import { loadPlaywright } from './library.ts'
 import { locate } from './locators.ts'
 import { clippedTo, placedElement } from './pictures-frames.ts'
 
-// C-061: `toHaveScreenshot`'s `mask`. Retest paints the masks itself, in its own process, on the picture's
+// `toHaveScreenshot`'s `mask`: Retest paints the masks itself, in its own process, on the picture's
 // pixels once Playwright has handed them over, at the boxes of the masked elements as Playwright's utility world reads
 // them. With animations stopped for the picture, they are stopped first, as Playwright's own `animations: 'disabled'`
 // stops them (finite ones finished, endless ones cancelled and played again after), in every frame of the page and in
@@ -25,9 +25,9 @@ import { clippedTo, placedElement } from './pictures-frames.ts'
 // reached by neither pass, so it keeps moving and its picture never settles, as with Playwright's own. Playwright's own `mask` option draws an overlay
 // element into the page's document, which the page's own styles and scripts can reach and change; here nothing the page
 // does after the read changes what is painted, and the page's scripts cannot change the read itself, since they cannot
-// reach that world (probe A1). Each masked locator may match any number of elements, each painted over, as Playwright
+// reach that world. Each masked locator may match any number of elements, each painted over, as Playwright
 // masks them; an element of no size paints nothing. A mask inside a frame is measured by Playwright's own reads in the
-// top page's coordinates, and cut to the frames it lies in (C-037).
+// top page's coordinates, and cut to the frames it lies in.
 
 /** The name of the masks' selector engine, made once per process, so no page can name it. */
 export const maskEngineName: string = `retest-mask-${randomBytes(8).toString('hex')}`
@@ -160,7 +160,7 @@ export async function stilled<T>(session: PageSession, still: boolean, call: Cal
   if (!still) return work()
   await call.within(registerMaskFinder())
   const id = randomUUID()
-  // Every frame of the page, as Playwright's own pass stops them: an element in a frame moves with its frame's (C-037).
+  // Every frame of the page, as Playwright's own pass stops them: an element in a frame moves with its frame's.
   const frames = session.page.frames()
   await call.within(ownPartIn(session.page.mainFrame(), maskEngineName, maskPart({ id, op: 'freeze' })).textContent({ timeout: call.deadline.commandTimeoutMs }))
   for (const frame of frames.filter((each) => each !== session.page.mainFrame())) {
@@ -206,7 +206,7 @@ async function maskBoxes(session: PageSession, masks: readonly LocatorRecipe[] |
   return own.ok ? { ok: true, boxes: [...own.boxes, ...framed.boxes] } : own
 }
 
-// C-037: the boxes of masks inside frames, each element's as Playwright's own reads give it in the top page's
+// The boxes of masks inside frames, each element's as Playwright's own reads give it in the top page's
 // coordinates (pictures-frames.ts), cut to the frames it lies in, so a mask paints over nothing of the page around them.
 async function framedMaskBoxes(session: PageSession, masks: readonly LocatorRecipe[], call: Call): Promise<MaskBoxes> {
   const boxes: LayoutBox[] = []

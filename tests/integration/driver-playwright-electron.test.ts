@@ -21,7 +21,7 @@ import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { assertOk, browserPath, byTestId, click, closeMs, observeUntil, setupMs } from './browser-harness.ts'
 import { repositoryRoot, scratchFolder } from './cli-harness.ts'
 
-// Lane B8: an Electron app on the Playwright driver, on a real Electron binary. What Retest adds to Playwright's launch
+// An Electron app on the Playwright driver, on a real Electron binary. What Retest adds to Playwright's launch
 // (the environment, the data folder, the keychain, the sandbox), the two ports Playwright opens and who can reach them,
 // a binary refused by name before anything starts, an alert the first window shows as it loads, a window the main
 // process makes, an address opened in a window, and nothing of the app left once it closes.
@@ -29,11 +29,12 @@ import { repositoryRoot, scratchFolder } from './cli-harness.ts'
 const electronVersion = '44.5.1'
 const givenBinary = process.env['RETEST_TEST_ELECTRON']
 const electronBinary = givenBinary ?? join(homedir(), 'Library/Caches/retest-proofs/electron', electronVersion, 'dist/Electron.app/Contents/MacOS/Electron')
-// Electron's tests run where Retest runs an Electron app: macOS and Windows on GitHub. On Linux, which stays out of 0.6.0
-// (C-099), the driver refuses every Electron app by name, which the first case proves; elsewhere without a build they skip.
+// Electron's tests run where Retest runs an Electron app: macOS and Windows on GitHub. On Linux, which Retest does not
+// support, the driver refuses every Electron app by name, which the first case proves; elsewhere without a build they
+// skip.
 const unverified =
   process.platform === 'linux'
-    ? 'unverified: Electron on Linux is not part of 0.6.0 (C-099), and Retest refuses it by name, so no Electron app was run'
+    ? 'unverified: Retest does not support Electron on Linux, and refuses it by name, so no Electron app was run'
     : process.platform !== 'darwin' && givenBinary === undefined
       ? `unverified: RETEST_TEST_ELECTRON is not set, and Retest has no route yet to an Electron build on ${process.platform}, so no Electron app was run`
       : false
@@ -182,7 +183,7 @@ test('a build with its inspector fuse off, a binary that is not Electron and a p
     })
   const startedAt = performance.now()
   if (process.platform === 'linux') {
-    // Electron on Linux stays out of 0.6.0 (C-099): whatever the binary, nothing starts.
+    // Retest does not support Electron on Linux: whatever the binary, nothing starts.
     for (const binary of [off, plain, packaged]) await refused(binary, (message) => assert.equal(message, electronHostRefusal('desk', 'linux')))
   } else {
     await refused(off, (message) => assert.equal(message, inspectorFuseOff(off)))
@@ -389,7 +390,7 @@ test('a first window in a session of its own refuses a wait for its downloads by
   const downloads = join(folder, 'downloads')
   mkdirSync(downloads)
   const page = await app.newPage({ downloads }, defaultTimeouts.setup)
-  // Lane C1's one error for downloads, which this window's driver cannot save.
+  // The one error for downloads, which this window's driver cannot save.
   assert.equal(
     page.files?.downloadsRefused?.message,
     "Not supported: downloads\nThe Playwright driver on an Electron app cannot save the downloads of the first window of the Electron app desk, which is in a session of its own, as a partition makes, since Retest sets where downloads go only in the app's default session.\nRun this test on a target whose driver can save downloads.",

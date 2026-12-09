@@ -2,15 +2,14 @@ import type { WebEngine } from '../contract.ts'
 import type { Capability, CapabilityAdvice, DriverDeclaration } from '../capabilities.ts'
 import { clickModifiersCapability, declareDriver, everyKeyCapability, inputDelayCapability, mouseButtonCapability, selectOptionFormsCapability, setCheckedCapability } from '../capabilities.ts'
 
-// What the Playwright driver declares, as measured in its code (SURFACE.md part 5). A
-// capability is declared only where a command of Retest's reaches it today and the driver answers it on that engine:
-// the actions Retest's test API has no command for yet (a double click, a click at a point, holding keys, typing key by
-// key) wait for a command that sends them, and so do a PDF and a picture of the whole page. It also declares
-// moving the focus, a navigation's load states and Referer, and the reads of an element. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it out, so
-// the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does nothing with
-// it; and Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests have gone
-// (D85). A tap is on every engine: the driver taps where Retest opened the context with a touch screen, whatever the
-// page reports of its touch points, which Playwright's Firefox and WebKit report as none (round 3).
+// What the Playwright driver declares, as measured in its code. A capability is declared only where a command of
+// Retest's reaches it and the driver answers it on that engine: a PDF and a picture of the whole page wait for a
+// command that sends them. It also declares moving the focus, a navigation's load states and Referer, and the reads of
+// an element. Where an engine lacks a capability Playwright offers on the others, the engine's declaration leaves it
+// out, so the runner refuses it by name before the driver is asked: Playwright takes `isMobile` on Firefox and does
+// nothing with it; and Playwright's WebKit on macOS puts a page's proxy in place only after the page's first requests
+// have gone. A tap is on every engine: the driver taps where Retest opened the context with a touch screen, whatever
+// the page reports of its touch points, which Playwright's Firefox and WebKit report as none.
 
 const engineNames: Readonly<Record<WebEngine, string>> = { chromium: 'Chromium', firefox: 'Firefox', webkit: 'WebKit' }
 
@@ -43,7 +42,7 @@ const advice: Readonly<Partial<Record<Capability, CapabilityAdvice>>> = {
 /**
  * What the Playwright driver declares for pages of `engine`, on the system `platform` runs: everything it does on every
  * engine, a tap among it, a phone's layout on Chromium and WebKit, a proxy wherever the engine puts it in place
- * before a page's first request, and raw access, which probe A5 measured on all three engines and systems:
+ * before a page's first request, and raw access, measured on all three engines and systems:
  * a test that asks for it gets a browser of its own, which the driver shares with the test's process.
  *
  * @example playwrightCapabilities('firefox').capabilities.has('mobileLayout') // false
@@ -62,9 +61,9 @@ export function playwrightCapabilities(engine: WebEngine, platform: NodeJS.Platf
 /**
  * What the Playwright driver declares for the windows of an Electron app: what it does on Chromium, but an emulated
  * screen, a touch screen and its taps, a proxy and a popup blocker, since the app shows its own windows, sends its
- * requests its own way and opens a window by itself as a matter of course (DECISIONS.md D104); a saved sign-in state,
- * since the app keeps its own storage and saving one stays out of 0.6.0 (C-096); raw access, since Playwright has no
- * way to share an Electron app (probe A5, question 6); and the mouse, the clock and API requests, untested in an app.
+ * requests its own way and opens a window by itself as a matter of course; a saved sign-in state,
+ * since the app keeps its own storage and Retest does not support saving one; raw access, since Playwright has no
+ * way to share an Electron app; and the mouse, the clock and API requests, untested in an app.
  */
 export const playwrightElectronCapabilities: DriverDeclaration = declareDriver(
   {

@@ -633,7 +633,7 @@ test('chromium: a run killed outright while a raw test holds its page leaves not
 const electronBinary = process.env['RETEST_TEST_ELECTRON'] ?? join(homedir(), 'Library/Caches/retest-proofs/electron/44.5.1/dist/Electron.app/Contents/MacOS/Electron')
 const noElectron =
   process.platform === 'linux'
-    ? 'unverified: Electron on Linux is not part of 0.6.0 (C-099), so no Electron app was run'
+    ? 'unverified: Retest does not support Electron on Linux, so no Electron app was run'
     : process.platform !== 'darwin' && process.env['RETEST_TEST_ELECTRON'] === undefined
       ? 'unverified: RETEST_TEST_ELECTRON is not set, and Retest has no route yet to an Electron build here'
       : false

@@ -8,9 +8,9 @@ import { playwrightErrorText } from './errors.ts'
 import { playwrightPatternProblem, playwrightRouteMatches } from './network-patterns.ts'
 
 // Made-up responses on the Playwright driver, on Chromium, Firefox and WebKit: the routes of a page, and of its
-// browser context (C-042), answered with Playwright's own `page.route` and `context.route`. A route stays data:
+// browser context, answered with Playwright's own `page.route` and `context.route`. A route stays data:
 // a status, headers, a content type and a body, or a refusal with one of the named network errors. Which route answers
-// a request is decided by Playwright's own pattern rules (network-patterns.ts, C-041), the latest route first, and
+// a request is decided by Playwright's own pattern rules (network-patterns.ts), the latest route first, and
 // Playwright asks a page's routes before its context's, as it always does; Retest keeps the table itself, so Playwright
 // is handed one route per page or context whose matcher asks the table, and the records can name the route that
 // answered. A refusal's name goes to Playwright as it is, and each engine fails the request with its own error for it,

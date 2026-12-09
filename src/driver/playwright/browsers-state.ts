@@ -1,6 +1,6 @@
 import type { StoredDatabase, StoredIndex, StoredObjectStore, StoredRecord } from '../../protocol/storage-state.ts'
 
-// IndexedDB in a saved sign-in state (C-084), as Playwright reads it from a context and gives it to a new one.
+// IndexedDB in a saved sign-in state, as Playwright reads it from a context and gives it to a new one.
 // Playwright's types leave IndexedDB out of a state though Playwright 1.65.1 reads and restores it, so what it gives is
 // read here part by part, and a shape this file does not know fails the save by name rather than losing a database. A
 // record's key and value can be any value a page stored; each is kept as the JSON text Playwright gave, and given back

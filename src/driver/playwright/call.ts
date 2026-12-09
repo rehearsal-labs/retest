@@ -47,7 +47,7 @@ export class Call {
 
   /**
    * What the guard on input did for the command's input, over every input it sent through the guard: the events it
-   * stopped, where the first would have gone, and whether it was in place in every document the input went to (D28).
+   * stopped, where the first would have gone, and whether it was in place in every document the input went to.
    * Undefined for a command that sent no input through the guard.
    */
   get guard(): GuardRecord | undefined {

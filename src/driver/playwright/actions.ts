@@ -42,7 +42,7 @@ import { pageTitle } from './page-title.ts'
 // runner's element is still the one, the hand-over to Playwright, and the pointer actions and fill; keys and select are in actions-keys.ts, scroll in
 // actions-scroll.ts, drag in actions-drag.ts and files in actions-files.ts.
 //
-// How an action runs (V5): the runner looks before the action, again until its time runs out, until the locator matches
+// How an action runs: the runner looks before the action, again until its time runs out, until the locator matches
 // exactly one element, and words every refusal of that look (src/runner/before-action.ts). The driver looks once
 // more at the hand-over, only to answer `stale` when the page changed since. What the action asks of the element
 // that Playwright does not check, Retest checks itself, apart from the page's scripts (actions-world.ts): that fill
@@ -54,7 +54,7 @@ import { pageTitle } from './page-title.ts'
 // guard does not take: the turn of a wheel, whose move onto the element goes through the guard first
 // (actions-scroll.ts), and files given to an input (actions-files.ts). How far input got is read from Playwright's call
 // log (input-state.ts, R4). No action is ever sent by a script in the page: no `dispatchEvent`, no `evaluate` that
-// clicks or sets a value, and never Playwright's `check()`, which clicks again on its own (decision D47).
+// clicks or sets a value, and never Playwright's `check()`, which clicks again on its own.
 
 const firstPauseMs = 20
 const longestPauseMs = 200
@@ -135,7 +135,7 @@ export async function fill(session: PageSession, command: ResolvedFill, call: Ca
   const action = `fill ${describeLocator(command.locator)}`
   const fit = found.read
   if (fit.status === 'unsupported') return { ok: false, failure: unfit(action, 'fill', fit, playwrightCapabilities(session.engine)) }
-  // C-014: R7's named exception, set by script and read back.
+  // R7's named exception, set by script and read back.
   if (fit.status === 'script') return setByScript(session, command, { located: found.locator, type: fit.type, page: found.page }, call)
   const ready = await awaitReady(session, found.locator, action, { enabled: true, editable: true, hit: true, focus: true }, call, { recipe: command.locator })
   if (!ready.ok) return ready
@@ -159,9 +159,9 @@ const checkedSchema = s.object({ checked: s.nullable(s.boolean()) })
 
 /**
  * `check` and `uncheck`: one click of the control, or of its one visible label when the control is a hidden native
- * one, and then the control read until it is as asked or the time runs out. Retest never clicks again (C-018), and
- * never hands the control to Playwright's `check()`, which clicks again by itself when the page replaces the box
- * (decision D47). A control already as asked gets no input. On a touch screen the runner tells it to tap (R7).
+ * one, and then the control read until it is as asked or the time runs out. Retest never clicks again, and
+ * never hands the control to Playwright's `check()`, which clicks again by itself when the page replaces the box. A
+ * control already as asked gets no input. On a touch screen the runner tells it to tap (R7).
  */
 export async function check(session: PageSession, command: Extract<BrowserCommand, { kind: 'check' | 'uncheck' }>, call: Call): Promise<CommandResult> {
   const { kind } = command
@@ -341,7 +341,7 @@ async function findOneAndRead<T>(session: PageSession, recipe: LocatorRecipe, ca
 
 /**
  * Looks once, at the hand-over, whether the locator still matches exactly one element, as the runner's look before the
- * action found (SURFACE part 5): the runner looked, held the locator to one match and waited for it, so the
+ * action found: the runner looked, held the locator to one match and waited for it, so the
  * driver neither waits for an element nor picks one of several nor refuses several. One match answers with the page
  * the look read. None or several is the page changing since the runner's look, and answers `stale` with what this look
  * saw and nothing sent; the runner looks again within the action's time and words what it finds.
@@ -632,7 +632,7 @@ export async function deliverUnguarded<T>(session: PageSession, call: Call, acti
 
 /**
  * Stops the running Playwright call when the page crashes or closes, its context closes or its browser goes. On WebKit
- * Playwright otherwise waits out its whole time, or reports a hover or a tap as done (probe A2, decision D47). A call
+ * Playwright otherwise waits out its whole time, or reports a hover or a tap as done. A call
  * Retest stopped so, whose answer came without its call log, may have sent its input already, so its error becomes an
  * `InputMayHaveGone`; a page lost before the call began sent it nothing.
  */
@@ -908,7 +908,7 @@ function openedWithTouch(context: BrowserContext): boolean | undefined {
   return typeof touch === 'boolean' ? touch : undefined
 }
 
-/** The pause before the next look, as every looking loop of this lane pauses. */
+/** The pause before the next look, as every looking loop of the actions pauses. */
 export function nextPause(attempt: number): number {
   return Math.min(firstPauseMs * 2 ** attempt, longestPauseMs)
 }

@@ -12,7 +12,7 @@
 // injectedScript.ts: `getAriaRole`, `getAriaDisabled`, `getReadonly`, `retarget` and the `expect` of each matcher), so a
 // matcher with Playwright's name reads the element as Playwright's does:
 //
-// - `valueOf`: `toHaveValue` follows a `<label>` to its control, as Playwright's `to.have.value` does (C-046): an element
+// - `valueOf`: `toHaveValue` follows a `<label>` to its control, as Playwright's `to.have.value` does: an element
 //   that is not a field, a button, a link or a checkable control, and is inside a label with a control, reads that
 //   control. Only `<input>`, `<textarea>` and `<select>` have a value.
 // - `checkedOf`: checked as Playwright's `elementState('checked')` reads it: the element, or the button, checkbox or radio
@@ -20,7 +20,7 @@
 //   that takes `aria-checked` (a checkbox, a switch, a radio, an option, a tree item and their menu kinds, implicit
 //   roles included), read as checked only when `aria-checked` is true, so mixed is not checked. Any other element has
 //   no checked state: null.
-// - `enabledOf`: disabled as Playwright's `elementState('disabled')` reads it (C-047): the element, or the button,
+// - `enabledOf`: disabled as Playwright's `elementState('disabled')` reads it: the element, or the button,
 //   checkbox or radio around it, or the control its label names, is a native control that is disabled, on its own, in
 //   a disabled `<optgroup>` or in a disabled `<fieldset>` outside its legend; or its role is one that takes
 //   `aria-disabled` and the nearest `aria-disabled` on it or an ancestor, a shadow root's host included, says true.

@@ -1,4 +1,4 @@
-// The guard on input as page source, built on the route probe A1 measured (DECISIONS.md D27): an init script puts the
+// The guard on input as page source, built on a measured route: an init script puts the
 // guard into every document and frame before the page's own scripts, in the page's own world, and exposes nothing
 // there. Retest reaches it only from Playwright's own world, through a finder registered with `contentScript: true`,
 // by two events whose names are made fresh in this process and written nowhere a page can read them.

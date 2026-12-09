@@ -6,7 +6,7 @@ import { orIn, ownPart, ownPartIn } from './joined-selector.ts'
 
 // What the actions read of the page before and after their input, read where the page's own scripts cannot reach.
 // Playwright runs a selector engine registered with `contentScript: true` in its own utility world on Chromium, Firefox
-// and WebKit (probe A2, fact 5; probe A1, route 1), where the page's changes to the DOM's functions do not reach. This
+// and WebKit, where the page's changes to the DOM's functions do not reach. This
 // file registers one such engine, named `retest-action-` and a part made for the process, before any page opens, since
 // Playwright gives each document only the engines registered when it first queries it. A read is a selector of that
 // engine after the element's own locator: the engine runs on the element, or on the document for the page, answers with
@@ -155,7 +155,7 @@ const engineSource = String.raw`(() => {
   const fitFill = (control) => {
     if (named(control, 'textarea')) return { status: 'ok' }
     if (named(control, 'input')) {
-      // C-014: a date, time, range or colour field is set by script (actions-script.ts), and a line break in a
+      // A date, time, range or colour field is set by script (actions-script.ts), and a line break in a
       // one-line field goes in as the browser takes it, as Playwright's fill puts it in.
       if (scriptedTypes.includes(control.type)) return { status: 'script', type: control.type }
       if (!fieldTypes.includes(control.type)) return { status: 'unsupported', reason: 'field', element: describeField(control) }
@@ -197,7 +197,7 @@ const engineSource = String.raw`(() => {
     return at === undefined ? 0 : Math.max(0, Math.ceil(1100 - (performance.now() - at)))
   }
   // An option matches a choice when every key the choice names matches: its label, its value, its index, and for
-  // selectOption's bare string (C-020) its value or its label.
+  // selectOption's bare string its value or its label.
   const matchesChoice = (option, choice) =>
     (choice.label === undefined || normalize(option.label) === normalize(choice.label)) &&
     (choice.value === undefined || option.value === choice.value) &&

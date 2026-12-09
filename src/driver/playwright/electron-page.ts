@@ -18,8 +18,8 @@ import { PlaywrightPage } from './page.ts'
 import { pageTitle } from './page-title.ts'
 
 // A window of an Electron app as a page of the Playwright driver. It is the driver's own page, so every look,
-// action, dialog, file picker, download and record a page lane builds works in it as it does in a browser's page, and
-// `goto` opens an address as it does there (C-090); R1's origin rule, held in the runner, still says where a secret may
+// action, dialog, file picker, download and record the driver builds works in it as it does in a browser's page, and
+// `goto` opens an address as it does there; R1's origin rule, held in the runner, still says where a secret may
 // be typed. What a window adds: the app's first window is the test's page, given once, and disposing it quits the app; a
 // wait for a window takes one the window's document opens, as a browser's popup, or one the app's main process makes
 // once an action of the test reached the app after the wait began. Its sign-in state is read from the page's
@@ -56,7 +56,7 @@ const firstClosedNote = "The Electron app closed its first window, which was the
 // How long the title of a window's first document, there when the window is handed over, may take to read.
 const titleReadMs = 1000
 // Why a window's capture is partial, whatever it heard: Playwright hears the windows, and neither the main process's
-// requests nor its console reach them (C-094), nor do the app's other windows reach this one's.
+// requests nor its console reach them, nor do the app's other windows reach this one's.
 const outsideWindows = "an Electron app's main process runs outside its windows, so its requests and its console messages are not captured, and neither are the app's other windows"
 // Why a window's capture is partial when the window already showed a page as it began, in the words of Retest's own
 // driver: the capture hears the window from then on, and what the page did before is not in it.

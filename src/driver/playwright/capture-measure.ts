@@ -14,11 +14,11 @@ import { loadPlaywright } from './library.ts'
 
 // The way Retest reads the page where its own scripts cannot fake it, for the layout checks and the clip of an
 // element's picture. A finder registered with `contentScript: true` runs in Playwright's utility world on all three
-// engines, apart from the page's own world (probe A1, route 1), so a page that replaces `getBoundingClientRect`,
+// engines, apart from the page's own world, so a page that replaces `getBoundingClientRect`,
 // `getComputedStyle` or `querySelectorAll` changes nothing it reads. One read is one Playwright query, run in one task
 // in the page: the finder starts the read, each located element is handed to it by chaining the finder after the
-// recipe's own Playwright locator, and the finder measures with Retest's own layout function, the one the old Chromium
-// driver runs in its isolated world, so its numbers are today's. The answer comes back as the text of an element the
+// recipe's own Playwright locator, and the finder measures with Retest's own layout function (page-scripts.ts). The
+// answer comes back as the text of an element the
 // finder made and never put in the document, which no page script can reach.
 
 /** The name of the measure's selector engine, made once per process, so no page can name it. */

@@ -213,7 +213,7 @@ describe('a recipe of several steps and picks', () => {
   })
 })
 
-describe('the finders of phase D (lane D1)', () => {
+describe('the Playwright finders', () => {
   test("getByRole's states go to Playwright as they are, after the name, the description and exact", () => {
     assert.equal(written({ by: 'role', role: 'heading', level: 2 }), "page.getByRole('heading', { level: 2 })")
     assert.equal(written({ by: 'role', role: 'checkbox', checked: false }), "page.getByRole('checkbox', { checked: false })")
@@ -253,7 +253,7 @@ describe('the finders of phase D (lane D1)', () => {
     assert.equal(written({ by: 'filter', hasText: 'milk', within: [items], dialect: 'playwright' }), "page.getByRole('listitem').filter({ hasText: 'milk' })")
   })
 
-  test("a test id takes a pattern through Playwright's own getByTestId, and another attribute through the selector it builds (C-004)", () => {
+  test("a test id takes a pattern through Playwright's own getByTestId, and another attribute through the selector it builds", () => {
     assert.equal(written({ by: 'testId', value: { pattern: '^task-', flags: 'i' } }), 'page.getByTestId(/^task-/i)')
     assert.equal(written({ by: 'testId', value: 'save', attribute: 'data-test' }), `page.locator('internal:testid=[data-test="save"s]')`)
     assert.equal(written({ by: 'testId', value: { pattern: 'x', flags: '' }, attribute: 'data-cy', within: [{ by: 'role', role: 'list' }] }), "page.getByRole('list').locator('internal:testid=[data-cy=/x/]')")
@@ -305,7 +305,7 @@ describe('a recipe the translation refuses', () => {
     assert.equal(exact.ok ? 'built' : exact.failure.class, 'usage')
   })
 
-  test("a test's string reaches Playwright only as one CSS or one XPath part, checked again where the selector is built (finding 1)", () => {
+  test("a test's string reaches Playwright only as one CSS or one XPath part, checked again where the selector is built", () => {
     for (const selector of ['_react=Checkout', '*retest-look=n', 'p:has-text("Saved")', 'a>>b', '"Saved"']) {
       assert.throws(() => buildSteps(writtenPage, { by: 'css', selector }), (error: unknown) => error instanceof Refusal, selector)
     }
@@ -336,7 +336,7 @@ describe('a recipe inside frames', () => {
   })
 })
 
-// The selector Retest builds for a test id read from the attribute the config names (C-004), held to the Playwright
+// The selector Retest builds for a test id read from the attribute the config names, held to the Playwright
 // release package.json pins: its own `escapeForAttributeSelector` writes each value, and its own `parseSelector` reads
 // each selector back as one part of its test id engine, naming the attribute and the value Retest was given.
 describe('a test id selector for another attribute', () => {
@@ -382,7 +382,7 @@ describe('a test id selector for another attribute', () => {
   for (const attribute of ['data-test', 'data-cy', 'data-qa']) {
     test(`writes text as Playwright's own getByTestId would for ${attribute}, and a pattern with no character its splitter reads`, () => {
       for (const value of values) {
-        // A pattern is not Playwright's escaping, which leaves one with the u or v flag as it is (third review, finding 2).
+        // A pattern is not Playwright's escaping, which leaves one with the u or v flag as it is.
         const writtenValue = typeof value === 'string' ? String(escapeForAttributeSelector(value, true)) : String(selectorPattern(value))
         assert.equal(testIdSelector(attribute, value), `internal:testid=[${attribute}=${writtenValue}]`, String(value))
       }
@@ -405,7 +405,7 @@ describe('a test id selector for another attribute', () => {
   })
 })
 
-// Third review, finding 2: a pattern reaches Playwright's selector with no character its splitter reads, whatever its
+// A pattern reaches Playwright's selector with no character its splitter reads, whatever its
 // flags, and a joined selector is held to the steps Retest built.
 describe('a pattern written for a selector', () => {
   const splitterCharacters = /(^|[^\\])(\\\\)*(['"`]|>>)/
@@ -492,7 +492,7 @@ describe('a joined selector', () => {
     const items = page.getByRole('listitem')
     checkJoined(page, items, ['internal:role'])
     checkJoined(items, items.filter({ hasText: /Done/ }), ['internal:has-text'])
-    // A pattern written as Playwright writes one with the u flag, which this round no longer sends: its quote opens a
+    // A pattern written as Playwright writes one with the u flag, which Retest does not send: its quote opens a
     // run, and the next step is read inside it.
     const swallowed = new JoinedLocator(`${items._selector} >> internal:has-text=/Ada's task/u`)
     const next = new JoinedLocator(`${swallowed._selector} >> internal:has-text=/^\\s*Done\\s*$/`)
@@ -546,8 +546,8 @@ describe('a joined selector', () => {
   })
 })
 
-// Lane D1's check (joined-selector.ts), held to the parts the driver writes into a selector itself: every part of the
-// look engine, the note of password fields in a frame and the note of a secret's field among them.
+// The check of joined selectors (joined-selector.ts), held to the parts the driver writes into a selector itself: every
+// part of the look engine, the note of password fields in a frame and the note of a secret's field among them.
 describe('look engine selector parts', () => {
   const awkward = `Say "hi" >> 'there' \`now\``
 
@@ -607,7 +607,7 @@ describe('look engine selector parts', () => {
   })
 })
 
-// Third review, finding 2, and its note on this lane's fuzz: whole selectors as the driver joins them.
+// Whole selectors as the driver joins them.
 describe('joined selector fuzzing against Playwright parser', () => {
   const seed = 20261202
   const chains = 3000
@@ -958,7 +958,7 @@ describe('the look engine', () => {
   })
 
   test("its selectors name it, and carry only Retest's own request names and keys", () => {
-    // The name is made once per process, so no test's string and no page can guess it (phase review, finding 1).
+    // The name is made once per process, so no test's string and no page can guess it.
     assert.match(lookEngineName, /^retest-look-[0-9a-f]{16}$/)
     assert.equal(collectPart('r7', 2), `${lookEngineName}=c:r7:2`)
     assert.equal(answerPart('r7', 3), `${lookEngineName}=a:r7:3:`)
@@ -1120,7 +1120,7 @@ describe('a look the main frame commits during', () => {
   })
 })
 
-// Lane D2, `toBeInViewport` (review finding 5): what a person could see of an element is its own document's part, cut by
+// `toBeInViewport`: what a person could see of an element is its own document's part, cut by
 // every frame on the way up to the top page's viewport. The parts are read in the browser; these are the sums.
 describe('what a person could see of an element in frames', () => {
   const edges = (left: number, top: number, right: number, bottom: number): Edges => ({ left, top, right, bottom })

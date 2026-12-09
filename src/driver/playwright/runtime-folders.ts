@@ -8,7 +8,7 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { errorCode } from '../../shared/error-code.ts'
 
 // The folders Playwright makes for a browser it launches, its profile (`playwright_<engine>dev_profile-…`) and its
-// artifacts (`playwright-artifacts-…`, where downloads land first), and that only its own close removes (decision D118).
+// artifacts (`playwright-artifacts-…`, where downloads land first), and that only its own close removes.
 // Playwright makes both in the system's temporary folder, which it reads by calling `tmpdir()` on Node's `os` module as
 // it launches (playwright-core 1.65.1, `_prepareToLaunch`). Retest gives each launch a folder of its own for them, named
 // after this process and holding a file that says so, and points that call there while Playwright makes them. Only

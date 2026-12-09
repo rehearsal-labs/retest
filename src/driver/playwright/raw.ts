@@ -13,9 +13,9 @@ import { playwrightErrorText } from './errors.ts'
 import { letStraysPass } from './guard.ts'
 import { outsideLaunches } from './runtime-folders.ts'
 
-// Raw Playwright access on the driver, by the route probe A5 measured on Chromium, Firefox and WebKit, on Linux,
-// macOS and Windows (D31): a browser launched for one raw test alone is bound with `browser.bind()` in Retest's process,
-// and the test's process joins it with `connect()`. The probe's eight conditions, and where each is held:
+// Raw Playwright access on the driver, by the route measured on Chromium, Firefox and WebKit, on Linux,
+// macOS and Windows: a browser launched for one raw test alone is bound with `browser.bind()` in Retest's process,
+// and the test's process joins it with `connect()`. Its eight conditions, and where each is held:
 //
 // 1. One browser for each raw test, and nothing else in it: the runner launches it for that test (BrowserPool.ensureOwn),
 //    one per app, and only such a browser can be shared (`shareable` at its launch).
@@ -29,8 +29,9 @@ import { outsideLaunches } from './runtime-folders.ts'
 //    elsewhere (`socketFolders`, `prepareSocketFolder`, `bindPrivately`). Windows' pipe refuses other users itself.
 // 4. The file bind writes, which names the endpoint and holds the launch options, is removed before the endpoint leaves
 //    this process (`forgetDescriptor`).
-// 5. Every listener the record needs is on the page from its first moment (the page lanes), and on contexts the test
-//    opens itself, through a connection of Retest's own to the shared browser (`Observer`), made before the test's.
+// 5. Every listener the record needs is on the page from its first moment (the page's scripts), and on contexts the
+//    test opens itself, through a connection of Retest's own to the shared browser (`Observer`), made before the
+//    test's.
 // 6. Every dialog is heard from the start. A dialog nobody answers is answered by Retest a moment later, as Playwright
 //    answers one no listener takes, and one the test answered is noted (`answerWhenLeft`).
 // 7. Retest's own made-up responses would go on the page before the test joins: Retest puts none of its own on a page,
@@ -286,7 +287,7 @@ export async function bindPrivately(browser: Pick<Browser, 'bind'>, folders: () 
 
 /**
  * Removes the file `bind` writes so other programs of the user can find the browser, which names the endpoint and holds
- * the browser's launch options (probe A5, condition 4). Its place is Playwright's, not public: the folder `b` of
+ * the browser's launch options. Its place is Playwright's, not public: the folder `b` of
  * Playwright's own under the user's cache, unless PWTEST_SERVER_REGISTRY names another, and the file whose endpoint is
  * this one. Says whether it found it.
  */

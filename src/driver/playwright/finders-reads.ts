@@ -5,8 +5,8 @@ import type { Locator } from './library.ts'
 import { DeadlineReached } from './call.ts'
 import { isTimeout } from './errors.ts'
 
-// C-069: what a read of the test's asks of a look beyond what every look reads, read in the same task as the
-// look, by the look engine, in Playwright's own world, where no script of the page can change the answer (probe A1). The
+// What a read of the test's asks of a look beyond what every look reads, read in the same task as the
+// look, by the look engine, in Playwright's own world, where no script of the page can change the answer. The
 // look engine (finders-engine.ts) runs this source in its own scope: `readFactsOf` answers the facts of the one match a
 // read asked for and `textsOf` every match's text.
 //

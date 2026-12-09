@@ -17,8 +17,8 @@ import { laidOutAsPhone } from './runtime-context.ts'
 // a person's pointer would be on it; then the wheel turns once, so a covered element hears no wheel. The distance a
 // test gives is in CSS pixels. Chromium before 158.0.8111.0 reads a wheel's distance in the viewport's own pixels, so a
 // page zoomed out to fit, as a phone shows a page laid out wider than itself, would scroll less; that browser is sent the
-// distance times the visual viewport's scale (src/driver/playwright/wheel-delta.ts, C-147). Playwright's own Chromium and every
-// other engine read CSS pixels.
+// distance times the visual viewport's scale (src/driver/playwright/wheel-delta.ts). Playwright's own Chromium and
+// every other engine read CSS pixels.
 
 /** `scroll`: the wheel turned once by `x` and `y` CSS pixels, at the element's centre or the viewport's. */
 export async function scroll(session: PageSession, command: Extract<BrowserCommand, { kind: 'scroll' }>, call: Call): Promise<CommandResult> {

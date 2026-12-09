@@ -35,9 +35,9 @@ import { locate } from './locators.ts'
 // Pictures and layout: the screenshot, the picture a screenshot check compares, the layout measure, and frame
 // sources for the recorder and for live frames. Pictures are Playwright's own, on Chromium, Firefox and WebKit. A
 // screenshot is taken as the page shows it, at the device scale. The picture a screenshot check compares is taken as
-// Playwright's `toHaveScreenshot` takes it (C-060): animations stopped, the text caret hidden, at CSS scale,
-// unless the check asks otherwise; an element is scrolled into view first (C-059), and masks are painted over it in
-// Retest's own process (C-061, pictures-mask.ts). The layout measure, the clip of an element's picture and the boxes of
+// Playwright's `toHaveScreenshot` takes it: animations stopped, the text caret hidden, at CSS scale,
+// unless the check asks otherwise; an element is scrolled into view first, and masks are painted over it in
+// Retest's own process (pictures-mask.ts). The layout measure, the clip of an element's picture and the boxes of
 // its masks are read in Playwright's utility world, where the page's own scripts cannot change them (capture-measure.ts).
 // Nothing here takes a picture on its own: the runner asks for each one, once the app's picture rules and the guard on
 // pictures allow it, and no trace, video or action decoration of Playwright's own is ever started.
@@ -49,7 +49,7 @@ const asShown = { caret: 'initial', animations: 'allow', scale: 'device' } as co
 
 /**
  * How the picture a screenshot check compares is taken: as the check's options say, and as Playwright's
- * `toHaveScreenshot` takes it where they say nothing (C-060).
+ * `toHaveScreenshot` takes it where they say nothing.
  *
  * @example comparedAs({ scale: 'device' }) // { animations: 'disabled', caret: 'hide', scale: 'device' }
  */
@@ -60,7 +60,7 @@ export function comparedAs(request: PictureRequest): { animations: 'disabled' | 
 /**
  * A PNG of the page's viewport within `timeoutMs`, at the page's device scale. Sends no input. A page that cannot be
  * pictured throws a `BrowserError` with the failure. A Chromium page opening another document is pictured by Chrome's
- * own capture (C-062).
+ * own capture.
  */
 export async function screenshot(session: PageSession, timeoutMs: number): Promise<Uint8Array> {
   const call = new Call({ timeoutMs })
@@ -83,7 +83,7 @@ export async function screenshot(session: PageSession, timeoutMs: number): Promi
   }
 }
 
-// C-062: a Chromium page opening another document is pictured by Chrome's own capture of its view, through the
+// A Chromium page opening another document is pictured by Chrome's own capture of its view, through the
 // session the page was given as it appeared (chrome-capture.ts): the viewport as shown, at the device scale, as `asShown`
 // takes it. Firefox and WebKit answered Playwright's screenshot in 8 to 24 ms in the same state, so they keep it.
 async function chromeCapture(session: PageSession, held: Promise<CDPSession>, call: Call, timeoutMs: number): Promise<Uint8Array> {
@@ -139,16 +139,16 @@ export async function takePicture(session: PageSession, request: PictureRequest,
   }
 }
 
-// The picture of the one shown element `located` finds, scrolled into view when it runs past the viewport (C-059),
+// The picture of the one shown element `located` finds, scrolled into view when it runs past the viewport,
 // clipped to its box, with its masks painted over.
 async function elementPicture(session: PageSession, options: { readonly located: MeasuredTarget; readonly request: PictureRequest; readonly taken: ReturnType<typeof comparedAs>; readonly color: string }, call: Call): Promise<TakenPicture> {
   const { located, request, taken, color } = options
-  // C-037: an element inside a frame is measured by Playwright's own reads, in the top page's coordinates.
+  // An element inside a frame is measured by Playwright's own reads, in the top page's coordinates.
   const framed = (request.locator?.frame ?? []).length > 0
   const place = (): Promise<Placed | Unplaced> => (framed ? framedElementOf(session, located, call) : elementOf(session, located, call))
   const first = await place()
   if (!first.ok || 'target' in first) return first
-  // C-059: an element that runs past the viewport is scrolled into view, as Playwright's locator.screenshot does.
+  // An element that runs past the viewport is scrolled into view, as Playwright's locator.screenshot does.
   let element = first
   let scrolled = false
   if (first.outside) {
@@ -170,8 +170,8 @@ async function elementPicture(session: PageSession, options: { readonly located:
 
 /**
  * `observeLayout`, the measure the layout checks read, on every engine: each locator's box, the boxes around it, its
- * words when asked, and the page's width, in one read in Playwright's utility world, measured by the old Chromium
- * driver's own rules (`measureLayout`), after the wait `after` asks for: until the page's change count passes
+ * words when asked, and the page's width, in one read in Playwright's utility world, measured by Retest's own rules
+ * (`measureLayout`), after the wait `after` asks for: until the page's change count passes
  * `after.changes`, or `after.waitMs`, as every look of the driver waits (finders-changes.ts). It answers with the
  * page's change count, for the next look's wait. Sends no input.
  */
@@ -296,7 +296,7 @@ type Unplaced = { readonly ok: true; readonly target: ScreenshotTarget; readonly
 
 // The one shown element inside a frame a locator finds, its clip in the top page's coordinates, and whether it runs past
 // the top viewport or any frame it is in, or is larger than one of them; or no such element: none, several, or one not
-// shown (C-037). How many match and whether the one is shown are Playwright's own reads in the element's frame.
+// shown. How many match and whether the one is shown are Playwright's own reads in the element's frame.
 async function framedElementOf(session: PageSession, located: MeasuredTarget, call: Call): Promise<Placed | Unplaced> {
   const read = await readSettled(session, [], { words: false, every: false }, call)
   if (!read.ok) return read

@@ -72,7 +72,7 @@ export function electronArguments(start: ElectronStart, platform: NodeJS.Platfor
 
 // Retest's hold on an Electron app it launches, loaded into the app's main process before the app's own code, as
 // Playwright's own loader is when Playwright starts its own Electron build. The app's 'ready' waits until Retest has
-// begun to listen to the app's windows and put the page lanes' scripts into its context, then Retest lets it go
+// begun to listen to the app's windows and put the page scripts into its context, then Retest lets it go
 // (`releaseSource`), so every window's first document is heard from its start: a dialog it shows as it loads, and what
 // the app prints once it is ready. Unlike Playwright's loader it changes no switch of the app's Chromium, and it takes
 // Retest's own arguments out of the app's process.argv, as they were never the app's.
@@ -179,8 +179,8 @@ export function fuseFile(executablePath: string, platform: NodeJS.Platform = pro
 }
 
 /**
- * Why Retest starts no Electron app on `platform`, or undefined where it does: Electron on Linux stays out of 0.6.0
- * (C-099), so an Electron target there is refused by name before anything starts.
+ * Why Retest starts no Electron app on `platform`, or undefined where it does: Retest does not support Electron on
+ * Linux, so an Electron target there is refused by name before anything starts.
  *
  * @example electronHostRefusal('desk', 'linux') // 'Retest runs the Electron app desk on macOS and Windows, and not yet on Linux, …'
  */
@@ -192,7 +192,7 @@ export function electronHostRefusal(app: string, platform: NodeJS.Platform = pro
 /**
  * The app a packaged Electron build carries, an `app.asar` or an `app` folder among the resources beside its binary, or
  * undefined for Electron's own build, which carries only its default app. A packaged build runs the app it carries, never
- * the `appPath` Retest gives it, and testing one stays out of 0.6.0 (C-099).
+ * the `appPath` Retest gives it, and Retest does not support testing one.
  *
  * @example await packagedApp('/Applications/Desk.app/Contents/MacOS/Desk', 'darwin') // '/Applications/Desk.app/Contents/Resources/app.asar'
  */

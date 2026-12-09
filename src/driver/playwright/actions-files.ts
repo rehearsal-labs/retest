@@ -11,7 +11,7 @@ import { notReady } from './actions-failures.ts'
 
 // Files given to a file input, through Playwright's `setInputFiles`, so the page hears the browser's own `input` and
 // `change` (R7). The parent has checked every path and written each file given as bytes to the run's uploads folder,
-// so the input is always given paths (C-029). The input, or the control of the label the locator finds, must be an
+// so the input is always given paths. The input, or the control of the label the locator finds, must be an
 // enabled `<input type="file">`, and Retest waits for it to be enabled; a hidden one takes files, as a person's styled
 // upload button gives them to it. An empty list clears the input by script, as Playwright does: R7's second named
 // exception. What the input's `change` carried, and what it kept once the page's listeners ran, come back as the

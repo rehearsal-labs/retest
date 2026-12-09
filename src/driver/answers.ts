@@ -6,12 +6,12 @@ import { isNavigationKind } from '../protocol/commands.ts'
 import { withAlso } from '../protocol/failures.ts'
 import { driverInSentence } from './capabilities.ts'
 
-// What a driver may answer to an action (SURFACE.md part 5, "What a driver may answer"): a closed list. Drivers answer
+// What a driver may answer to an action: a closed list. Drivers answer
 // in Retest's failure classes, as they always have; this file reads each answer as one of the list, by its class and
 // what its details say, and says how far its input got. An answer outside the list is a fault of the driver: the
 // runner ends the test as Retest's own failure, never as the app's.
 
-/** The answers part 5 lists. */
+/** The answers a driver may give. */
 export const driverAnswers = ['done', 'stale', 'not_actionable', 'page_opened', 'navigation_failed', 'may_have_arrived', 'lost', 'timeout', 'cancelled', 'unsupported'] as const
 
 /**

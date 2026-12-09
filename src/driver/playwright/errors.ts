@@ -60,7 +60,7 @@ export function navigationErrorText(error: unknown): string {
 }
 
 /**
- * A refusal a lane decides where it does not know the words of the command it stops, such as a look that finds a
+ * A refusal the driver decides where it does not know the words of the command it stops, such as a look that finds a
  * frame's element is no frame: thrown through the command, and worded by `failureFromPlaywright` with the command's
  * own words and whether its input went.
  */

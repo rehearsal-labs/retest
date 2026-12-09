@@ -13,13 +13,13 @@ import { frameOf, withoutFragment } from './network-documents.ts'
 // the parent's session capture does that, so a page's text is redacted before it is cleaned and cut (R1). It never asks
 // for a header's value but the content type's, never for a body, never writes a HAR, and never reads a page object:
 // a message's text comes from Playwright's own preview of each argument, made as the message arrived, and never from
-// `jsonValue()` or `getProperties()`, which run the page's own code (probe A6, D33).
+// `jsonValue()` or `getProperties()`, which run the page's own code.
 
 /** The areas a web page's records can come from, each of which a scope names as covered or not. */
 const webAreas: readonly ScopeArea[] = ['top_level_document', 'same_process_frames', 'out_of_process_frames', 'dedicated_workers', 'shared_workers', 'service_workers']
 
 // What every engine covers on Playwright: the page and every frame in it, of its own site or another, and its dedicated
-// workers (C-102). A service worker's own messages and requests are Chromium's alone, and a shared worker is out of
+// workers. A service worker's own messages and requests are Chromium's alone, and a shared worker is out of
 // reach on every engine.
 const coveredEverywhere: readonly ScopeArea[] = ['top_level_document', 'same_process_frames', 'out_of_process_frames', 'dedicated_workers']
 
@@ -58,7 +58,7 @@ const cutObject = '(cut)'
 /** One request hop the collector follows: its key, its chain of redirects and its place in it. */
 type Hop = { readonly key: string; readonly chain: string; readonly number: number }
 
-// Today's records name a resource type as Chrome's protocol does; Playwright gives the same names in lower case.
+// Records name a resource type as Chrome's protocol does; Playwright gives the same names in lower case.
 const resourceTypes: Readonly<Record<string, string>> = {
   document: 'Document',
   stylesheet: 'Stylesheet',
@@ -445,7 +445,7 @@ function frameNamed(page: Page, url: string): FrameRole | undefined {
 }
 
 /**
- * A resource type as today's records name it, from Playwright's name for it.
+ * A resource type as the records name it, from Playwright's name for it.
  *
  * @example resourceTypeOf('xhr') // 'XHR'
  */
@@ -459,7 +459,7 @@ function durationOf(request: Request): { durationMs?: number } {
   return end >= 0 ? { durationMs: Math.round(end * 1000) / 1000 } : {}
 }
 
-// A route of the page's browser context is named as such in the records (C-042).
+// A route of the page's browser context is named as such in the records.
 function scopeOf(mark: RouteMark): { routeScope?: 'context' } {
   return mark.scope === 'context' ? { routeScope: 'context' } : {}
 }

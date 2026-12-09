@@ -283,7 +283,7 @@ for (const engine of engines) {
     assert.deepEqual(await heardIn(session.page), [], 'no listener of the page heard the typing')
   })
 
-  test(`${engine}: in a browser that may be shared with a raw test, typing nothing armed is stopped until the share, and goes on after it in open documents, frames and later pages (review of phases C and D, finding 8)`, async (t) => {
+  test(`${engine}: in a browser that may be shared with a raw test, typing nothing armed is stopped until the share, and goes on after it in open documents, frames and later pages`, async (t) => {
     const field = `<!doctype html><meta charset="utf-8">${heard}<input id="f"><script>document.getElementById('f').focus()</script>`
     const site = await serveGuardSite(t, { '/': `${field}<iframe id="inner" srcdoc='<input id="g">'></iframe>`, '/later': field })
     const shareable = await openedGuardSession(t, engine, true)
@@ -365,7 +365,7 @@ for (const engine of engines) {
     assert.equal(await frameInput.inputValue(), '', 'the field in the localhost document stayed empty')
   })
 
-  test(`${engine}: a disarm or a verdict that names another arming leaves the guard's own arming as it is, and one that names it ends it (review of phase B, finding 12)`, async (t) => {
+  test(`${engine}: a disarm or a verdict that names another arming leaves the guard's own arming as it is, and one that names it ends it`, async (t) => {
     const names = { request: 'retest-test-request', reply: 'retest-test-reply', report: 'retest-test-report' }
     const context = await (await rawBrowserOf(engine)).newContext()
     t.after(() => context.close())
@@ -652,7 +652,7 @@ for (const engine of engines) {
     assert.deepEqual(reasons, abortReasons.map((name) => [name, refusalReason(engine, name)]))
   })
 
-  test(`${engine}: a frame of another site is answered by the page's routes (C-040)`, async (t) => {
+  test(`${engine}: a frame of another site is answered by the page's routes`, async (t) => {
     const site = await servePages(t, { '/': '<!doctype html><title>Outer</title>', '/inner': '<!doctype html><p data-testid="inner">From the server</p>' })
     const other = site.url.replace('127.0.0.1', 'localhost')
     const outer = `<!doctype html><title>Outer</title><iframe src="${other}/inner"></iframe>`

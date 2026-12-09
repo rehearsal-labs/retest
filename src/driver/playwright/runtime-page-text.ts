@@ -10,9 +10,9 @@ import { connectionEnded, failureFromPlaywright, isBetweenDocuments } from './er
 import { ownPart, ownPartIn } from './joined-selector.ts'
 
 // The page's text for host checks, read where the page cannot change the answer. A finder registered with
-// `contentScript` runs in Playwright's own world on all three engines (probe A1): the page's scripts share the document
+// `contentScript` runs in Playwright's own world on all three engines: the page's scripts share the document
 // with it, but not one function, so replacing `innerText`, `includes` or `JSON.parse` in the page changes nothing it
-// reads. One query answers every question of a reading in one task of the page, as Retest 0.5.2's `readPage` did, so
+// reads. One query answers every question of a reading in one task of the page, so
 // every answer comes from the same moment: whether the document has a body, whether its visible text holds
 // each query, and its title. Only those answers leave the page, as the text of an element the finder makes and never
 // puts in the document; the text itself never does.
