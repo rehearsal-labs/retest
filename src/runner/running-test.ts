@@ -615,7 +615,7 @@ export class RunningTest {
     if (message.location !== undefined && !isLook(message.command)) this.#lastAction = message.location
     const deadline = this.#deadline
     // A command's time is the parent's to keep, whatever the test process claims: the time the call gave itself, longer
-    // or shorter than the run's budget for its kind (C-169), or else that budget; either is cut to what the test has left.
+    // or shorter than the run's budget for its kind, or else that budget; either is cut to what the test has left.
     const asked = message.callTimeoutMs ?? Math.min(message.timeoutMs, this.#budgetOf(message.command))
     const testBound = deadline !== undefined && deadline.remainingMs <= asked
     const timeoutMs = deadline === undefined ? asked : Math.min(asked, deadline.remainingMs)
