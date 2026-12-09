@@ -1,4 +1,4 @@
-export type Paint = (text: string) => string
+type Paint = (text: string) => string
 
 /**
  * The marks a report draws for something that passed or failed, for a step that starts, and in place of a line break

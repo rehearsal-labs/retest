@@ -1207,7 +1207,7 @@ describe('RunStore and saved states', () => {
       assert.deepEqual([...readFileSync(join(folder, 'artifacts/shot.png'))], [1, 2])
     })
 
-    // Found by the milestone 2 verification: a server's log kept a one-time code printed before a fill read it.
+    // A server's log may print a one-time code before a fill reads it.
     test('reads every log again with what was learned late, and leaves the rest of the folder alone', () => {
       const folder = scratch()
       const store = RunStore.create(folder)

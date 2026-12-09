@@ -40,7 +40,7 @@ const refusedKeys: Readonly<Record<string, string>> = {
 
 /**
  * The target's own keys with each key Retest refuses by name taken out, after a problem for each that says why: the
- * keys refused for a rule, and the launch and context options left out of 0.6.0 (C-161). The schema then names any
+ * keys refused for a rule, and the launch and context options Retest leaves out. The schema then names any
  * other key it does not know as unknown.
  *
  * @example withoutRefusedKeys({ recordHar: { path: 'a.har' }, headless: true }, ['apps', 'web'], problems) // { headless: true }

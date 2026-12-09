@@ -40,7 +40,7 @@ export function meetsMinimum(version: string, minimum: string = minimumNodeVersi
  *
  * @example probeTransformer(process.env) // undefined
  */
-export function probeTransformer(env: Readonly<Record<string, string | undefined>>, timeoutMs = 10_000): string | undefined {
+export function probeTransformer(env: Readonly<Record<string, string | undefined>>): string | undefined {
   const script = [
     "if (process.features.typescript === false) throw new Error('Node starts with TypeScript turned off, so it cannot load a .ts file.')",
     `const { transformTypeScript } = await import(${JSON.stringify(transformUrl)})`,
@@ -48,7 +48,7 @@ export function probeTransformer(env: Readonly<Record<string, string | undefined
     "const { value } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)",
     'if (value !== 1) throw new Error(`The transformed enum read ${value}, not 1.`)',
   ].join('\n')
-  const probe = spawnSync(process.execPath, [...testProcessFlags, '--input-type=module', '--eval', script], { env, encoding: 'utf8', timeout: timeoutMs })
+  const probe = spawnSync(process.execPath, [...testProcessFlags, '--input-type=module', '--eval', script], { env, encoding: 'utf8', timeout: 10_000 })
   if (probe.error !== undefined) return probe.error.message
   if (probe.status === 0) return undefined
   // The error's own line, such as "Error: ...", and otherwise the first line Node printed, such as a refused option.

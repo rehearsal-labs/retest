@@ -9,7 +9,7 @@ import type { ArtifactFiles } from './artifact-files.ts'
  * Where a report's result came from: `result.json`; a result rebuilt from `events.jsonl` because the run left no
  * `result.json`; or the result the run handed its reporters as it ended, before it wrote `result.json`.
  */
-export type ResultSource = 'result.json' | 'events.jsonl' | 'run'
+type ResultSource = 'result.json' | 'events.jsonl' | 'run'
 
 /**
  * What a report is made from, and nothing else: a run's result and its events, what reading the folder warned of, and

@@ -12,7 +12,6 @@ import { dirname, join } from 'node:path'
 import { closeGraceMs, LaunchError, webRuntimeIdentity } from '../driver/contract.ts'
 import { ElectronLaunchError } from '../driver/electron.ts'
 import { BrowserError } from '../driver/browser-error.ts'
-import { emulationFor } from '../config/devices.ts'
 import { errorMessage, failure } from '../protocol/failures.ts'
 import { slug } from '../protocol/run-folder.ts'
 import { withoutCredentials } from '../protocol/url.ts'
@@ -302,7 +301,7 @@ export class BrowserPool {
       if (this.#closing === undefined && this.#own.has(browser)) this.#options.onLost(browser, reason)
     })
     this.#announceOwn(app, plan, browser, id)
-    const emulation = emulationOf(plan, browser)
+    const emulation = emulationOf(plan)
     const context = contextOf(plan)
     const runtime = webRuntimeIdentity(browser, plan.engine ?? 'chromium')
     return { ok: true, value: { browser, runtime, ...(emulation === undefined ? {} : { emulation }), ...(plan.target.proxy === undefined ? {} : { proxy: plan.target.proxy }), ...(context === undefined ? {} : { context }) } }
@@ -398,7 +397,7 @@ export class BrowserPool {
       return { ok: false, failure: launched?.failure ?? failure('setup_failed', 'The browser was closed.') }
     }
     const { browser } = launched
-    const emulation = emulationOf(plan, browser)
+    const emulation = emulationOf(plan)
     const context = contextOf(plan)
     this.#announce(app, plan, browser, instance)
     return { ok: true, key, ...(engine === undefined ? {} : { engine }), ...(emulation === undefined ? {} : { emulation }), ...(target.proxy === undefined ? {} : { proxy: target.proxy }), ...(context === undefined ? {} : { context }) }
@@ -633,7 +632,7 @@ export class BrowserPool {
   #announce(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, instance: number): void {
     const { target, build: readBuild } = plan
     const { product, version, userAgent, pid, executablePath } = browser
-    const emulation = emulationOf(plan, browser)
+    const emulation = emulationOf(plan)
     const device = typeof target.emulate === 'string' ? { device: target.emulate } : {}
     const proxy = target.proxy === undefined ? {} : { proxy: recordedProxy(target.proxy) }
     const described: TargetInfo = { name: target.name, ...(emulation === undefined ? {} : { emulation }), ...device, ...proxy }
@@ -653,7 +652,7 @@ export class BrowserPool {
   #announceOwn(app: LoadedApp, plan: BrowserPlan, browser: OwnedBrowser, id: string): void {
     const { target, build: readBuild } = plan
     const { product, version, userAgent, pid, executablePath } = browser
-    const emulation = emulationOf(plan, browser)
+    const emulation = emulationOf(plan)
     const device = typeof target.emulate === 'string' ? { device: target.emulate } : {}
     const proxy = target.proxy === undefined ? {} : { proxy: recordedProxy(target.proxy) }
     const described: TargetInfo = { name: target.name, ...(emulation === undefined ? {} : { emulation }), ...device, ...proxy }
@@ -680,13 +679,13 @@ export function engineOf(target: WebTarget): WebEngine {
 }
 
 // What a target's pages emulate in the browser that serves them: one of Playwright's devices, or the target's own screen.
-function emulationOf({ target, device }: BrowserPlan, browser: OwnedBrowser): Emulation | undefined {
+function emulationOf({ target, device }: BrowserPlan): Emulation | undefined {
   if (device !== undefined) return device.emulation
   const { emulate } = target
   if (emulate === undefined) return undefined
   // The plan reads every device by name from Playwright's table, and fails setup for a name it does not hold.
   if (typeof emulate === 'string') throw new Error(`The pool planned no device for ${JSON.stringify(emulate)}.`)
-  return emulationFor(emulate, browser.version)
+  return { ...emulate, viewport: { ...emulate.viewport } }
 }
 
 // A target's context settings, with the screen of the Playwright device it names when it gives no screen of its own.

@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { isContinuousIntegration, onlyInContinuousIntegration } from '../../src/cli/continuous-integration.ts'
 import { app, chrome, chromium, defineConfig, edge, env } from '../../src/config/define.ts'
-import { configFileName, findConfigFile, loadConfig } from '../../src/config/load.ts'
+import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { Problems } from '../../src/config/problems.ts'
 import { defaultRecordingSettings, readPixels, readRecording, recordsApp, resolveRecording } from '../../src/config/read-recording.ts'
 import { validateConfig } from '../../src/config/validate.ts'
@@ -153,19 +153,6 @@ export default defineConfig({
   tags: ['smoke'],
 })
 `
-
-describe('findConfigFile', () => {
-  test('finds retest.config.ts in the root, and nothing where there is none', () => {
-    const root = tempProject({ [configFileName]: typedConfig })
-    assert.equal(findConfigFile(root), join(root, configFileName))
-    assert.equal(findConfigFile(tempProject({})), undefined)
-  })
-
-  test('resolves a given path against the root, whether or not it exists', () => {
-    const root = tempProject({})
-    assert.equal(findConfigFile(root, 'config/retest.ci.ts'), join(root, 'config/retest.ci.ts'))
-  })
-})
 
 describe('loadConfig', () => {
   test('imports a TypeScript config with its types stripped, and validates its default export', async () => {
@@ -566,7 +553,7 @@ describe('validateConfig: what it rejects', () => {
   })
 
   test('base URLs and the start command', () => {
-    // Found in the milestone 2 review: a target with a wrong setting hid the checks of its base URL and start.
+    // A target with a wrong setting still gets the checks of its base URL and start.
     assert.deepEqual(problems({ apps: { web: { ...chromium({ baseUrl: 'localhost:3000', start: { command: ' ', ready: 'x' } }), headless: 'yes' } } }), [
       'apps.web.baseUrl: expected an http or https URL, received "localhost:3000"',
       'apps.web.start.command: expected a command, received " "',
@@ -590,7 +577,7 @@ describe('validateConfig: what it rejects', () => {
   })
 
   test('emulation: an unknown device names the nearest known one, and a screen of your own is checked', () => {
-    // Playwright's table names the devices (C-076, tests/unit/config-targets-devices.test.ts).
+    // Playwright's table names the devices (tests/unit/config-targets-devices.test.ts).
     assert.deepEqual(problems({ apps: { phone: { browser: 'chromium', emulate: 'Pixel 99' } } }), [
       'apps.phone.emulate: expected one of Playwright\'s devices, such as "Pixel 7", or an object, received "Pixel 99". Did you mean "Pixel 9"?',
     ])
@@ -630,8 +617,8 @@ describe('validateConfig: what it rejects', () => {
     assert.deepEqual(at({ bypass: [] }), ['apps.web.proxy.server: missing required key'])
     assert.deepEqual(at({ server: 8080 }), ['apps.web.proxy.server: expected string, received 8080'])
     assert.deepEqual(at({ server: 'http://proxy.local:8080', bypass: 'localhost' }), ['apps.web.proxy.bypass: expected array, received "localhost"'])
-    // C-081 stays out: Playwright's username and password are each refused by name, with the raw-access sentence, and
-    // neither value is quoted.
+    // Retest signs in to no proxy: Playwright's username and password are each refused by name, with the raw-access
+    // sentence, and neither value is quoted.
     const refusedSignIn = `is refused: Retest does not sign in to a proxy, so every request through a proxy that asks for a sign-in fails. Give a proxy that needs no sign-in. ${rawSignIn}`
     const named = at({ server: 'http://proxy.local:8080', username: 'ada', password: 'hunter2' })
     assert.deepEqual(named, [`apps.web.proxy.username: ${refusedSignIn}`, `apps.web.proxy.password: ${refusedSignIn}`])
@@ -737,7 +724,7 @@ describe('validateConfig: what it rejects', () => {
   test('test ids, tags, states and timeouts', () => {
     assert.deepEqual(problems({ apps: webApps, testIds: { save: 1 } }), ['testIds.save: expected string, received 1'])
     assert.deepEqual(problems({ apps: webApps, testIds: 'save-task' }), ['testIds: expected object or array, received "save-task"'])
-    // C-004: the attribute test ids are read from goes into a selector, so it is a plain attribute name.
+    // The attribute test ids are read from goes into a selector, so it is a plain attribute name.
     assert.equal(loaded({ apps: webApps, testIdAttribute: 'data-test' }).testIdAttribute, 'data-test')
     assert.equal(loaded({ apps: webApps, testIdAttribute: 'data-testid' }).testIdAttribute, undefined)
     assert.equal(loaded({ apps: webApps }).testIdAttribute, undefined)

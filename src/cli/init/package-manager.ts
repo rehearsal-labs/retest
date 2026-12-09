@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-export type PackageManagerName = 'npm' | 'pnpm' | 'yarn' | 'bun'
+type PackageManagerName = 'npm' | 'pnpm' | 'yarn' | 'bun'
 
 /** How a project's package manager runs a binary and runs a script. */
 export type PackageManager = { name: PackageManagerName; exec: string; runScript: string }

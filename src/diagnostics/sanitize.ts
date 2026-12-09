@@ -5,7 +5,7 @@ import { truncateText, type TruncatedText } from '../protocol/failures.ts'
 // session ids, reset codes and signed links in exactly these places.
 
 /** What stands in for a query, a fragment or a path segment Retest left out. */
-export const omitted = '…'
+const omitted = '…'
 
 // A segment that holds this many letters and digits, or this many digits, reads as a token rather than a name, unless
 // it is a file name, a version or a date. A dotted three-part segment of long parts is a JSON Web Token's shape.

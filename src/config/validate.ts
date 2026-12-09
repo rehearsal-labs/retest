@@ -96,7 +96,7 @@ function readConfig(value: unknown, file: string, problems: Problems): LoadedCon
   }
 }
 
-// The attribute a web page's test ids are read from: a plain attribute name, since it goes into a selector (C-004).
+// The attribute a web page's test ids are read from: a plain attribute name, since it goes into a selector.
 // The default attribute is left out, so only another one reaches the runner.
 function readTestIdAttribute(value: unknown, problems: Problems): string | undefined {
   if (value === undefined) return undefined

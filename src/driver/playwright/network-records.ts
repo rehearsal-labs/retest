@@ -112,7 +112,6 @@ export class PlaywrightRecords implements DiagnosticCollection {
   readonly #stops: (() => void)[] = []
   #open = 0
   #chains = 0
-  #errors = 0
   #stopped = false
 
   constructor({ session, sink, markOf, maxTrackedRequests = 1000 }: PlaywrightRecordsOptions) {
@@ -262,10 +261,8 @@ export class PlaywrightRecords implements DiagnosticCollection {
     const stack = stackFrames(error.stack ?? '')
     const [top] = stack
     const frame = top?.url === undefined ? undefined : frameNamed(this.#session.page, top.url)
-    this.#errors += 1
     this.#observe({
       kind: 'runtime_error',
-      key: `pw${this.#errors}`,
       errorKind: this.#session.engine === 'webkit' && error.name === 'Unhandled Promise Rejection' ? 'unhandled_rejection' : 'uncaught',
       message: errorText(error),
       time: Date.now(),

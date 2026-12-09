@@ -13,9 +13,9 @@ import { failure, failureSchema } from '../protocol/failures.ts'
 import { hostChecksFor, unmatchedHostCheckKeys } from '../protocol/host-check.ts'
 import { formatPath, isArray, isPlainObject, parse } from '../protocol/schema.ts'
 import { isOurs } from '../runner/outcome.ts'
+import { sha256Hex } from '../shared/sha256.ts'
 import { AttemptEvaluations } from './attempt.ts'
 import { CallBudget, defaultEvaluationLimits } from './budget.ts'
-import { sha256 } from './evidence.ts'
 import { evidenceKindOf, Judges } from './judges.ts'
 
 /** Host checks by test id or by file, as `RunOptions.hostEvaluations` gives them. */
@@ -162,7 +162,7 @@ export function notRunRecords(checks: readonly AttemptHostCheck[], redact: (text
       verdict: 'not_run',
       criteria,
       ...(context === undefined ? {} : { context }),
-      criteriaSha256: sha256(JSON.stringify({ criteria, context: context ?? null })),
+      criteriaSha256: sha256Hex(JSON.stringify({ criteria, context: context ?? null })),
       evidence: [],
       durationMs: 0,
     }

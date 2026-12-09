@@ -23,8 +23,6 @@ import { commandHelp, generalHelp } from './help.ts'
 import { suggest } from './suggest.ts'
 import { shouldUseColor } from './terminal.ts'
 
-export type { CliDependencies } from './command.ts'
-
 /** Runs one command line to the end and returns the exit code. It never exits the process itself. */
 export type Cli = (argv: readonly string[]) => Promise<ExitCode>
 

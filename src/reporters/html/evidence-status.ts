@@ -26,7 +26,7 @@ export type ScreenshotItem = {
  */
 export type EvidenceState = 'complete' | 'partial' | 'unavailable' | 'none'
 
-export type EvidenceStatus = { state: EvidenceState; reasons: string[] }
+type EvidenceStatus = { state: EvidenceState; reasons: string[] }
 
 /** A test's screenshots and the status of its evidence as a whole. */
 export type TestEvidence = { screenshots: ScreenshotItem[]; status: EvidenceStatus }

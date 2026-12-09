@@ -420,7 +420,7 @@ class GroupGuard {
     child.once('close', () => { this.#outputClosed = true; void this.release() })
     this.#lastResort = () => {
       // An exit hook cannot wait, so this reading blocks; it never signals an unrecorded pid or a numeric group.
-      this.#owner?.signalNow('SIGKILL')
+      this.#owner?.signal('SIGKILL')
     }
     if (this.#owner !== undefined) {
       process.on('exit', this.#lastResort)

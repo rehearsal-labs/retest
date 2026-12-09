@@ -20,7 +20,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { PROXY_HEADER, startProxy } from '../fixtures/proxy/server.ts'
 import { PROXY_CHECK_PATH } from '../fixtures/task-app/proxy-page.ts'
 import { MOCKED_IMAGE } from '../fixtures/task-app/routes-page.ts'
-import { emulationFor } from '../../src/config/devices.ts'
 import { BrowserError } from '../../src/driver/browser-error.ts'
 import { playwrightDevice } from '../../src/driver/playwright/index.ts'
 import { ruleMessage } from '../../src/protocol/rules.ts'
@@ -230,6 +229,13 @@ test('a shown browser opens a page of 1280 by 720 too (C-075)', async (t) => {
 
 // --- Device emulation and tap ---
 
+// One of Playwright's phones by name, as a page emulates it.
+async function deviceEmulation(name: string): Promise<Emulation> {
+  const device = await playwrightDevice(name)
+  assert.ok(device !== undefined, name)
+  return device.emulation
+}
+
 async function emulatedPage(t: TestContext, emulation: Emulation | undefined, mode?: TaskAppMode) {
   const app = await openApp(t, mode === undefined ? {} : { mode })
   const page = await openPage(t, browser(), app.url, emulation === undefined ? {} : { emulation })
@@ -251,14 +257,14 @@ async function readDevice(page: OwnedPage) {
 }
 
 test('a named device sets the viewport, pixel ratio, touch screen and user agent, and holds across navigations', async (t) => {
-  const pixel = emulationFor('Pixel 9', browser().version)
+  const pixel = await deviceEmulation('Pixel 9')
   const { page } = await emulatedPage(t, pixel)
   const { clientHints, clientHintsHeader, ...device } = await readDevice(page)
-  assert.deepEqual(device, { width: '412', pixelRatio: '2.625', touch: 'true', userAgent: pixel.userAgent, userAgentHeader: pixel.userAgent })
+  assert.deepEqual(device, { width: String(pixel.viewport.width), pixelRatio: String(pixel.deviceScaleFactor), touch: 'true', userAgent: pixel.userAgent, userAgentHeader: pixel.userAgent })
   assert.match(clientHints ?? '', /Chrom/)
   assert.match(clientHintsHeader ?? '', /v="\d+"/)
 
-  const { page: iphone } = await emulatedPage(t, emulationFor('iPhone 17', browser().version))
+  const { page: iphone } = await emulatedPage(t, await deviceEmulation('iPhone 17'))
   assertOk(await goto(iphone, '/'))
   assert.equal((await readDevice(iphone)).width, '402')
   assertOk(await goto(iphone, '/device'))
@@ -286,12 +292,12 @@ test('a custom screen without a user agent keeps the browser user agent, and a p
 })
 
 test('tap fires touch and click handlers, click on touch screen reports tap, and tap without touch fails unsupported at once', async (t) => {
-  const { app, page: phone } = await emulatedPage(t, emulationFor('Pixel 9', browser().version))
+  const { app, page: phone } = await emulatedPage(t, await deviceEmulation('Pixel 9'))
   assertOk(await goto(phone, '/device'))
   assert.deepEqual(await tap(phone, 'touch-target'), { ok: true, kind: 'tap', page: { url: `${app.url}/device`, title: 'Device' } })
   assert.equal((await observe(phone, 'touch-events')).text, 'touchstart touchend click:touch')
 
-  const { app: s24App, page: s24 } = await emulatedPage(t, emulationFor('Galaxy S24', browser().version))
+  const { app: s24App, page: s24 } = await emulatedPage(t, await deviceEmulation('Galaxy S24'))
   assertOk(await goto(s24, '/device'))
   assert.deepEqual(await click(s24, byRole('button', 'Touch me')), { ok: true, kind: 'tap', page: { url: `${s24App.url}/device`, title: 'Device' } })
   assert.equal((await observe(s24, 'touch-events')).text, 'touchstart touchend click:touch')
@@ -321,7 +327,7 @@ const WIDE_PAGE = `<!doctype html><body style="margin: 0"><div style="width: 200
 })</script>`
 
 test('tap reaches zoomed-out phone pages and fixed elements beyond the layout viewport', async (t) => {
-  const { app, page } = await emulatedPage(t, emulationFor('Pixel 9', browser().version))
+  const { app, page } = await emulatedPage(t, await deviceEmulation('Pixel 9'))
   assertOk(await goto(page, '/'))
   assertOk(await fill(page, 'task-title', 'Release checklist'))
   assert.deepEqual(await tap(page, 'save-task'), { ok: true, kind: 'tap', page: { url: `${app.url}/`, title: 'Tasks' } })
@@ -329,14 +335,14 @@ test('tap reaches zoomed-out phone pages and fixed elements beyond the layout vi
   assert.equal(app.submissions(), 1)
 
   const site = await servePages(t, { '/': WIDE_PAGE })
-  const wide = await openPage(t, browser(), site.url, { emulation: emulationFor('Pixel 9', browser().version) })
+  const wide = await openPage(t, browser(), site.url, { emulation: await deviceEmulation('Pixel 9') })
   assertOk(await goto(wide, '/'))
   assertOk(await tap(wide, 'far'))
   await observeUntil(wide, 'status', (seen) => seen.text === 'tapped at 25%')
 })
 
 test('tap refuses overlays and stops covered-on-press clicks under R7', async (t) => {
-  const { app, page } = await emulatedPage(t, emulationFor('Pixel 9', browser().version), 'overlay')
+  const { app, page } = await emulatedPage(t, await deviceEmulation('Pixel 9'), 'overlay')
   assertOk(await goto(page, '/'))
   const overlay = failureOf(await tap(page, 'save-task', 500))
   assert.equal(overlay.class, 'not_actionable')
@@ -344,7 +350,7 @@ test('tap refuses overlays and stops covered-on-press clicks under R7', async (t
   assert.equal(overlay.message, "Could not tap getByTestId('save-task') within 500 ms: another element, <div>, covers its centre.")
   assert.equal(app.submissions(), 0)
 
-  const { app: coverApp, page: coverPage } = await emulatedPage(t, emulationFor('Pixel 9', browser().version), 'covered-on-press')
+  const { app: coverApp, page: coverPage } = await emulatedPage(t, await deviceEmulation('Pixel 9'), 'covered-on-press')
   assertOk(await goto(coverPage, '/'))
   assertOk(await fill(coverPage, 'task-title', 'Release checklist'))
   const covered = failureOf(await tap(coverPage, 'save-task'))

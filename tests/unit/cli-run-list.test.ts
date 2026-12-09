@@ -88,7 +88,7 @@ describe('run without a config', () => {
       assert.equal(options.signal.aborted, false)
     })
 
-    test('takes chromium, firefox and webkit as an engine, and anything else, ./chromium among it, as a path (C-128)', async () => {
+    test('takes chromium, firefox and webkit as an engine, and anything else, ./chromium among it, as a path', async () => {
       for (const engine of ['chromium', 'firefox', 'webkit'] as const) {
         const { runs } = await run([file, '--browser', engine])
         assert.deepEqual(runs[0]?.options.apps, { kind: 'browser', browserName: engine })
@@ -523,7 +523,7 @@ describe('run with a config, selection and --last-failed', () => {
     )
   })
 
-  test('--browser is milestone 1 mode, so it cannot go with a config', async () => {
+  test('--browser runs with no config, so it cannot go with one', async () => {
     assert.match(
       await rejected([file, '--browser', '/bin/chrome']),
       /--browser runs without a config, but retest\.config\.ts is here\. Leave out --browser to use its targets\./,
@@ -548,7 +548,7 @@ describe('run with a config, selection and --last-failed', () => {
     assert.deepEqual(options.apps.baseUrls, { web: 'https://preview.example.com', admin: 'https://admin.example.com' })
   })
 
-  test('base URLs: rejects an unknown app, one named twice, invalid scheme, missing app name, or milestone 1 misuse', async () => {
+  test('base URLs: rejects an unknown app, one named twice, invalid scheme, missing app name, or misuse with --browser', async () => {
     assert.match(
       await rejected(['--base-url', 'admn=https://a.example.com']),
       /--base-url names no app admn\. Did you mean admin\? The config's apps are web and admin\./,

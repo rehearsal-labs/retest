@@ -60,7 +60,7 @@ import { cardedStatuses, isCarded, recordEvents } from './run-record.ts'
 export const traceWidth = 79
 
 /** How a step of the trace ended: an action that was done, a check or a step that passed, one that failed, or one that never finished. */
-export type TraceOutcome = 'done' | 'passed' | 'failed' | 'unfinished'
+type TraceOutcome = 'done' | 'passed' | 'failed' | 'unfinished'
 
 /** One step of the test as the trace lists it: a `test.step` by its name, or an action or a check outside any step. */
 export type TraceStep = { label: string; outcome: TraceOutcome; durationMs: number }
@@ -69,13 +69,13 @@ export type TraceStep = { label: string; outcome: TraceOutcome; durationMs: numb
  * What failed: the call that failed, as written short, when the test made one; what a check expected and what it saw,
  * as the matcher recorded them, when it recorded both; and otherwise the failure's own words.
  */
-export type TraceFailure = { call?: string; expected?: string; saw?: string; problem?: string; hint?: string }
+type TraceFailure = { call?: string; expected?: string; saw?: string; problem?: string; hint?: string }
 
 /** The first console error: its text, and where the page says it came from, as a file name and a line. */
-export type TraceConsoleError = { text: string; place?: string }
+type TraceConsoleError = { text: string; place?: string }
 
 /** The page's console errors, or why none were captured. `partial` says what a capture that lost some missed. */
-export type TraceConsole =
+type TraceConsole =
   | { state: 'captured'; errors: number; first?: TraceConsoleError; partial?: string }
   | { state: 'not-captured'; reason: string }
 
@@ -83,7 +83,7 @@ export type TraceConsole =
 export type TraceRequest = { method: string; path: string; status?: number; failed?: string; route?: true }
 
 /** The requests that failed, the first of them, and how many in all; or why none were captured. */
-export type TraceNetwork =
+type TraceNetwork =
   | { state: 'captured'; failed: TraceRequest[]; count: number; partial?: string }
   | { state: 'not-captured'; reason: string }
 

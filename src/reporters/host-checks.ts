@@ -126,7 +126,7 @@ export function countHostChecks(tests: readonly TestResult[]): string[] {
   })
 }
 
-// Milestone 1's mode has one app, `page`, and its tests have no variant; there is no app to name.
+// A run with no config has one app, `page`, and its tests have no variant; there is no app to name.
 function shownApp(test: TestResult, app: string): { app?: string } {
   return test.variant === undefined ? {} : { app }
 }

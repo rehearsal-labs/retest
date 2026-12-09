@@ -2,7 +2,7 @@ import type { RetestEvent } from '../protocol/events.ts'
 import type { RunResult } from '../protocol/result.ts'
 
 /** What a reporter is given as the run ends: the run's redactor as it stands then, for text and for an event. */
-export type RunEndContext = {
+type RunEndContext = {
   readonly redactText: (text: string) => string
   /**
    * An event as the run would write it now. An event a reporter kept from before a value was learned, as a secret's

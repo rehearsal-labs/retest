@@ -50,23 +50,20 @@ type LoadedWebSettings = {
 export type LoadedChromiumTarget = LoadedWebSettings &
   ({ readonly browser: 'chromium'; readonly executablePath?: string } | { readonly browser: 'chrome' | 'edge'; readonly channel: Channel })
 
-/** A Firefox or WebKit target, which no driver runs yet. `executablePath` is absolute. */
-export type LoadedEngineTarget = LoadedWebSettings &
+/** A Firefox or WebKit target. `executablePath` is absolute. */
+type LoadedEngineTarget = LoadedWebSettings &
   ({ readonly browser: 'firefox'; readonly executablePath?: string } | { readonly browser: 'webkit'; readonly executablePath?: string })
 
-/** A Firefox target, which Retest's Firefox driver runs over WebDriver BiDi. `executablePath` is absolute. */
+/** A Firefox target. `executablePath` is absolute and names the program inside Playwright's build of Firefox. */
 export type LoadedFirefoxTarget = Extract<LoadedEngineTarget, { readonly browser: 'firefox' }>
 
-/**
- * A WebKit target, which Retest's WebKit driver runs over the inspector pipe of Playwright's WebKit build. `executablePath`
- * is absolute and names the unpacked build's folder or the executable inside it.
- */
+/** A WebKit target. `executablePath` is absolute and names the program inside Playwright's build of WebKit. */
 export type LoadedWebKitTarget = Extract<LoadedEngineTarget, { readonly browser: 'webkit' }>
 
 export type LoadedWebTarget = LoadedChromiumTarget | LoadedEngineTarget
 
 /**
- * An Electron app's target, which the Chromium driver runs over the app's own debugging pipe. `executablePath`,
+ * An Electron app's target, which Retest starts through Playwright's Electron launch. `executablePath`,
  * `appPath` and `userDataDir` are absolute; `args` are empty when the config gives none, and `userDataDir` is absent
  * when each launch takes a new folder in the temporary folder, removed when the app quits. It never emulates a screen
  * or goes through a proxy.
@@ -144,7 +141,7 @@ export type LoadedConfig = {
   readonly runs: readonly Readonly<Variant>[]
   readonly secrets: ReadonlyMap<string, LoadedSecret>
   readonly inboxes?: ReadonlyMap<string, LoadedInbox>
-  /** The attribute a web page's test ids are read from, when the config names one other than `data-testid` (C-004). */
+  /** The attribute a web page's test ids are read from, when the config names one other than `data-testid`. */
   readonly testIdAttribute?: string
   readonly tags?: readonly string[]
   readonly states?: readonly string[]

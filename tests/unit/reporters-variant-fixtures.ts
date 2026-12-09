@@ -4,7 +4,6 @@ import type { RunResult } from '../../src/protocol/result.ts'
 import type { Variant } from '../../src/protocol/variant.ts'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { emulationFor } from '../../src/config/devices.ts'
 import { truncateText } from '../../src/protocol/failures.ts'
 import { testId } from '../../src/protocol/run-folder.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -64,7 +63,7 @@ function scope(test: string, attempt: string, variant: Variant) {
 }
 
 function browserStarted(target: string, emulated: boolean): EventBody {
-  const emulation = emulated ? { emulation: emulationFor('Pixel 9', '154.0.7195.41'), device: 'Pixel 9' } : {}
+  const emulation = emulated ? { emulation: { viewport: { width: 412, height: 923 }, deviceScaleFactor: 2.625, touch: true, isMobile: true }, device: 'Pixel 9' } : {}
   return {
     type: 'browser.started',
     product: 'Chrome',

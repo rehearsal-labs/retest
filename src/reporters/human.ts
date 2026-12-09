@@ -211,7 +211,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
   }
 }
 
-// Milestone 1's one browser has no app or target; a browser a config started names the one it serves, and the
+// The browser of a run with no config has no app or target; a browser a config started names the one it serves, and the
 // proxy its pages go through. The line says what happened, at the run's indent beside the app lines: a browser
 // may start before any file is collected, and the tests after it are not all the ones that ran in it.
 function browserLine(browser: EventOfType<'browser.started'>): string {
@@ -247,7 +247,7 @@ function testLines(event: EventOfType<'test.finished'>, test: TestRecord | undef
   // A test that passed with a warning of either kind never reads as a clean pass: its mark is a warning's, and the
   // warnings follow, in one place.
   const warned = event.status === 'passed' && (ruleWarning !== undefined || advisory.length > 0)
-  // D151: a test that passed with raw access and no warning has a mark of its own, never a clean pass's tick.
+  // A test that passed with raw access and no warning has a mark of its own, never a clean pass's tick.
   const rawPassed = event.status === 'passed' && event.rawAccess !== undefined && !warned
   const mark = warned ? style.yellow('!') : rawPassed ? style.yellow(rawPassMark) : marks[event.status]
   const warnedWord = warned ? `  ${style.yellow('passed with a warning')}` : rawPassed ? `  ${style.yellow(rawPassWords)}` : ''
@@ -275,7 +275,7 @@ function rawLine(record: RawAccessRecord | undefined, style: Style): string {
   return record === undefined ? '' : `      ${style.yellow(rawPassMark)} ${style.yellow(rawAccessTitle)}  ${style.dim(describeRawAccess(record))}\n`
 }
 
-// Each action of the attempt that went unguarded, under its test whatever the test's status (D28): R7's guard on input
+// Each action of the attempt that went unguarded, under its test whatever the test's status: R7's guard on input
 // was not in place in the page, as after the page rewrote itself with document.open(), or does not judge the action, as
 // a mouse move. So nobody reads the action as one the guard held.
 function unguardedLines(test: TestRecord | undefined, attemptId: string, style: Style): string {
@@ -312,7 +312,7 @@ function warningBlock(result: RunResult, targets: RunTargets, style: Style): str
   return `\n  ${style.bold(style.yellow('Warnings'))}  ${style.yellow(note === undefined ? count : `${count} ${note}`)}\n${listed.join('')}`
 }
 
-// D151: every test that passed with raw access and no warning, again at the end beside the warned ones, under a
+// Every test that passed with raw access and no warning, again at the end beside the warned ones, under a
 // heading of its own, each with what it lost. It is no rule's warning, and says nothing of proof.
 function rawPassBlock(result: RunResult, targets: RunTargets, style: Style): string {
   const tests = result.files.flatMap((file) => file.tests).filter(passedWithRawAccess)

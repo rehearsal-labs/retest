@@ -29,7 +29,7 @@ const runWords: Record<RunStatus, { mark: string; word: string; tone: string }> 
 
 /**
  * How a run ended, in words, as the page title and heading say it. A run whose every passed test used raw access passed
- * with raw access, never cleanly (D151).
+ * with raw access, never cleanly.
  */
 export function runStatusWords(result: RunResult): { readonly mark: string; readonly word: string; readonly tone: string } {
   const passed = result.files.flatMap((file) => file.tests).filter((test) => test.status === 'passed')

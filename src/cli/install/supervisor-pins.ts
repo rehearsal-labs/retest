@@ -31,10 +31,10 @@ export type SupervisorTarget = 'x86_64-pc-windows-msvc'
 /**
  * The supervisor's build target on this machine, or undefined where Retest needs no supervisor or has none yet.
  *
- * @example supervisorTarget('win32', 'x64') // 'x86_64-pc-windows-msvc'
+ * @example supervisorTarget() // 'x86_64-pc-windows-msvc' on Windows on x64
  */
-export function supervisorTarget(platform: NodeJS.Platform = process.platform, arch: string = process.arch): SupervisorTarget | undefined {
-  return platform === 'win32' && arch === 'x64' ? 'x86_64-pc-windows-msvc' : undefined
+export function supervisorTarget(): SupervisorTarget | undefined {
+  return process.platform === 'win32' && process.arch === 'x64' ? 'x86_64-pc-windows-msvc' : undefined
 }
 
 /** The executable `cargo build` writes and the install keeps. */

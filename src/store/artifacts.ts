@@ -24,17 +24,17 @@ import { RunFolderReadError } from './rebuild-result.ts'
 //   report.html
 
 /** What an artifact is. `frames` is one frame of a timestamped sequence kept for an AI check of an interval. */
-export type ArtifactKind = 'screenshot' | 'thumbnail' | 'recording' | 'frames' | 'diagnostics' | 'report'
+type ArtifactKind = 'screenshot' | 'thumbnail' | 'recording' | 'frames' | 'diagnostics' | 'report'
 
-export type ImageFormat = 'png' | 'jpeg'
+type ImageFormat = 'png' | 'jpeg'
 
 /** Why a screenshot was taken: when its test failed, or as an AI check's evidence. */
-export type ScreenshotPurpose = 'failure' | 'evaluation'
+type ScreenshotPurpose = 'failure' | 'evaluation'
 
-export type RecordingContainer = 'mp4' | 'webm'
+type RecordingContainer = 'mp4' | 'webm'
 
 /** What a thumbnail was made from: one screenshot, or one recording. */
-export type ThumbnailSource = { readonly kind: 'screenshot'; readonly purpose: ScreenshotPurpose; readonly sequence: number } | { readonly kind: 'recording'; readonly sequence: number }
+type ThumbnailSource = { readonly kind: 'screenshot'; readonly purpose: ScreenshotPurpose; readonly sequence: number } | { readonly kind: 'recording'; readonly sequence: number }
 
 /**
  * Everything `artifactPath` needs. A session's artifacts name the session by its record identity, whose `sessionId`
@@ -55,13 +55,13 @@ export type ArtifactSpec =
 export const artifactsFolder = 'artifacts'
 
 /** The run's HTML report, at the top of the run folder, so its references to artifacts are the references themselves. */
-export const reportFile = 'report.html'
+const reportFile = 'report.html'
 
 /** The run's JUnit XML report, at the top of the run folder, beside `report.html`. */
 export const junitFile = 'junit.xml'
 
 /** What the media process adds to a recording's path while ffmpeg writes it; the finished video drops it. */
-export const partialSuffix = '.partial'
+const partialSuffix = '.partial'
 
 const safeAttemptId = /^[a-z0-9]{1,40}$/
 const segmentSlugLength = 24
@@ -649,7 +649,7 @@ function evaluationArtifactReferences(record: EvidenceRecord, namedBy: string, t
 }
 
 /** A file in the run folder and its size in bytes. */
-export type InventoryFile = { readonly reference: string; readonly size: number }
+type InventoryFile = { readonly reference: string; readonly size: number }
 
 /**
  * What a run folder holds against what its records name. `present`: named, and a regular file a safe read accepts.
@@ -773,12 +773,12 @@ export type RetentionMoment = { readonly kind: 'attempt_finished'; readonly atte
  * Why retention removes a file: the recording of an attempt that passed when only failures are kept; a thumbnail of a
  * file it removed; a `.partial` a lost recording left that no record names.
  */
-export type RetentionReason = 'passed_attempt_recording' | 'thumbnail_of_removed' | 'lost_recording_partial'
+type RetentionReason = 'passed_attempt_recording' | 'thumbnail_of_removed' | 'lost_recording_partial'
 
 /** Who an artifact belongs to, as its record named it. */
-export type ArtifactOwner = { readonly testId?: string; readonly attemptId?: string; readonly app?: string; readonly sessionId?: string }
+type ArtifactOwner = { readonly testId?: string; readonly attemptId?: string; readonly app?: string; readonly sessionId?: string }
 
-export type PlannedRemoval = { readonly reference: string; readonly kind: ArtifactKind | 'partial'; readonly reason: RetentionReason; readonly owner: ArtifactOwner }
+type PlannedRemoval = { readonly reference: string; readonly kind: ArtifactKind | 'partial'; readonly reason: RetentionReason; readonly owner: ArtifactOwner }
 
 /** What retention would remove at a moment, and what it considered and kept, with why. */
 export type RetentionPlan = {

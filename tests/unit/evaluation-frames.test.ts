@@ -942,7 +942,7 @@ describe('evaluation diagnostics snapshots', () => {
     const budget = new AttemptBudget({ ...defaultDiagnosticLimits })
     const capture = new SessionCapture({ identity, budget, redactor: new Redactor(), startedAt: at })
     log(capture, 'first')
-    capture.observe({ kind: 'runtime_error', key: 'error', errorKind: 'uncaught', message: 'boom', time: at, stack: [{ function: 'test', line: 1, column: 2 }] })
+    capture.observe({ kind: 'runtime_error', errorKind: 'uncaught', message: 'boom', time: at, stack: [{ function: 'test', line: 1, column: 2 }] })
     capture.observe({ kind: 'request', key: 'request', method: 'GET', url: 'http://app.test/next', time: at })
     const before = structuredClone(budget)
     const view = capture.snapshot()

@@ -530,11 +530,6 @@ export class OwnedProcessGroup {
     return [...report.problems, ...report.identityRefusals]
   }
 
-  /** The synchronous exit-hook path has exactly the same identity checks as ordinary cleanup. */
-  signalNow(signal: NodeJS.Signals, deadline?: Deadline): string[] {
-    return this.signal(signal, deadline)
-  }
-
   /** A failed liveness reading holds the resource. Once observed gone, this owner never names these pids again. */
   remains(deadline?: Deadline): boolean {
     if (this.#retired) return false

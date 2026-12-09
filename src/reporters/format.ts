@@ -103,7 +103,7 @@ export type PassedApart = { readonly warned?: number; readonly raw?: number }
 
 /**
  * The non-zero counts, worst first. Of the passed tests, those with a warning and those with raw access are counted apart
- * from the clean passes (D151).
+ * from the clean passes.
  *
  * @example countParts({ passed: 2, failed: 1, error: 0, notRun: 0, inconclusive: 0 }) // ['1 failed', '2 passed']
  * @example countParts({ passed: 5, failed: 0, error: 0, notRun: 0, inconclusive: 0 }, { warned: 1, raw: 1 }) // ['3 passed', '1 passed with a warning', '1 passed with raw access']
@@ -442,9 +442,9 @@ export function describeStarted(ready: string, durationMs: number): string {
   return `started, ${ready} answered after ${formatDuration(durationMs)}`
 }
 
-/** @example describeRunning('http://localhost:3000', 200) // 'already running, http://localhost:3000 answered 200' */
-export function describeRunning(ready: string, status?: number): string {
-  return `already running, ${ready} answered${status === undefined ? '' : ` ${status}`}`
+/** @example describeRunning('http://localhost:3000') // 'already running, http://localhost:3000 answered' */
+export function describeRunning(ready: string): string {
+  return `already running, ${ready} answered`
 }
 
 /**

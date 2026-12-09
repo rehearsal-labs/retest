@@ -1,4 +1,5 @@
 import type { Environment } from './terminal.ts'
+import { isEnabled } from './continuous-integration.ts'
 
 /**
  * Variables that coding agents set in the shells they run commands in. `CLAUDECODE` is set by Claude
@@ -15,16 +16,11 @@ export const agentVariables: readonly string[] = [
   'AI_AGENT',
 ]
 
-const offValues = new Set(['', '0', 'false'])
-
 /**
  * Whether a coding agent is running Retest, going by its environment.
  *
  * @example isCodingAgent({ CLAUDECODE: '1' }) // true
  */
 export function isCodingAgent(env: Environment): boolean {
-  return agentVariables.some((name) => {
-    const setting = env[name]
-    return setting !== undefined && !offValues.has(setting.trim().toLowerCase())
-  })
+  return agentVariables.some((name) => isEnabled(env[name]))
 }

@@ -450,7 +450,7 @@ describe('agent reporter', () => {
     )
   })
 
-  test('an action that went unguarded is said under its test, though the test passed (review finding 11)', () => {
+  test('an action that went unguarded is said under its test, though the test passed', () => {
     const events = passingRun(root).map((event) => (event.type === 'action.completed' && event.command === 'click' ? { ...event, unguarded: true as const } : event))
     const lines = render(events).split('\n')
     assert.equal(lines[0], 'retest: 2 passed (2) in 1.9s, exit 0')
@@ -1132,7 +1132,7 @@ describe('the short trace', () => {
     return { trace: shortTrace({ result: read.result, events: read.events, runFolder: folder }), folder }
   }
 
-  test('reads as SURFACE part 6: the failing line, the steps, what the check saw, the console, the network, the rule and the screen', () => {
+  test('reads in this order: the failing line, the steps, what the check saw, the console, the network, the rule and the screen', () => {
     assert.deepEqual(traceLines(lamp(), kept), [
       'Failed pays for a cart                   tests/checkout.retest.ts:42   0:07',
       '  step 1   open the shop                 passed',
@@ -1580,7 +1580,7 @@ describe('host check formatting and counting', () => {
     )
   })
 
-  test("milestone 1's mode names no app", () => {
+  test('a run with no config names no app', () => {
     const { variant, variantKey, ...plainPlaced } = placed
     assert.ok(variant !== undefined && variantKey !== undefined)
     const unnamed: TestResult = { ...plainPlaced, hostChecks: [{ check: orderPlaced, app: 'page', status: 'not_run' }] }

@@ -426,7 +426,7 @@ function own(server: ServerOwnership): void {
   process.on('exit', () => {
     for (const live of liveServers) {
       live.settle()
-      live.group.signalNow('SIGKILL')
+      live.group.signal('SIGKILL')
     }
   })
 }

@@ -10,18 +10,6 @@ import { validateConfig } from './validate.ts'
 export const configFileName = 'retest.config.ts'
 
 /**
- * The config file a run uses: `path` resolved against the root directory, or `retest.config.ts` there when it
- * exists. Undefined means the root has none, which only milestone 1's `--browser` mode accepts.
- *
- * @example findConfigFile('/work') // '/work/retest.config.ts'
- */
-export function findConfigFile(rootDir: string, path?: string): string | undefined {
-  if (path !== undefined) return resolve(rootDir, path)
-  const found = resolve(rootDir, configFileName)
-  return existsSync(found) ? found : undefined
-}
-
-/**
  * Imports a config file as test files are loaded, with the path aliases of the tsconfig nearest its folder and Node's
  * TypeScript transformer, and validates its default export. A file that is missing, does not load or holds an invalid
  * config is a usage failure that names the file, and the key when one is wrong; so is a tsconfig that cannot be read.
