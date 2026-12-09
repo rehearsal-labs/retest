@@ -114,6 +114,7 @@ npx retest run --shard=4/4 --output retest-share-4
 ```
 
 - Retest sorts test files by path and cuts them into `n` shares of near equal size.
+- A file that holds only setups is in no share. Each share runs the setups its own tests start from.
 - Every share plans the whole selection first. `test.only`, filters and setups mean the same in each share.
 - A share with no tests exits 0 and prints `Share <i>/<n> has no tests to run.`, only when the whole selection has tests to run. When the whole selection matches nothing or only skipped tests, every share exits 2 with the same message a whole run gives.
 - Every share must get the same files, filters (`--grep`, `--tag`, `--target`, `--last-failed`), strict setting and `--repeat-each`. Each share writes a fingerprint of the selection that `retest report merge` compares.

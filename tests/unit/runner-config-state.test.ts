@@ -533,7 +533,6 @@ test.describe('archive', { tags: ['slow'] }, () => {
     assert.deepEqual(ran(record), ['archive > archives a task web=stable', 'archive > archives "one" web=stable', 'archive > archives "two" web=stable'])
     const listed = eventsOfType(record.events, 'collection.completed')[0]?.tests.map((entry) => [entry.name, entry.describePath, entry.tags])
     assert.deepEqual(listed, [
-      ['saves a task', undefined, ['smoke']],
       ['archives a task', ['archive'], ['slow']],
       ['archives "one"', ['archive'], ['slow']],
       ['archives "two"', ['archive'], ['slow']],
@@ -552,8 +551,6 @@ test.describe('archive', { tags: ['slow'] }, () => {
     assert.deepEqual(ran(record), ['archive > archives "one" web=beta', 'archive > archives "two" web=beta'])
     const rows = eventsOfType(record.events, 'collection.completed')[0]?.tests.map((entry) => [entry.name, entry.location.line, entry.row])
     assert.deepEqual(rows, [
-      ['saves a task', 3, undefined],
-      ['archives a task', 8, undefined],
       ['archives "one"', 12, 1],
       ['archives "two"', 12, 2],
     ])

@@ -335,7 +335,7 @@ export class RunSession {
   /** Where each screenshot's baseline is, and, in a run that updates them, what the run wrote. */
   readonly #baselines: ScreenshotBaselines
   readonly #allFiles: string[]
-  readonly #files: string[]
+  #files: string[]
   readonly #shard: Shard | undefined
   readonly #repeatEach: number | undefined
   #shardState: { fingerprint: string; allowEmptyShare: boolean } | undefined
@@ -585,7 +585,8 @@ export class RunSession {
     const interrupt = (): void => this.#interrupt()
     signal.addEventListener('abort', interrupt, { once: true })
     try {
-      this.#emitRunStarted()
+      // A share knows its files only once every file is loaded, and its start names them.
+      if (this.#shard === undefined) this.#emitRunStarted()
       if (signal.aborted) this.#interrupt()
       const files = await this.#runFiles()
       await this.#release()
@@ -661,7 +662,10 @@ export class RunSession {
     const problem = configured.ok ? selectionProblem(selection, this.#allFiles, configured.config) : configured.failure
     const secrets = apps.kind === 'config' ? secretValuesProblem(apps.secrets) : undefined
     for (const found of [problem, secrets, this.#hostChecksProblem, this.#evaluations.shapeProblem, ...this.#hostProblems]) if (found !== undefined) this.#failRun(found)
-    if (!configured.ok) return this.#files.map((file) => this.#collectionFailed(file, this.#notLoaded()))
+    if (!configured.ok) {
+      if (this.#shard !== undefined) this.#emitRunStarted()
+      return this.#files.map((file) => this.#collectionFailed(file, this.#notLoaded()))
+    }
     const { wholePlan, wholeSchedule, plan, schedule } = await this.#plan(configured.config, selection)
     const planned: Planned = { config: configured.config, plan }
     if (this.#shard !== undefined) this.#shardState = { fingerprint: selectionFingerprint(wholePlan, wholeSchedule, { total: this.#shard.total, strict: this.#isStrict(), repeatEach: this.#repeatEach }), allowEmptyShare: wholeSchedule.visits.length > 0 }
@@ -850,8 +854,10 @@ export class RunSession {
     const activeFocus = focus !== undefined && this.#stopReason === undefined && this.#options.forbidOnly === undefined ? focus : undefined
     const wholeSchedule = scheduleRun(wholePlan, selection, config.variants, activeFocus, this.#repeatEach)
     const sliced = this.#shard === undefined ? { plan: wholePlan, schedule: wholeSchedule } : shardPlan(wholePlan, new Set(this.#files), selection, config.variants, activeFocus, this.#repeatEach)
+    // A file's collection names only the tests the selection runs or skips, so its count is what the run will do.
+    const chosen = new Set([...sliced.schedule.visits.flatMap((visit) => visit.attempts), ...sliced.schedule.skipped].map((attempt) => attempt.test.testId))
     for (const file of sliced.plan.files) {
-      if (file.ok) this.#events.emit({ type: 'collection.completed', file: file.file, tests: file.tests.map((test) => collectedTest(test, config)) })
+      if (file.ok) this.#events.emit({ type: 'collection.completed', file: file.file, tests: file.tests.filter((test) => chosen.has(test.testId)).map((test) => collectedTest(test, config)) })
       else this.#events.emit({ type: 'collection.failed', file: file.file, failure: file.failure })
     }
     if (focus !== undefined && this.#stopReason === undefined) this.#narrow(focus.narrowed)
@@ -862,6 +868,11 @@ export class RunSession {
   // failed load kept, come back in the order the files were given, whichever load ends first.
   async #collectAll(): Promise<CollectedTests[]> {
     const loads = await mapInWorkers(this.#allFiles, this.#collectionWorkers, (file) => this.#collect(file))
+    // Shares split the files that hold a test. A file of setups alone is in none, and each share runs the setups it needs.
+    if (this.#shard !== undefined) {
+      this.#files = shardFiles(loads.flatMap(({ collected }) => (collected.ok && collected.tests.every((test) => test.setup === true) ? [] : [collected.file])), this.#shard)
+      this.#emitRunStarted()
+    }
     for (const { collected, held } of loads) if (held !== undefined && this.#files.includes(collected.file)) this.#writeHeld(collected.file, held)
     return loads.map(({ collected }) => collected)
   }
