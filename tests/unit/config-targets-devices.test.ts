@@ -4,14 +4,12 @@ import { existsSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { app, chrome, chromium, defineConfig, electron, env, firefox, webkit } from '../../src/config/define.ts'
-import { deviceNames, emulationFor } from '../../src/config/devices.ts'
+import { deviceNames } from '../../src/config/devices.ts'
 import { agentDeviceTarget, describeAndroidDevice, nativeRuntimeKey } from '../../src/config/native-targets.ts'
 import { playwrightDeviceNames } from '../../src/config/playwright-devices.ts'
 import { validateConfig } from '../../src/config/validate.ts'
 import { loadPlaywright } from '../../src/driver/playwright/library.ts'
 import { resetPolicyFor } from '../../src/native/reset-policy.ts'
-import { emulationSchema } from '../../src/protocol/emulation.ts'
-import { parse } from '../../src/protocol/schema.ts'
 import { attemptRefusal, targetDriver } from '../../src/runner/target-drivers.ts'
 import { tempFolder } from '../support/temp-folder.ts'
 
@@ -303,51 +301,25 @@ describe('browser context settings and device names', () => {
 })
 
 describe('devices', () => {
-  test('the table has the four devices the plan names', () => {
+  test('the list has the four device names', () => {
     assert.deepEqual([...deviceNames], ['Pixel 9', 'Galaxy S24', 'iPhone 17', 'iPad Pro 11'])
   })
 
   // TouchDeviceName is every device name; this keeps that type honest.
-  test('every device has a touch screen and a mobile layout, in portrait', () => {
+  test("every named device has a touch screen and a mobile layout, in portrait, in Playwright's table", async () => {
+    const { devices } = await loadPlaywright()
     for (const name of deviceNames) {
-      const emulation = emulationFor(name, '154.0.7195.41')
-      assert.equal(parse(emulationSchema, emulation).ok, true, name)
-      assert.equal(emulation.touch, true, name)
-      assert.equal(emulation.isMobile, true, name)
-      assert.ok(emulation.viewport.height > emulation.viewport.width, name)
-      assert.ok(emulation.deviceScaleFactor >= 1, name)
+      const device = devices[name]
+      assert.ok(device !== undefined, name)
+      assert.equal(device.hasTouch, true, name)
+      assert.equal(device.isMobile, true, name)
+      assert.ok(device.viewport.height > device.viewport.width, name)
     }
   })
-
-  test('an Android device says it runs the browser own major version of Chrome', () => {
-    for (const name of ['Pixel 9', 'Galaxy S24'] as const) {
-      assert.match(emulationFor(name, '154.0.7195.41').userAgent ?? '', /\(Linux; Android 10; K\).* Chrome\/154\.0\.0\.0 Mobile Safari\/537\.36$/)
-    }
-    assert.match(emulationFor('Pixel 9', '153').userAgent ?? '', /Chrome\/153\.0\.0\.0 /)
-    assert.match(emulationFor('Pixel 9', 'unknown').userAgent ?? '', /Chrome\/unknown\.0\.0\.0 /)
-  })
-
-  test('an Apple device keeps its own Safari user agent', () => {
-    assert.match(emulationFor('iPhone 17', '154.0.1.2').userAgent ?? '', /^Mozilla\/5\.0 \(iPhone; .* Mobile\/15E148 Safari\/604\.1$/)
-    assert.match(emulationFor('iPad Pro 11', '154.0.1.2').userAgent ?? '', /^Mozilla\/5\.0 \(Macintosh; .* Safari\/605\.1\.15$/)
-  })
-
-  test('a screen of the config own is used as it is, and a copy is returned each time', () => {
-    const own = { viewport: { width: 800, height: 600 }, deviceScaleFactor: 1, touch: false, isMobile: false }
-    const emulation = emulationFor(own, '154.0.0.0')
-    assert.deepEqual(emulation, own)
-    assert.notEqual(emulation, own)
-    assert.notEqual(emulation.viewport, own.viewport)
-    assert.equal('userAgent' in emulation, false, 'without a user agent the browser keeps its own')
-    const first = emulationFor('Pixel 9', '154')
-    first.viewport.width = 1
-    assert.equal(emulationFor('Pixel 9', '154').viewport.width, 412)
-  })
-
 })
 
-// Lane D5 (C-076): the typed list of Playwright's devices is the table of the Playwright release Retest runs, so a
-// config's device name is checked as it is written and as it loads, and Retest's own four names are among them.
+// The typed list of Playwright's devices is the table of the Playwright release Retest runs, so a config's device name
+// is checked as it is written and as it loads, and Retest's own four names are among them.
 describe('Playwright devices table', () => {
   test("the list of Playwright's devices is the table of the Playwright release Retest runs, in its order", async () => {
     const { devices } = await loadPlaywright()

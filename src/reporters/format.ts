@@ -442,9 +442,9 @@ export function describeStarted(ready: string, durationMs: number): string {
   return `started, ${ready} answered after ${formatDuration(durationMs)}`
 }
 
-/** @example describeRunning('http://localhost:3000', 200) // 'already running, http://localhost:3000 answered 200' */
-export function describeRunning(ready: string, status?: number): string {
-  return `already running, ${ready} answered${status === undefined ? '' : ` ${status}`}`
+/** @example describeRunning('http://localhost:3000') // 'already running, http://localhost:3000 answered' */
+export function describeRunning(ready: string): string {
+  return `already running, ${ready} answered`
 }
 
 /**

@@ -6,6 +6,7 @@ import { Problems } from '../config/problems.ts'
 import { defaultDiagnosticLimits } from '../protocol/diagnostics.ts'
 import { failure, withAlso } from '../protocol/failures.ts'
 import { describeValue, isPlainObject, s } from '../protocol/schema.ts'
+import { listWords } from '../shared/list-words.ts'
 
 /** What a declared strict policy fails a test for. `allow` lists text that, found in a record, leaves it uncounted. */
 export type StrictRules = {
@@ -40,8 +41,9 @@ const namedMatches = 20
  *
  * @example readDiagnostics({ strict: { runtimeErrors: true } }, problems)?.strict?.runtimeErrors // true
  */
-export function readDiagnostics(value: unknown, problems: Problems, path: Path = ['diagnostics']): DiagnosticsPolicy | undefined {
+export function readDiagnostics(value: unknown, problems: Problems): DiagnosticsPolicy | undefined {
   if (value === undefined) return undefined
+  const path: Path = ['diagnostics']
   if (!isPlainObject(value)) {
     problems.add(path, `expected object, received ${describeValue(value)}`)
     return undefined
@@ -201,7 +203,7 @@ function strictFailure(matches: readonly StrictMatch[], summaries: readonly Diag
     return `${sessionId} ${ids.join(', ')}${path === undefined ? '' : ` in ${path}`}`
   })
   const more = matches.length > namedMatches ? `, and ${matches.length - namedMatches} more` : ''
-  const message = `The diagnostics policy failed the test: its pages had ${listed(counted)}, and the policy allows none. Records: ${sessions.join('; ')}${more}.`
+  const message = `The diagnostics policy failed the test: its pages had ${listWords(counted, 'and')}, and the policy allows none. Records: ${sessions.join('; ')}${more}.`
   return { ...failure('host_check_failed', message), details: { policy: 'diagnostics.strict', matches: matches.length } }
 }
 
@@ -232,11 +234,6 @@ function incompleteFailure(summaries: readonly DiagnosticsSummary[]): Failure | 
 function describeGap(capture: DiagnosticsSummary['console'] | DiagnosticsSummary['network']): string {
   if (capture.state === 'complete') return 'was complete'
   return capture.state === 'disabled' ? 'was disabled' : `was ${capture.state}: ${capture.reason}`
-}
-
-function listed(parts: readonly string[]): string {
-  if (parts.length <= 1) return parts.join('')
-  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1) ?? ''}`
 }
 
 function readStrict(value: unknown, problems: Problems, path: Path): StrictRules | undefined {

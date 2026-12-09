@@ -34,8 +34,9 @@ const maxSide = 4096
  *
  * @example readRecording({ record: true }, problems, ['web'], new Map())?.record // true
  */
-export function readRecording(value: unknown, problems: Problems, apps: readonly string[], pixels: ReadonlyMap<string, AppPixelRules>, path: Path = ['recording']): RecordingSettings | undefined {
+export function readRecording(value: unknown, problems: Problems, apps: readonly string[], pixels: ReadonlyMap<string, AppPixelRules>): RecordingSettings | undefined {
   if (value === undefined) return undefined
+  const path: Path = ['recording']
   if (!isPlainObject(value)) {
     problems.add(path, `expected object, received ${describeValue(value)}`)
     return undefined
@@ -62,8 +63,9 @@ export function readRecording(value: unknown, problems: Problems, apps: readonly
  *
  * @example readPixels({ web: { screenshots: 'never' } }, problems, ['web'])?.get('web')?.screenshots // 'never'
  */
-export function readPixels(value: unknown, problems: Problems, apps: readonly string[], path: Path = ['pixels']): ReadonlyMap<string, AppPixelRules> | undefined {
+export function readPixels(value: unknown, problems: Problems, apps: readonly string[]): ReadonlyMap<string, AppPixelRules> | undefined {
   if (value === undefined) return undefined
+  const path: Path = ['pixels']
   if (!isPlainObject(value)) {
     problems.add(path, `expected object, received ${describeValue(value)}`)
     return undefined

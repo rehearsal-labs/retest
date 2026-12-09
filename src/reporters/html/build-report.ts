@@ -15,7 +15,7 @@ import { passedWithRawAccess, rawPassedSentence } from '../../protocol/raw-acces
 import { countRuleWarned, isWarned, proofNote } from '../../protocol/warnings.ts'
 import { failingTestView, otherTestView, rawPassedTestView, warnedTestView } from './test-view.ts'
 
-export type { ReportInput, ResultSource } from './report-context.ts'
+export type { ReportInput } from './report-context.ts'
 
 /** The version of the outcome data block's shape. A key added later keeps it; a key changed or removed raises it. */
 export const outcomeDataVersion = 1

@@ -1,5 +1,4 @@
 import type { NativeTools } from '../../native/processes.ts'
-import type { Infer } from '../../protocol/schema.ts'
 import type { FileHandle } from 'node:fs/promises'
 import type { Machine, ProcessStart, StartReader, StartReading } from './process-start.ts'
 import { createHash, randomBytes } from 'node:crypto'
@@ -13,7 +12,6 @@ import { parse, s } from '../../protocol/schema.ts'
 import { errorCode } from '../../shared/error-code.ts'
 import { entryKind, readRecordText } from '../../shared/regular-file.ts'
 import { readProcessTableAsync } from '../../shared/process-ownership.ts'
-import { launchesHeldByJob, readHeldProcess } from '../../shared/process-system.ts'
 import { compareStarts, readMachine, startReader } from './process-start.ts'
 import { holderCommand } from '../../native/desktop-lock.ts'
 
@@ -52,7 +50,7 @@ export type InstallLockOptions = {
   readonly readStart?: StartReader
 }
 
-/** Version 2 names its start clock: UTC0 seconds or Linux boot ticks. Legacy clocks cannot confirm a present holder. */
+/** Version 2 names its start clock: UTC0 seconds or Linux boot ticks. */
 export type Generation = {
   readonly version: 2
   readonly token: string
@@ -73,13 +71,6 @@ const generationSchema = s.object({
   start: s.object({ clock: s.enum(['boot-ticks', 'utc-seconds', 'held-file']), value: s.number({ integer: true, min: 0 }) }),
   since: s.string(),
   command: s.string(),
-})
-
-// Legacy local generations predate the explicit clock and may predate machine tags. Never compare their start.
-const legacyGenerationSchema = s.object({
-  version: s.literal(1), token: s.optional(s.string()), machine: s.optional(s.string()), host: s.optional(s.string()),
-  pid: s.number({ integer: true, min: 1 }), start: s.optional(s.union([s.string(), s.number({ integer: true, min: 0 })])),
-  startedAt: s.optional(s.string()), since: s.optional(s.string()), command: s.string(),
 })
 
 /** How many generations a taker tries to make in a row while each it tries is made by another first. */
@@ -146,18 +137,7 @@ async function tryOnce(context: Context): Promise<Outcome> {
     const reading = await readGeneration(path, newest)
     if (reading.kind === 'missing') return { kind: 'again' }
     if (reading.kind === 'unreadable') return { kind: 'refused', message: describeBlocker(path, newest, { kind: 'unreadable', problem: reading.problem }) }
-    if (reading.kind === 'legacy') {
-      const file = join(path, `${newest}.json`)
-      const legacy = reading.generation
-      if (legacy.machine !== undefined && legacy.machine !== context.machine.id) return { kind: 'refused', message: `The install generation ${file} belongs to another machine or boot namespace, whose process table this machine cannot confirm. Remove ${file} once no install of this build is running there.` }
-      try {
-        // Windows has no `ps`; there the pid is read through retest-supervisor, as every process is.
-        const present = launchesHeldByJob ? readHeldProcess(legacy.pid) !== undefined : (await readProcessTableAsync()).some(entry => entry.pid === legacy.pid)
-        if (present) return { kind: 'refused', message: `Retest cannot confirm the recorded start time zone in the install generation ${file}; pid ${legacy.pid} is present. Remove ${file} once no install of this build is running.` }
-      } catch (error) {
-        return { kind: 'refused', message: `Retest cannot confirm absence for install generation ${file}: ${errorMessage(error)}. Remove ${file} once no install of this build is running.` }
-      }
-    } else if (context.held) {
+    if (context.held) {
       const generation = reading.generation
       const decision = (await isReleased(path, newest, generation.token)) ? 'free' : await decideHeld(path, newest, generation, context)
       if (decision !== 'free') return { kind: 'refused', message: describeBlocker(path, newest, decision) }
@@ -319,7 +299,7 @@ async function listGenerations(context: Context): Promise<{ readonly ok: true; r
   return { ok: true, newest }
 }
 
-async function readGeneration(path: string, number: number): Promise<{ readonly kind: 'found'; readonly generation: Generation } | { readonly kind: 'legacy'; readonly generation: Infer<typeof legacyGenerationSchema> } | { readonly kind: 'missing' } | { readonly kind: 'unreadable'; readonly problem: string }> {
+async function readGeneration(path: string, number: number): Promise<{ readonly kind: 'found'; readonly generation: Generation } | { readonly kind: 'missing' } | { readonly kind: 'unreadable'; readonly problem: string }> {
   const reading = await readRecordText(join(path, `${number}.json`))
   if (reading.kind !== 'text') return reading
   let value: unknown
@@ -330,8 +310,6 @@ async function readGeneration(path: string, number: number): Promise<{ readonly 
   }
   const parsed = parse(generationSchema, value)
   if (parsed.ok) return { kind: 'found', generation: parsed.value }
-  const legacy = parse(legacyGenerationSchema, value)
-  if (legacy.ok && (legacy.value.start !== undefined || legacy.value.startedAt !== undefined)) return { kind: 'legacy', generation: legacy.value }
   return { kind: 'unreadable', problem: 'it does not name a holder as this version of Retest writes one' }
 }
 

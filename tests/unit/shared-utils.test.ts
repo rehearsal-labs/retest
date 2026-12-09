@@ -1049,22 +1049,6 @@ describe('desktop legacy record', () => {
       const { process: identity } = await fixture(t, gone)
       assert.equal(await processRuns({ pid: identity.pid, startedAt: 'old-zone start' }), gone ? false : undefined)
     })
-    test(`legacy local install generation whose PID is ${gone ? 'absent is passed over' : 'present is refused by file'}`, async t => {
-      const { root, process: identity } = await fixture(t, gone)
-      const machine = await readMachine({ platform: process.platform })
-      assert.ok(machine.ok)
-      const folder = join(root, 'install.lock')
-      const file = join(folder, '1.json')
-      await mkdir(folder)
-      const original = JSON.stringify({ version: 1, token: 'legacy', machine: machine.machine.id, host: machine.machine.host, pid: identity.pid, start: 123456, since: new Date().toISOString(), command: identity.command })
-      await writeFile(file, original)
-      const taken = await takeInstallLock(folder)
-      try {
-        assert.equal(taken.ok, gone, taken.ok ? '' : taken.message)
-        if (gone) assert.ok(existsSync(join(folder, '2.json')))
-        else { assert.ok(!taken.ok && taken.message.includes(file)); assert.equal(await readFile(file, 'utf8'), original) }
-      } finally { if (taken.ok) await taken.release() }
-    })
   }
 
   for (const reader of ['native', 'media', 'install'] as const) {
@@ -1093,27 +1077,11 @@ describe('desktop legacy record', () => {
     })
   }
 
-  for (const gone of [true, false]) {
-    test(`pre-machine-tag local install generation with a string start and ${gone ? 'absent' : 'present'} PID follows the absence rule`, async t => {
-      const { root, process: identity } = await fixture(t, gone)
-      const folder = join(root, 'install.lock')
-      const file = join(folder, '1.json')
-      await mkdir(folder)
-      await writeFile(file, JSON.stringify({ version: 1, token: 'legacy-local', pid: identity.pid, startedAt: 'old-zone start', command: identity.command }))
-      const taken = await takeInstallLock(folder)
-      try {
-        assert.equal(taken.ok, gone)
-        if (!gone) assert.ok(!taken.ok && taken.message.includes(file))
-        else assert.ok(existsSync(join(folder, '2.json')))
-      } finally { if (taken.ok) await taken.release() }
-    })
-  }
-
   test('an absent foreign install holder is never treated as a gone local holder', async t => {
     const { root, process: identity } = await fixture(t, true)
     const folder = join(root, 'install.lock')
     await mkdir(folder)
-    await writeFile(join(folder, '1.json'), JSON.stringify({ version: 1, token: 'foreign', machine: 'another boot namespace', host: 'another host', pid: identity.pid, start: 'old-zone start', command: identity.command }))
+    await writeFile(join(folder, '1.json'), JSON.stringify({ version: 2, token: 'foreign', machine: 'another boot namespace', host: 'another host', pid: identity.pid, start: { clock: 'utc-seconds', value: 1 }, since: new Date().toISOString(), command: identity.command }))
     const taken = await takeInstallLock(folder)
     try { assert.equal(taken.ok, false) } finally { if (taken.ok) await taken.release() }
     assert.ok(!existsSync(join(folder, '2.json')))

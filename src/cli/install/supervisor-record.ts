@@ -14,7 +14,7 @@ import { readSupervisorRecord, supervisorFolder } from './supervisor-locate.ts'
 import { maximumSupervisorBinaryBytes, maximumSupervisorSourceBytes, minimumSupervisorRust, supervisorExecutable, supervisorSourceDigest, supervisorSourceFiles, supervisorSourcePath, supervisorTarget, supervisorVersion } from './supervisor-pins.ts'
 
 export type { SupervisorEnvironment, SupervisorRecord } from './supervisor-locate.ts'
-export { locateSupervisor, supervisorFolder, supervisorInstallCommand } from './supervisor-locate.ts'
+export { supervisorFolder, supervisorInstallCommand } from './supervisor-locate.ts'
 
 export type SupervisorInspection = {
   readonly engine: 'supervisor'; readonly version: string; readonly target: SupervisorTarget

@@ -297,9 +297,9 @@ export async function inspectBuild(pin: BuildPin, folders: CacheFolders, options
  *
  * @example await inspectBuilds('mac-arm64', folders)
  */
-export async function inspectBuilds(platform: BuildPlatform, folders: CacheFolders, options: InspectOptions = {}, pins: readonly BuildPin[] = pinnedBuilds): Promise<BuildInspection[]> {
+export async function inspectBuilds(platform: BuildPlatform, folders: CacheFolders, options: InspectOptions = {}): Promise<BuildInspection[]> {
   const inspections: BuildInspection[] = []
-  for (const pin of pins) if (pin.platform === platform) inspections.push(await inspectBuild(pin, folders, options))
+  for (const pin of pinnedBuilds) if (pin.platform === platform) inspections.push(await inspectBuild(pin, folders, options))
   return inspections
 }
 

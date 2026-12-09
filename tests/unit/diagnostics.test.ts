@@ -322,7 +322,7 @@ describe('diagnostics policy and attempt reporting', () => {
       const { diagnostics } = attempt({ strict: { ...allRules, allow: [] } }, true)
       const scripted = scriptedPage()
       await diagnostics.start([{ app: 'web', page: scripted.page, session: session('web') }], 10)
-      scripted.sink().observe({ kind: 'runtime_error', key: '1', errorKind: 'uncaught', message: 'Uncaught Error: boom', time: Date.parse(time), stack: [] })
+      scripted.sink().observe({ kind: 'runtime_error', errorKind: 'uncaught', message: 'Uncaught Error: boom', time: Date.parse(time), stack: [] })
       const { summaries, failure } = diagnostics.finish('attempt_ended')
       assert.deepEqual(summaries[0]?.console, { state: 'unavailable', reason: 'Retest could not save the diagnostics artifact: the disk is full' })
       assert.equal(summaries[0]?.path, undefined)
@@ -763,7 +763,7 @@ describe('diagnostics session capture', () => {
       const session = capture()
       feed(session, [
         { kind: 'console', consoleType: 'log', level: 'info', origin: 'page', text: 'hello', time: at },
-        { kind: 'runtime_error', key: '1', errorKind: 'uncaught', message: 'Uncaught Error: boom', time: at, stack: [{ line: 1, column: 2 }] },
+        { kind: 'runtime_error', errorKind: 'uncaught', message: 'Uncaught Error: boom', time: at, stack: [{ line: 1, column: 2 }] },
         { kind: 'request', key: 'r#1', method: 'GET', url: 'http://app.test/redirect?x=1', time: at },
         { kind: 'response', key: 'r#1', status: 302, time: at + 2, redirectedTo: 'r#2' },
         { kind: 'finished', key: 'r#1', time: at + 2, durationMs: 2 },
@@ -806,7 +806,7 @@ describe('diagnostics session capture', () => {
       assert.equal(finished?.type === 'network.finished' ? finished.transferredBytes : 'absent', undefined, 'a size the engine did not give is absent, never zero')
     })
 
-    test('counts a failure that ends an error answer with no body once, as the HTTP error, and a rejection handled later apart', () => {
+    test('counts a failure that ends an error answer with no body once, as the HTTP error', () => {
       const session = capture()
       feed(session, [
         { kind: 'request', key: 'a', method: 'GET', url: 'http://app.test/empty-404', time: at },
@@ -815,14 +815,13 @@ describe('diagnostics session capture', () => {
         { kind: 'request', key: 'b', method: 'GET', url: 'http://app.test/streaming', time: at },
         { kind: 'response', key: 'b', status: 200, time: at },
         { kind: 'failed', key: 'b', time: at, reason: 'net::ERR_CONNECTION_RESET' },
-        { kind: 'runtime_error', key: '1', errorKind: 'unhandled_rejection', message: 'Uncaught (in promise) Error: late', time: at, stack: [] },
-        { kind: 'runtime_error', key: '2', errorKind: 'uncaught', message: 'Uncaught Error: boom', time: at, stack: [] },
-        { kind: 'revoked', key: '1' },
+        { kind: 'runtime_error', errorKind: 'unhandled_rejection', message: 'Uncaught (in promise) Error: late', time: at, stack: [] },
+        { kind: 'runtime_error', errorKind: 'uncaught', message: 'Uncaught Error: boom', time: at, stack: [] },
       ])
       const { network, console } = session.finish('attempt_ended')
       assert.ok(network.state === 'complete' && console.state === 'complete')
       assert.deepEqual([network.httpErrors, network.transportFailures], [1, 1], 'a body cut after a 200 is still a transport failure')
-      assert.deepEqual([console.runtimeErrors, console.handledLater], [1, 1])
+      assert.deepEqual([console.runtimeErrors, console.handledLater], [2, 0])
     })
 
     test('marks every hop still open with how far it got and why, once, whatever ends it', () => {
@@ -833,14 +832,13 @@ describe('diagnostics session capture', () => {
         { kind: 'response', key: 'b', status: 200, time: at },
         { kind: 'request', key: 'c', method: 'GET', url: 'http://app.test/streaming', time: at },
         { kind: 'response', key: 'c', status: 200, time: at },
-        { kind: 'data', key: 'c' },
       ])
       const first = session.finish('run_interrupted', at + 5)
       const pending = first.records.filter((record) => record.type === 'network.pending')
       assert.deepEqual(pending.map((record) => (record.type === 'network.pending' ? [record.requestId, record.lastState, record.reason] : [])), [
         ['n1', 'requested', 'run_interrupted'],
         ['n2', 'responded', 'run_interrupted'],
-        ['n3', 'receiving', 'run_interrupted'],
+        ['n3', 'responded', 'run_interrupted'],
       ])
       assert.equal(session.finish('attempt_ended'), first, 'the first ending stands')
     })

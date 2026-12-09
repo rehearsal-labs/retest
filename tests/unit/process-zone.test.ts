@@ -12,7 +12,6 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { TextDecoder } from 'node:util'
 import { Worker } from 'node:worker_threads'
-import { takeInstallLock } from '../../src/cli/install/lock.ts'
 import { takeDesktopLock } from '../../src/native/desktop-lock.ts'
 import { killRecordedNow, OwnedProcess, systemTools } from '../../src/native/processes.ts'
 import { sweepOwnedFolders } from '../../src/native/temporary-folders.ts'
@@ -180,30 +179,6 @@ describe('process zone legacy records', () => {
     const { pid, localStart } = await fixture(t)
     assert.equal(await processRuns({ pid, startedAt: localStart }), undefined)
     process.kill(pid, 0)
-  })
-
-  test('a live legacy install generation is refused by file and kept byte for byte, then replaced after whole-table absence', { skip: zones }, async (t) => {
-    const { root, pid, localStart, stop } = await fixture(t)
-    const path = join(root, 'install.lock')
-    await mkdir(path)
-    const original = JSON.stringify({ version: 1, token: 'legacy', pid, startedAt: localStart, command: 'node legacy-installer' })
-    await writeFile(join(path, '1.json'), original)
-    const taken = await takeInstallLock(path)
-    try {
-      assert.equal(taken.ok, false)
-      const file = join(path, '1.json')
-      assert.deepEqual(taken, { ok: false, message: `Retest cannot confirm the recorded start time zone in the install generation ${file}; pid ${pid} is present. Remove ${file} once no install of this build is running.` })
-      assert.equal(await readFile(join(path, '1.json'), 'utf8'), original)
-      process.kill(pid, 0)
-    } finally {
-      if (taken.ok) await taken.release()
-    }
-    await stop()
-    const gone = await takeInstallLock(path)
-    assert.ok(gone.ok, gone.ok ? '' : gone.message)
-    if (gone.ok) await gone.release()
-    assert.equal(await readFile(join(path, '1.json'), 'utf8'), original, 'the legacy generation stays while a new one replaces its ownership')
-    assert.match(await readFile(join(path, '2.json'), 'utf8'), /"version":2/)
   })
 })
 

@@ -9,7 +9,6 @@ export type ConsoleObservation = {
   consoleType: string
   level: ConsoleLevel
   origin: ConsoleOrigin
-  source?: string
   text: string
   time: number
   url?: string
@@ -17,8 +16,6 @@ export type ConsoleObservation = {
   line?: number
   column?: number
   frame?: FrameRole
-  /** The key of the request a browser entry is about. */
-  requestKey?: string
 }
 
 /** A stack frame as the engine gave it, lines and columns from 1. */
@@ -26,8 +23,6 @@ export type ObservedFrame = { function?: string; url?: string; line: number; col
 
 export type RuntimeErrorObservation = {
   kind: 'runtime_error'
-  /** The engine's id for the error, which a later revocation names. */
-  key: string
   errorKind: 'uncaught' | 'unhandled_rejection'
   message: string
   time: number
@@ -66,9 +61,6 @@ export type ResponseObservation = {
   routeScope?: 'context'
 }
 
-/** The body of a response began to arrive. */
-export type DataObservation = { kind: 'data'; key: string }
-
 export type FinishedObservation = { kind: 'finished'; key: string; time: number; durationMs?: number; transferredBytes?: number }
 
 /**
@@ -77,15 +69,9 @@ export type FinishedObservation = { kind: 'finished'; key: string; time: number;
  */
 export type FailedObservation = { kind: 'failed'; key: string; time: number; durationMs?: number; reason: string; canceled?: true; blocked?: string; route?: string; routeScope?: 'context'; routeRefused?: string }
 
-/** A rejection the page handled after the engine reported it. */
-export type RevokedObservation = { kind: 'revoked'; key: string }
+export type NetworkObservation = RequestObservation | ResponseObservation | FinishedObservation | FailedObservation
 
-/** The engine handed a hop to a frame of another site or to a worker, outside the scope, so its end is never heard. */
-export type LeftObservation = { kind: 'left'; key: string; time: number }
-
-export type NetworkObservation = RequestObservation | ResponseObservation | DataObservation | FinishedObservation | FailedObservation | LeftObservation
-
-export type Observation = ConsoleObservation | RuntimeErrorObservation | NetworkObservation | RevokedObservation
+export type Observation = ConsoleObservation | RuntimeErrorObservation | NetworkObservation
 
 /** Why a collector stopped hearing its page before the parent stopped it. */
 export type CollectorLoss = { kind: 'page_crashed' | 'connection_lost'; reason: string; time: number }

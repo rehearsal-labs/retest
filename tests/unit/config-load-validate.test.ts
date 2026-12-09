@@ -6,7 +6,7 @@ import { describe, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { isContinuousIntegration, onlyInContinuousIntegration } from '../../src/cli/continuous-integration.ts'
 import { app, chrome, chromium, defineConfig, edge, env } from '../../src/config/define.ts'
-import { configFileName, findConfigFile, loadConfig } from '../../src/config/load.ts'
+import { configFileName, loadConfig } from '../../src/config/load.ts'
 import { Problems } from '../../src/config/problems.ts'
 import { defaultRecordingSettings, readPixels, readRecording, recordsApp, resolveRecording } from '../../src/config/read-recording.ts'
 import { validateConfig } from '../../src/config/validate.ts'
@@ -153,19 +153,6 @@ export default defineConfig({
   tags: ['smoke'],
 })
 `
-
-describe('findConfigFile', () => {
-  test('finds retest.config.ts in the root, and nothing where there is none', () => {
-    const root = tempProject({ [configFileName]: typedConfig })
-    assert.equal(findConfigFile(root), join(root, configFileName))
-    assert.equal(findConfigFile(tempProject({})), undefined)
-  })
-
-  test('resolves a given path against the root, whether or not it exists', () => {
-    const root = tempProject({})
-    assert.equal(findConfigFile(root, 'config/retest.ci.ts'), join(root, 'config/retest.ci.ts'))
-  })
-})
 
 describe('loadConfig', () => {
   test('imports a TypeScript config with its types stripped, and validates its default export', async () => {

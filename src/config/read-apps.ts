@@ -387,9 +387,9 @@ function outsideArgumentProblem(argument: string): string | undefined {
 
 // Chromium takes a switch written with one dash or two, and on Windows also with a slash and in any case; Node.js reads
 // an underscore in a flag's name as a dash. A name is compared in that one form. Elsewhere a slash begins a path.
-function switchName(argument: string, platform: NodeJS.Platform = process.platform): string {
+function switchName(argument: string): string {
   const name = (argument.split('=', 1)[0] ?? '').toLowerCase().replaceAll('_', '-')
-  if (platform === 'win32' && /^\/[a-z]/.test(name)) return `--${name.slice(1)}`
+  if (process.platform === 'win32' && /^\/[a-z]/.test(name)) return `--${name.slice(1)}`
   return name.replace(/^-{1,2}/, '--')
 }
 

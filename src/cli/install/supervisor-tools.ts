@@ -63,8 +63,8 @@ function valueOf(env: SupervisorEnvironment, name: string): string | undefined {
  *
  * @example await findSupervisorTool('cargo', process.env) // 'C:\\Users\\ada\\.cargo\\bin\\cargo.exe'
  */
-export async function findSupervisorTool(name: string, env: SupervisorEnvironment, platform: NodeJS.Platform = process.platform): Promise<string | undefined> {
-  const names = platform === 'win32' && !name.toLowerCase().endsWith('.exe') ? [`${name}.exe`, name] : [name]
+export async function findSupervisorTool(name: string, env: SupervisorEnvironment): Promise<string | undefined> {
+  const names = process.platform === 'win32' && !name.toLowerCase().endsWith('.exe') ? [`${name}.exe`, name] : [name]
   const paths = isAbsolute(name) || name.includes('/') || name.includes('\\')
     ? [resolve(name)]
     : (valueOf(env, 'PATH') ?? '').split(delimiter).filter((part) => isAbsolute(part)).flatMap((part) => names.map((each) => join(part, each)))

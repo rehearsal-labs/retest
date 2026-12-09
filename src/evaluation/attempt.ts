@@ -26,8 +26,9 @@ import type { JudgedCheck } from './policy.ts'
 import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
 import { errorMessage, truncateText } from '../protocol/failures.ts'
 import { bounded } from '../runner/bounded.ts'
+import { sha256Hex } from '../shared/sha256.ts'
 import { readAnswer, unsentSettingsOf } from './answer.ts'
-import { gatherEvidence, sha256 } from './evidence.ts'
+import { gatherEvidence } from './evidence.ts'
 import { buildRequest, citable, settle } from './judging.ts'
 import { abortedPromise, evidenceKindOf, judgeAccepts } from './judges.ts'
 import { checkEffect } from './policy.ts'
@@ -362,7 +363,7 @@ export class AttemptEvaluations implements EvaluationRequests {
       verdict: ending.verdict,
       criteria,
       ...(recordedContext === undefined ? {} : { context: recordedContext }),
-      criteriaSha256: sha256(JSON.stringify({ criteria: spec.criteria.map((criterion) => withCriterionRequirement(criterion, redact(criterion.requirement))), context: recordedContext ?? null })),
+      criteriaSha256: sha256Hex(JSON.stringify({ criteria: spec.criteria.map((criterion) => withCriterionRequirement(criterion, redact(criterion.requirement))), context: recordedContext ?? null })),
       evidence: (ending.evidence ?? []).map((held) => held.record),
       ...(justification === undefined ? {} : { justification }),
       ...(reason === undefined ? {} : { reason }),
@@ -392,7 +393,7 @@ export class AttemptEvaluations implements EvaluationRequests {
       verdict: 'not_run',
       criteria,
       ...(recordedContext === undefined ? {} : { context: recordedContext }),
-      criteriaSha256: sha256(JSON.stringify({ criteria, context: recordedContext ?? null })),
+      criteriaSha256: sha256Hex(JSON.stringify({ criteria, context: recordedContext ?? null })),
       evidence: [],
       durationMs: 0,
     }

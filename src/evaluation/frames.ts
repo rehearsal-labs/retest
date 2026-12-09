@@ -4,11 +4,11 @@ import type { CaptureSourceName } from '../protocol/identity.ts'
 import type { RunStore } from '../store/run-store.ts'
 import type { JudgedFrames, JudgedStretch } from './contract.ts'
 import type { EvaluationLimits } from './budget.ts'
-import { createHash } from 'node:crypto'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { attemptStem, slug } from '../protocol/run-folder.ts'
 import { bounded } from '../runner/bounded.ts'
+import { sha256Hex } from '../shared/sha256.ts'
 import { markMessage } from '../media/policy.ts'
 import { mediaFramesCap } from './budget.ts'
 
@@ -219,7 +219,7 @@ function freeze(options: FramesOptions, sequence: FrameSequence, interval: Inter
       return { ok: false, problem: { kind: 'refused', reason, record: unavailableRecord(options, reason, step, interval) } }
     }
     const frameId = `${id}-f${index + 1}`
-    const sha256 = createHash('sha256').update(data).digest('hex')
+    const sha256 = sha256Hex(data)
     frames.push({
       id: frameId,
       frameId: frame.frameId,
@@ -264,7 +264,7 @@ function freeze(options: FramesOptions, sequence: FrameSequence, interval: Inter
     capturedAt: new Date().toISOString(),
     ...(capturedElapsedMs === undefined ? {} : { capturedElapsedMs }),
     ...(source === undefined ? {} : { source }),
-    sha256: createHash('sha256').update(JSON.stringify(manifest)).digest('hex'),
+    sha256: sha256Hex(JSON.stringify(manifest)),
     bytes,
     status,
     ...(reason === undefined ? {} : { reason }),
@@ -392,7 +392,7 @@ function unavailableRecord(options: FramesOptions, reason: string, step: string 
     sessionId: formatSessionId(attemptId, app),
     capturedAt: new Date().toISOString(),
     ...(capturedElapsedMs === undefined ? {} : { capturedElapsedMs }),
-    sha256: createHash('sha256').update('').digest('hex'),
+    sha256: sha256Hex(''),
     bytes: 0,
     status: 'unavailable',
     reason,

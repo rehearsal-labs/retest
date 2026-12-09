@@ -6,7 +6,6 @@ import type { EvidenceRecord, EvidenceSelector } from '../protocol/evaluation.ts
 import type { AppPage, PagesContext } from '../runner/test-pages.ts'
 import type { NativeCapture } from '../native/session.ts'
 import type { RecordIdentity } from '../protocol/identity.ts'
-import { createHash } from 'node:crypto'
 import { NativePageAdapter } from '../runner/native-pool.ts'
 import { decodePng } from '../native/png.ts'
 import { defaultEvaluationLimits } from './budget.ts'
@@ -15,6 +14,7 @@ import { errorMessage } from '../protocol/failures.ts'
 import { attemptStem, slug } from '../protocol/run-folder.ts'
 import { bounded } from '../runner/bounded.ts'
 import { screenshotSource } from '../runner/test-pages.ts'
+import { sha256Hex } from '../shared/sha256.ts'
 import { gatherDiagnostics } from './diagnostics-evidence.ts'
 import { gatherFrames } from './frames.ts'
 
@@ -104,15 +104,6 @@ async function gatherOne(id: string, selector: EvidenceSelector, options: Gather
 }
 
 /**
- * The SHA-256 of bytes or of text as UTF-8, in hex.
- *
- * @example sha256('Saved') // '...'
- */
-export function sha256(data: Uint8Array | string): string {
-  return createHash('sha256').update(data).digest('hex')
-}
-
-/**
  * A PNG's width and height from its header, or undefined when the bytes are not a PNG whose header can be read.
  *
  * @example pngSize(screenshot) // { width: 1280, height: 720 }
@@ -143,7 +134,7 @@ function textEvidence(id: string, selector: Extract<EvidenceSelector, { kind: 't
   const label = selector.label === undefined ? undefined : context.redact(selector.label)
   const judged: JudgedEvidence = { id, kind: 'text', text, ...(label === undefined ? {} : { label }) }
   const clock = capturedClock(context)
-  const record: EvidenceRecord = { id, kind: 'text', testId: context.testId, attemptId: context.attemptId, capturedAt, ...clock, ...(label === undefined ? {} : { label }), sha256: sha256(text), bytes: Buffer.byteLength(text) }
+  const record: EvidenceRecord = { id, kind: 'text', testId: context.testId, attemptId: context.attemptId, capturedAt, ...clock, ...(label === undefined ? {} : { label }), sha256: sha256Hex(text), bytes: Buffer.byteLength(text) }
   return { ok: true, value: { judged, record } }
 }
 
@@ -191,7 +182,7 @@ async function screenshotEvidence(id: string, selector: Extract<EvidenceSelector
   }
   const judged: JudgedEvidence = { id, kind: 'image', mediaType: 'image/png', data, width: size.width, height: size.height, app, capturedAt }
   const captured = { capturedAt, ...clock, ...(source === undefined ? {} : { source }) }
-  const record: EvidenceRecord = { id, kind: 'screenshot', ...identity, ...captured, path, sha256: sha256(data), bytes: data.byteLength, ...size }
+  const record: EvidenceRecord = { id, kind: 'screenshot', ...identity, ...captured, path, sha256: sha256Hex(data), bytes: data.byteLength, ...size }
   return { ok: true, value: { judged, record } }
 }
 
@@ -221,7 +212,7 @@ export function freezeNativeScreenshot(id: string, capture: NativeCapture, ident
   const judged: JudgedEvidence = Object.freeze({ id, kind: 'image', mediaType: 'image/png', data, ...size, app: identity.app, capturedAt: capture.capturedAt })
   const { instance, generation, observationId } = capture.reference
   const captureReference = Object.freeze({ instance, generation, observationId })
-  const record: EvidenceRecord = Object.freeze({ id, kind: 'screenshot', testId: identity.testId, attemptId: identity.attemptId, app: identity.app, sessionId: identity.sessionId, capturedAt: capture.capturedAt, capturedElapsedMs, source: capture.source, captureReference, path, sha256: sha256(data), bytes: data.byteLength, ...size })
+  const record: EvidenceRecord = Object.freeze({ id, kind: 'screenshot', testId: identity.testId, attemptId: identity.attemptId, app: identity.app, sessionId: identity.sessionId, capturedAt: capture.capturedAt, capturedElapsedMs, source: capture.source, captureReference, path, sha256: sha256Hex(data), bytes: data.byteLength, ...size })
   return { ok: true, value: Object.freeze({ judged, record }) }
 }
 

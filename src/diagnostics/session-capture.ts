@@ -77,7 +77,7 @@ export type CaptureSnapshot = {
   readonly network: NetworkCapture
 }
 
-type HopState = 'requested' | 'responded' | 'receiving'
+type HopState = 'requested' | 'responded'
 /**
  * A kept hop still open: its public id, how far it got, the status it was answered with, and the bytes still set aside
  * for its last records.
@@ -117,7 +117,6 @@ export class SessionCapture implements DiagnosticSink {
   // Public ids by hop key, given when a hop is kept or when a redirect first names it.
   readonly #ids = new Map<string, string>()
   readonly #kept = new Set<string>()
-  readonly #errors = new Map<string, RuntimeErrorRecord>()
   readonly #console: ConsoleCounts = { entries: 0, errors: 0, warnings: 0, runtimeErrors: 0, handledLater: 0, dropped: 0, truncated: 0, bytes: 0 }
   readonly #network: NetworkCounts = { requests: 0, httpErrors: 0, transportFailures: 0, canceled: 0, pending: 0, outOfScope: 0, dropped: 0, truncated: 0, bytes: 0 }
   readonly #unreadable = { console: 0, network: 0 }
@@ -144,23 +143,14 @@ export class SessionCapture implements DiagnosticSink {
         return this.#keepConsole(this.#consoleRecord(observation))
       case 'runtime_error':
         return this.#keepError(observation)
-      case 'revoked':
-        return this.#revoke(observation.key)
       case 'request':
         return this.#request(observation)
       case 'response':
         return this.#response(observation)
-      case 'data': {
-        const hop = this.#hops.get(observation.key)
-        if (hop !== undefined && hop.state === 'responded') hop.state = 'receiving'
-        return
-      }
       case 'finished':
         return this.#close(observation, this.#finishedRecord(observation))
       case 'failed':
         return this.#close(observation, this.#failedRecord(observation))
-      case 'left':
-        return this.#leave(observation.key, observation.time)
     }
   }
 
@@ -224,7 +214,6 @@ export class SessionCapture implements DiagnosticSink {
   }
 
   #consoleRecord(observation: ConsoleObservation): ConsoleRecord {
-    const requestId = observation.requestKey === undefined ? undefined : this.#ids.get(observation.requestKey)
     return {
       type: 'console',
       ...this.#identity,
@@ -232,12 +221,10 @@ export class SessionCapture implements DiagnosticSink {
       consoleType: this.#short(observation.consoleType, resourceTypeLength),
       level: observation.level,
       origin: observation.origin,
-      ...(observation.source === undefined ? {} : { source: this.#short(observation.source, resourceTypeLength) }),
       text: this.#text(observation.text),
       time: isoTime(observation.time),
       ...this.#place(observation),
       ...(observation.frame === undefined ? {} : { frame: observation.frame }),
-      ...(requestId === undefined ? {} : { requestId }),
     }
   }
 
@@ -271,19 +258,6 @@ export class SessionCapture implements DiagnosticSink {
     if (!this.#admitConsole(record)) return
     this.#nextError += 1
     this.#console.runtimeErrors += 1
-    this.#errors.set(observation.key, record)
-  }
-
-  // The flag adds a few bytes to a record already kept; they are counted, and nothing is dropped for them.
-  #revoke(key: string): void {
-    const record = this.#errors.get(key)
-    if (record === undefined || record.handledLater === true) return
-    record.handledLater = true
-    this.#console.runtimeErrors -= 1
-    this.#console.handledLater += 1
-    const added = Buffer.byteLength(',"handledLater":true')
-    this.#budget.consoleBytes += added
-    this.#console.bytes += added
   }
 
   #admitConsole(record: ConsoleRecord | RuntimeErrorRecord): boolean {
@@ -407,16 +381,6 @@ export class SessionCapture implements DiagnosticSink {
     if (hop === undefined || record === undefined) return
     this.#addLifecycle(hop, record)
     this.#hops.delete(observation.key)
-    this.#budget.reservedBytes -= hop.reserve
-    hop.reserve = 0
-  }
-
-  #leave(key: string, time: number): void {
-    const hop = this.#hops.get(key)
-    if (hop === undefined) return
-    this.#addLifecycle(hop, { type: 'network.pending', ...this.#identity, requestId: hop.id, time: isoTime(time), lastState: hop.state, reason: 'out_of_scope' })
-    this.#network.outOfScope += 1
-    this.#hops.delete(key)
     this.#budget.reservedBytes -= hop.reserve
     hop.reserve = 0
   }

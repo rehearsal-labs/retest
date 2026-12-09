@@ -2,11 +2,11 @@ import type { DiagnosticRecord } from '../protocol/diagnostics.ts'
 import type { DiagnosticsPart, DiagnosticsPartRecord, EvidenceRecord, EvidenceSelector, EvidenceStatus } from '../protocol/evaluation.ts'
 import type { RunStore } from '../store/run-store.ts'
 import type { JudgedEvidence } from './contract.ts'
-import { createHash } from 'node:crypto'
 import { mapRecordText } from '../diagnostics/artifact.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { attemptStem, slug } from '../protocol/run-folder.ts'
+import { sha256Hex } from '../shared/sha256.ts'
 
 /**
  * What an attempt's capture of one app has kept so far: its session, each part's capture state with why when it is
@@ -65,7 +65,7 @@ export function gatherDiagnostics(options: DiagnosticsOptions): GatheredDiagnost
   const snapshot = view?.snapshot(app)
   if (snapshot !== undefined && (snapshot.sessionId !== formatSessionId(options.attemptId, app) || snapshot.records.some((each) => each.testId !== options.testId || each.attemptId !== options.attemptId || each.app !== app || each.sessionId !== snapshot.sessionId))) {
     const reason = 'The diagnostics belong to another test, attempt, app or session, so Retest did not save or send them.'
-    return { ok: false, problem: { kind: 'refused', reason, record: record(options, { states: {}, label: `${selector.include.join(' and ')} records of ${app}`, status: 'unavailable', reason, sent: [], omitted: 0, sha256: hash(''), bytes: 0, path: undefined }) } }
+    return { ok: false, problem: { kind: 'refused', reason, record: record(options, { states: {}, label: `${selector.include.join(' and ')} records of ${app}`, status: 'unavailable', reason, sent: [], omitted: 0, sha256: sha256Hex(''), bytes: 0, path: undefined }) } }
   }
   const states: PartStates = {}
   for (const part of selector.include) states[part] = partState(snapshot, part, options.redact)
@@ -73,7 +73,7 @@ export function gatherDiagnostics(options: DiagnosticsOptions): GatheredDiagnost
   const usable = selector.include.filter((part) => isUsable(states[part]))
   if (usable.length === 0) {
     const reason = `The ${label} are not available, so the check has none to judge: ${selector.include.map((part) => `${part} ${describeState(states[part])}`).join('; ')}.`
-    return { ok: false, problem: { kind: 'missing', reason, record: record(options, { states, label, status: 'unavailable', reason, sent: [], omitted: 0, sha256: hash(''), bytes: 0, path: undefined }) } }
+    return { ok: false, problem: { kind: 'missing', reason, record: record(options, { states, label, status: 'unavailable', reason, sent: [], omitted: 0, sha256: sha256Hex(''), bytes: 0, path: undefined }) } }
   }
   const chosen = (snapshot?.records ?? []).filter((each) => usable.includes(partOf(each)))
   const kept = chosen.slice(Math.max(0, chosen.length - options.maxRecords))
@@ -92,13 +92,13 @@ export function gatherDiagnostics(options: DiagnosticsOptions): GatheredDiagnost
     options.store.writeJsonArtifact(path, text)
   } catch (error) {
     const refusal = `Retest could not save the ${label}, so it did not send them: ${options.redact(errorMessage(error))}`
-    return { ok: false, problem: { kind: 'refused', reason: refusal, record: record(options, { states, label, status: 'unavailable', reason: refusal, sent: [], omitted, sha256: hash(''), bytes: 0, path: undefined }) } }
+    return { ok: false, problem: { kind: 'refused', reason: refusal, record: record(options, { states, label, status: 'unavailable', reason: refusal, sent: [], omitted, sha256: sha256Hex(''), bytes: 0, path: undefined }) } }
   }
   const sent = kept.map((each) => ('id' in each ? each.id : each.requestId))
   const status: EvidenceStatus = complete ? 'complete' : 'partial'
   const held: HeldDiagnostics = {
     judged: Object.freeze({ id, kind: 'text', text, label }),
-    record: record(options, { states, label, status, reason, sent: [...new Set(sent)], omitted, sha256: hash(text), bytes: Buffer.byteLength(text), path }),
+    record: record(options, { states, label, status, reason, sent: [...new Set(sent)], omitted, sha256: sha256Hex(text), bytes: Buffer.byteLength(text), path }),
   }
   return { ok: true, value: held }
 }
@@ -180,6 +180,3 @@ function withoutIdentity(record: DiagnosticRecord): SentRecord {
   return rest
 }
 
-function hash(text: string): string {
-  return createHash('sha256').update(text).digest('hex')
-}
