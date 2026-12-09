@@ -71,7 +71,7 @@ function describeSent(match: SentMatch, counted = true): string {
 function sentMismatch(match: SentMatch, negated: boolean, look: SentLook, who: string): string {
   const matched = matchingRequests(match, look)
   const lines = (requests: readonly SentRequest[]): string => requests.slice(0, 3).map((request) => `\n  ${describeRequest(request, match, look.baseUrl)}`).join('')
-  if (negated || matched.length > 0) return `${matched.length} ${matched.length === 1 ? 'request' : 'requests'} matched ${describeSent(match, false)}, expected ${negated ? 'none' : match.times}.${lines(matched)}`
+  if (negated || matched.length > 0) return `${matched.length} ${matched.length === 1 ? 'request' : 'requests'} matched ${describeSent(match, false)}, expected ${!negated ? match.times : match.times === undefined ? 'none' : `any count but ${match.times}`}.${lines(matched)}`
   const ranked = (look.requests ?? []).map((request) => ({ request, unmet: unmetParts(match, request, look.baseUrl).length, near: sharedStart(request.url, match.url) }))
   const closest = ranked.sort((first, second) => first.unmet - second.unmet || second.near - first.near).map(({ request }) => request)
   return `No request matched ${describeSent(match)}.${closest.length === 0 ? ` ${who.replace(/^t/, 'T')} sent no request.` : `\nThe closest ${who} sent:${lines(closest)}`}`
