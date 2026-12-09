@@ -74,7 +74,7 @@ export type FrameSequenceRequest = {
 type BuildIdentity = { revision?: string; dirty?: boolean; target: string; profile: string }
 
 /**
- * What the encoder can do. `probing`: the process is still asking it. `ready`: recordings will use `codec` in
+ * What the encoder can do. `probing`: Retest is still asking it. `ready`: recordings will use `codec` in
  * `container` through `encoder`. `unavailable`: it runs but lacks a complete route. `failed`: it could not be asked,
  * did not answer as ffmpeg, or was not safe to use.
  */
@@ -88,13 +88,11 @@ export type EncoderProbe =
 export type Hello = { type: 'hello'; protocol: number; version: string; build: BuildIdentity; ffmpeg: string; encoder: EncoderProbe }
 
 /**
- * A recording began. The video is claimed at `path` only when the recording ends `ok`. Interrupted finalization
- * names the possible partial and any uncertain publication in its message. On a filesystem without hard links the
- * finished video is copied to `path` with `.copying` added and renamed into place, so a process killed during the
- * copy leaves that file, never a partial video at `path`. If exclusive rename is unavailable, publication uses
- * link-then-unlink; a filesystem supporting neither operation is refused with the partial named. `encoderPid` is the encoder's process id.
- * `route` is `encoded` when JPEG frames reach the encoder undecoded, `decoded` when every frame is
- * decoded to raw pixels first. `framesPath` is where the kept frames are, when they are kept.
+ * A recording began. The video is claimed at `path` only when the recording ends `ok`. On a filesystem without hard
+ * links the finished video is copied to `path` with `.copying` added and renamed into place, so a process killed
+ * during the copy leaves that file, never a partial video at `path`. `encoderPid` is the encoder's process id.
+ * `route` is `encoded` when JPEG frames reach the encoder undecoded, `decoded` when every frame is decoded to raw
+ * pixels first. `framesPath` is where the kept frames are, when they are kept.
  */
 export type Started = {
   recordingId: string
@@ -172,7 +170,7 @@ export type EvidenceReason =
 
 /**
  * The recording's evidence, apart from what the test observed. `complete`: a video holds every frame that reached
- * the process. `partial`: a video exists and `reasons` names what it lacks. `unavailable`: there is no video, and
+ * the recording. `partial`: a video exists and `reasons` names what it lacks. `unavailable`: there is no video, and
  * `reasons` names why. Superseded frames are not a loss: the frame rate shows one frame per tick.
  */
 type RecordingEvidence = { status: 'complete' | 'partial' | 'unavailable'; reasons: EvidenceReason[] }
@@ -210,7 +208,7 @@ export type Ended = {
  * A frame of a frame sequence, as kept, fitted to the request; `bytes` are its image in `format`. `fate` is `pending`
  * while a running recording has not yet placed the frame: it is on screen until the next frame says for how long.
  * It is `unprocessed` when the recording ended before the frame was written to the encoder, as when the encoder
- * failed or the process shut down: the frame was captured and kept, and is in no video.
+ * failed or the recorder closed: the frame was captured and kept, and is in no video.
  */
 export type SequenceFrame = {
   frameId: string
@@ -229,11 +227,11 @@ export type SequenceFrame = {
 
 /**
  * A stretch of the interval with no kept frame, at least the request's `minGapUs` long, or the whole interval when
- * nothing in it was kept. `lost` counts frames that reached the process inside it but are not kept, by what became
- * of them: `queued` ones never reached the encoder thread, still waiting in a running recording or left waiting
+ * nothing in it was kept. `lost` counts frames that reached the recording inside it but are not kept, by what became
+ * of them: `queued` ones never reached the encoder, still waiting in a running recording or left waiting
  * when it ended; `notStored` ones were taken but not kept, the kept frames being full or failed. `captureGaps` are
  * the reasons the client gave for capture gaps that overlap it. A stretch with nothing lost and no capture gap
- * means no listed frame reached the process: it never means nothing appeared on the screen. Frames lost between
+ * means no listed frame reached the recording: it never means nothing appeared on the screen. Frames lost between
  * kept frames closer together than `minGapUs` are in no stretch; `inInterval` less `available` counts every frame
  * of the interval that is not kept. A recording lists at most 200 000 frames; later ones are in no count here, and
  * the sequence's `message` says from when.
@@ -247,13 +245,13 @@ export type FrameStretch = {
 
 /**
  * Why a frame sequence came back without frames. `not_kept`: the recording kept no frames. `released`: its kept
- * frames were removed. `busy`: the process had as many images to make as it queues. `stopped`: the process shut
- * down first. `store_failed`: the kept frames could not be read.
+ * frames were removed. `busy`: the recorder had as many images to make as it queues. `stopped`: the recorder closed
+ * first. `store_failed`: the kept frames could not be read.
  */
 export type FrameSequenceStatus = 'ok' | 'not_kept' | 'released' | 'busy' | 'stopped' | 'store_failed'
 
 /**
- * A frame sequence's outcome. `inInterval` counts every listed frame that reached the process with a capture time in
+ * A frame sequence's outcome. `inInterval` counts every listed frame that reached the recording with a capture time in
  * the interval, whatever became of it; `available` how many of them are kept. `message`, on an `ok` sequence, says
  * why it may lack frames the interval held: kept frames that could not be read back, kept frames that stopped being
  * stored, or frames past the most a recording lists. `omitted` counts kept frames left out
@@ -278,8 +276,7 @@ export type FrameSequence = {
 
 /**
  * A recording's kept frames were removed: at the client's request, or as `limit` because more ended recordings
- * kept frames than the process allows, oldest first. A shutdown removes them all without this message; its `bye`
- * says so.
+ * kept frames than the recorder allows, oldest first. A close removes them all without this message.
  */
 export type Released = { type: 'released'; recordingId: string; reason: 'requested' | 'limit'; removed: string[] }
 

@@ -189,7 +189,7 @@ describe('retest mcp', () => {
   })
 })
 
-describe('the same answer through both doors', () => {
+describe('the same answer through `retest session` and `retest mcp`', () => {
   type Case = { readonly name: string; readonly command: readonly string[]; readonly tool: string; readonly args: Readonly<Record<string, unknown>>; readonly call: SessionCall; readonly answer: ClientAnswer }
 
   const threeMinutesAgo = (): string => new Date(Date.now() - 180_000).toISOString()

@@ -1,5 +1,5 @@
 // A Matroska stream of JPEG frames, the input Playwright's own recorder gives its ffmpeg, written here so each frame
-// carries the time of the tick Retest placed it on (probe A3, design point 4). One video track of MJPEG, time stamps in
+// carries the time of the tick Retest placed it on. One video track of MJPEG, time stamps in
 // milliseconds, a segment of unknown size so the stream can be written as frames come; each frame is one cluster at
 // its own time, holding one key frame.
 

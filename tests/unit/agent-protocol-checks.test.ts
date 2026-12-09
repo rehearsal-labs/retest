@@ -150,12 +150,12 @@ describe('required check identity', () => {
   })
 })
 
-// C-111 in an agent session, on the fake browser: a session gives a file input files and the picker a click opens its
+// In an agent session, on the fake browser: a session gives a file input files and the picker a click opens its
 // files, each file by its absolute path, and drags one element to another, through the commands a test sends. A file
 // given by its content is refused by name, so no bytes cross a session's calls. Closing the page and a screenshot
 // comparison are refused by name as the action is read. tests/integration/agent-sessions.test.ts proves the same on a
 // real browser.
-describe("an agent session's files and drags (C-111)", () => {
+describe("an agent session's files and drags", () => {
   async function openSession(t: TestContext): Promise<{ session: AgentSession; page: AgentFakePage }> {
     const { launch, browsers } = agentFakeLauncher()
     const host = withStandInBrowsers(new AgentHost({
@@ -273,10 +273,10 @@ describe("an agent session's files and drags (C-111)", () => {
   })
 })
 
-// The session library's extras that stay out of 0.6.0 (C-109, C-115, C-117, C-118, C-119): each is refused where an
-// agent meets it, by name, in the words of the other left-out refusals, and a name that is nobody's still meets
-// "unknown key" or "unknown option". Nothing refused reaches a browser.
-describe('the session extras that stay out of 0.6.0', () => {
+// The session library's extras an agent session does not take: each is refused where an agent meets it, by name, in the
+// words of the other left-out refusals, and a name that is nobody's still meets "unknown key" or "unknown option".
+// Nothing refused reaches a browser.
+describe('the session extras an agent session does not take', () => {
   const sandbox = 'it can turn off the sandbox or the popup blocker, or open a debugging port'
   const targets: ReadonlyMap<string, AgentTarget> = new Map([['chrome', { engine: 'chromium', executablePath: '/fake/chrome' }]])
 
@@ -315,7 +315,7 @@ describe('the session extras that stay out of 0.6.0', () => {
     return failure
   }
 
-  test("C-109: a session host's launch options are refused by name, on the host and on a target, and a target's own key is sent to the target", () => {
+  test("a session host's launch options are refused by name, on the host and on a target, and a target's own key is sent to the target", () => {
     const base = hostOptions()
     const asked = (extra: Record<string, unknown>): string | undefined => hostOptionsProblem({ ...base, ...extra })?.message
     assert.equal(asked({ slowMo: 50 }), 'The agent host: slowMo: slowMo is not in Retest.')
@@ -337,7 +337,7 @@ describe('the session extras that stay out of 0.6.0', () => {
     )
   })
 
-  test("C-115: a proxy or emulation on a session's open request is refused by name, and nothing is launched", async (t) => {
+  test("a proxy or emulation on a session's open request is refused by name, and nothing is launched", async (t) => {
     const emulation = 'emulation for an agent session is not in Retest. A session opens on the viewport its request names'
     assert.equal(openProblem(request({ proxy: { server: 'http://proxy.test:3128' } }), targets)?.message, 'The open request: proxy: a proxy for an agent session is not in Retest.')
     for (const key of ['isMobile', 'hasTouch', 'deviceScaleFactor', 'userAgent', 'locale', 'timezoneId', 'colorScheme']) {
@@ -354,7 +354,7 @@ describe('the session extras that stay out of 0.6.0', () => {
     assert.equal(browsers.length, 0)
   })
 
-  test("C-117: frame()'s formats are refused by name and no frame is taken; a name that is nobody's is unknown", async (t) => {
+  test("frame()'s formats are refused by name and no frame is taken; a name that is nobody's is unknown", async (t) => {
     const { session, page } = await openSession(t)
     let shots = 0
     const shoot = page.screenshot.bind(page)
@@ -376,7 +376,7 @@ describe('the session extras that stay out of 0.6.0', () => {
     assert.equal(shots, 1)
   })
 
-  test("C-118: acceptDownloads on a session's open request is refused by name", () => {
+  test("acceptDownloads on a session's open request is refused by name", () => {
     assert.equal(openProblem(request({ acceptDownloads: true }), targets)?.message, 'The open request: acceptDownloads: a download folder for an agent session is not in Retest. A test catches a download with page.download().')
   })
 })

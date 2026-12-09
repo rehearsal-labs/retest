@@ -41,7 +41,7 @@ import { chooseTarget, hostTargets } from './targets.ts'
 import { tryLine } from './try-line.ts'
 import { refusal, startVariable } from './wire.ts'
 
-// The session holder: one agent host, held by one long-lived process for one project, and the calls a door makes on
+// The session holder: one agent host, held by one long-lived process for one project, and the calls a client makes on
 // it. It reads the project's config once, at its first open or run, the way `retest run` reads it, and keeps it for
 // its life. Each open gives a session of that host a short id; a session runs one call at a time. A run runs one test
 // through the runner, and the page of a test that failed becomes a session too, a kept screen, until it is closed. A
@@ -170,7 +170,7 @@ type Bound = {
 }
 type Binding = { readonly ok: true; readonly bound: Bound } | { readonly ok: false; readonly failure: Failure }
 
-// A session the holder keeps, as a call finds it: one a door opened, or a screen a run kept.
+// A session the holder keeps, as a call finds it: one a client opened, or a screen a run kept.
 type Entry = { readonly kind: 'opened'; readonly held: HeldSession } | { readonly kind: 'kept'; readonly screen: KeptScreen }
 
 // What a kept screen holds that is the holder's own: its timers and how it stops hearing of a lost browser.
@@ -681,7 +681,7 @@ export class SessionHolder {
     const { page } = screen
     const hiding = this.#keptHiding(page)
     if (call.call === 'try') return tryLine({ session: screen.id, on: page, redactor: hiding }, call.args, signal)
-    // The run's own config named the attribute its test ids were read from, which the held page carries (C-004).
+    // The run's own config named the attribute its test ids were read from, which the held page carries.
     const attribute = page.testIdAttribute === undefined ? {} : { testIdAttribute: page.testIdAttribute }
     const look: LookScreen = { id: screen.id, app: screen.app, page: page.page, redactor: hiding, readWithinMs: page.timeouts.action, watch: screen.watch, kept: screen.from, looked: screen.looked, ...attribute }
     const answer = await lookAt(look, call.args, signal)
@@ -701,7 +701,7 @@ export class SessionHolder {
         const on: LinePage = { page: held.session.page, app: held.app, timeouts: bound.timeouts, apps: { kind: 'config', config: bound.loaded, secrets: held.lineSecrets }, openedAt: held.openedAt, redactor: held.redactor, matched: held.matched }
         return await tryLine({ session: held.id, on, redactor: held.redactor }, call.args, signal)
       }
-      // The project's config, which the holder read, names the attribute a test id is read from (C-004); a line reads it
+      // The project's config, which the holder read, names the attribute a test id is read from; a line reads it
       // from the same config through `apps`.
       const attribute = bound.loaded.testIdAttribute === undefined ? {} : { testIdAttribute: bound.loaded.testIdAttribute }
       const look: LookScreen = { id: held.id, app: held.app, page: held.session.page, redactor: held.redactor, readWithinMs: bound.timeouts.action, watch: held.watch, looked: held.looked, ...attribute }
@@ -767,7 +767,7 @@ export class SessionHolder {
       const [first] = targets.problems.values()
       return { ok: false, failure: first ?? refusal('unsupported', 'The config has no browser target, and a session through the session holder runs in a browser.', 'no-web-target') }
     }
-    // The sessions a door opens and the runs the holder makes draw on one budget, so a kept screen counts as one.
+    // The sessions a client opens and the runs the holder makes draw on one budget, so a kept screen counts as one.
     const budget = new SessionBudget({ perOwner: holderSessionLimit, host: holderSessionLimit })
     let host: AgentHost
     try {

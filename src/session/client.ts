@@ -18,13 +18,13 @@ import { endingHolder, isAlive, readLastHolder } from './holder-files.ts'
 import { checkPlace, configOf, currentAddress, holderPlace } from './place.ts'
 import { endAnswerSchema, refusal, refusedAs, startingCalls, startVariable } from './wire.ts'
 
-// What a door uses to reach its project's session holder: one call, one answer. A call that needs a holder starts one
-// when none answers, and says what became of the one before; any other call answers from the holder's files. A run
-// always gets a holder of its own: the client ends the project's holder, which closes what it held, and starts a new
-// one with its own environment, so the run types the secrets of the command that asked for it. The client holds
-// nothing between calls, and the only process it leaves running is the holder it started, which ends on its own. A
-// client that started the holder keeps its start mark, so its later calls type the secrets of its environment, which
-// is the holder's.
+// What `retest session` and `retest mcp` use to reach their project's session holder: one call, one answer. A call that
+// needs a holder starts one when none answers, and says what became of the one before; any other call answers from the
+// holder's files. A run always gets a holder of its own: the client ends the project's holder, which closes what it
+// held, and starts a new one with its own environment, so the run types the secrets of the command that asked for it.
+// The client holds nothing between calls, and the only process it leaves running is the holder it started, which ends
+// on its own. A client that started the holder keeps its start mark, so its later calls type the secrets of its
+// environment, which is the holder's.
 
 /** How to start a holder: its project's place, the start mark to give it, and the environment it runs with. */
 type HolderStart = { readonly place: HolderPlace; readonly token: string; readonly env: Readonly<Record<string, string | undefined>> }
@@ -86,7 +86,7 @@ const probeAnswerMs = 1000
 const holderEntry = fileURLToPath(new URL(`./holder-main${extname(fileURLToPath(import.meta.url))}`, import.meta.url))
 
 /**
- * A door's way to its project's session holder.
+ * A caller's way to its project's session holder.
  *
  * @example const answer = await new SessionClient({ config, env: process.env }).call({ call: 'list', args: {} })
  */

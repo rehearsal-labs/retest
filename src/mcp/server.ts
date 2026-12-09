@@ -119,7 +119,7 @@ export class McpServer {
     this.#ended.resolve()
   }
 
-  // Closes each session this server opened, within `closeOnEndWithinMs` in all. One closed meanwhile by another door
+  // Closes each session this server opened, within `closeOnEndWithinMs` in all. One closed meanwhile by another client
   // answers that it ended, which is nothing to do.
   async #closeOpened(): Promise<void> {
     const caller = this.#caller
@@ -263,8 +263,8 @@ export class McpServer {
     this.#pending.add(work)
   }
 
-  // One call through the session client, and the text both doors read for its answer. Undefined when the request was
-  // cancelled first: the call is stopped in the holder, and nobody is told.
+  // One call through the session client, and the text `retest session` prints for its answer too. Undefined when the
+  // request was cancelled first: the call is stopped in the holder, and nobody is told.
   async #answer(call: SessionCall, signal: AbortSignal): Promise<AnswerText | undefined> {
     this.#caller ??= this.#options.connect()
     const caller = await this.#caller

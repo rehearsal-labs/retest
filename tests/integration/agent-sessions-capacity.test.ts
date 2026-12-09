@@ -95,7 +95,7 @@ function clicks(site: { posts(path: string): number }): Record<string, number> {
   return Object.fromEntries(['save', 'cancel', 'archive', 'delete-1', 'delete-2'].map((name) => [name, site.posts(`/clicked/${name}`)]))
 }
 
-// The mode a page's frames come in: the route lane B5 chose for the engine and the system.
+// The mode a page's frames come in: the route chosen for the engine and the system.
 function captureMode(): CaptureMode {
   return frameRoute(engineName())
 }
@@ -314,7 +314,7 @@ test('agent sessions: state isolation, pinned references, recipes, frames and ch
     assert.deepEqual(typed.result.failure.details, { refused: 'moved', inputSent: false }, typed.result.failure.message)
   })
 
-  await t.test('C-024 and C-025: a session clicks twice fast and at a point', async (sub) => {
+  await t.test('a session clicks twice fast and at a point', async (sub) => {
     const site = await servePages(sub, { '/pointer': pointer })
     const session = await openSession(sub, { app: 'web', purpose: 'discovery', baseUrl: site.url })
     assertActed(await session.act({ kind: 'goto', url: '/pointer' }), 'opened the page')
@@ -324,7 +324,7 @@ test('agent sessions: state isolation, pinned references, recipes, frames and ch
     await waitForText(session, { by: 'testId', value: 'said' }, 'at 30,20')
   })
 
-  await t.test('C-111: a session gives an input files by path, gives the picker a click opens its files, and drags, or is refused by name where its driver has none', async (sub) => {
+  await t.test('a session gives an input files by path, gives the picker a click opens its files, and drags, or is refused by name where its driver has none', async (sub) => {
     const site = await servePages(sub, { '/files': files })
     const folder = mkdtempSync(join(tmpdir(), 'retest-agent-files-'))
     sub.after(() => rmSync(folder, { recursive: true, force: true }))
@@ -364,7 +364,7 @@ test('agent sessions: state isolation, pinned references, recipes, frames and ch
     for (const answer of [given, chosen, dragged]) assert.equal(JSON.stringify(answer).includes('files-canary-6613'), false, "no answer holds the file's bytes")
   })
 
-  await t.test('C-111: a session refuses by name to close its page, to compare a screenshot, and to use an inbox value', async (sub) => {
+  await t.test('a session refuses by name to close its page, to compare a screenshot, and to use an inbox value', async (sub) => {
     const site = await servePages(sub, { '/files': files })
     const session = await openSession(sub, { app: 'web', purpose: 'discovery', baseUrl: site.url })
     assertActed(await session.act({ kind: 'goto', url: '/files' }), 'opened the page')

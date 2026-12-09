@@ -68,7 +68,7 @@ type Placing = Locating | { readonly locator?: undefined; readonly ref?: undefin
  * An action an agent sends: the commands a test's page takes, each with a durable `locator` or a look's `ref` where it
  * acts on an element. `fill` types text, or a secret the host holds, by name. Looks are `observe` and `observePage`.
  * `setInputFiles` gives a file input files, and `chooseFiles` clicks the element and gives the file picker that click
- * opens its files, each file by its absolute path (C-111, src/agent/files.ts). `dragTo` drags the element to `target`,
+ * opens its files, each file by its absolute path (src/agent/files.ts). `dragTo` drags the element to `target`,
  * a locator or a look's reference.
  */
 export type AgentCommand =
@@ -221,14 +221,14 @@ const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack'
 // The actions that may name an element, and so may take a reference in place of a locator.
 const elementKinds: ReadonlySet<string> = new Set(['fill', 'click', 'hover', 'press', 'select', 'check', 'uncheck', 'scroll', 'setInputFiles', 'chooseFiles', 'dragTo'])
 
-// What a test's page takes that an agent session does not, each refused by its name (C-111): closing the page, a
+// What a test's page takes that an agent session does not, each refused by its name: closing the page, a
 // screenshot comparison, and a value from an inbox, which `#browserCommand` refuses as it reads a fill or a goto.
 const refusedKinds: Readonly<Record<string, string>> = {
   close: 'An agent session does not close its page: the page stays open for its lease. End the session with end().',
   observeScreenshot: "An agent session does not compare screenshots: a comparison is a test's check, which keeps its baseline. Take a picture of the page with frame().",
 }
 
-// What a page that opened a file picker nobody waited for is told an agent session can do instead (C-111).
+// What a page that opened a file picker nobody waited for is told an agent session can do instead.
 const pickerAdvice = 'Give it files with { kind: "chooseFiles", locator, files }, which clicks and waits for the picker the click opens.'
 
 // Stands in for a reference while the rest of a command is read against the page command schema.
@@ -365,7 +365,7 @@ export class AgentSession {
 
   /**
    * The session's live page, for the session holder, which runs a line of test code on it through the runner's own
-   * `runLine` and reads it for the door's look. Reading it sends nothing and renews no lease; the holder keeps the
+   * `runLine` and reads it for the holder's look. Reading it sends nothing and renews no lease; the holder keeps the
    * session to one call at a time and renews it around each.
    */
   get page(): OwnedPage {
@@ -437,7 +437,7 @@ export class AgentSession {
         pageCommand = { ...pageCommand, target: target.locator }
       }
       const locators = commandLocators(pageCommand)
-      // A click twice fast or at a point (C-024, C-025), a drag and files (C-111) each need their driver's capability,
+      // A click twice fast or at a point, a drag and files each need their driver's capability,
       // refused by name without it, as a test's are: never a single click at the centre in its place.
       const picker = read.chosen === undefined ? undefined : (inputFilesProblem(read.chosen.files, 'chooseFiles') ?? undeclared(this.#page.capabilities, ['filePicker']))
       const problem = commandProblem(pageCommand) ?? this.#newerFinderProblem(locators) ?? undeclared(this.#page.capabilities, commandCapabilities(pageCommand)) ?? picker
@@ -460,7 +460,7 @@ export class AgentSession {
     })
   }
 
-  // C-111: a click that opens a file picker, armed for before the click, as a test's page.fileChooser() arms, and the
+  // A click that opens a file picker, armed for before the click, as a test's page.fileChooser() arms, and the
   // picker given the files by the same command a test's chooser.setFiles() sends. The click goes as any click does,
   // pinned when a reference named its element. A click that opens no picker in time gives no files and says so.
   async #chooseFiles(step: { readonly click: PageCommand; readonly pin: string | undefined; readonly chosen: ChosenFiles; readonly deadline: Deadline; readonly signal: AbortSignal }): Promise<AgentAction> {
@@ -573,7 +573,7 @@ export class AgentSession {
   }
 
   /**
-   * The driver's own live frame source of this page, for the media process: frames as the driver encoded them, each
+   * The driver's own live frame source of this page, for the recorder: frames as the driver encoded them, each
    * with this session's identity. Refused by name on a driver that gives none. The session stops it as it ends. Each
    * frame after a secret went into a field of the page that shows its text is dropped, never handed on.
    */
@@ -735,7 +735,7 @@ export class AgentSession {
     if (command.kind === 'swipe' || command.kind === 'nativeKeyboard' || command.kind === 'nativeAlert' || command.kind === 'tap' || command.kind === 'observe' || command.kind === 'observePage') {
       return { ok: false, failure: failure('unsupported', `An agent session does not send ${describeCommand(command)}.`) }
     }
-    // C-111: a session's files are absolute paths, each checked as a test's are, and never bytes (src/agent/files.ts).
+    // A session's files are absolute paths, each checked as a test's are, and never bytes (src/agent/files.ts).
     if (command.kind === 'setInputFiles' || command.kind === 'setChooserFiles') {
       const given = sessionFilePaths(command.files, command.kind === 'setInputFiles' ? 'setInputFiles' : 'chooseFiles')
       return given.ok ? { ok: true, command: { ...command, paths: given.paths, mimeTypes: given.paths.map(() => null) } } : given
@@ -969,7 +969,7 @@ export type ChosenFiles = { readonly files: readonly InputFileRecord[]; readonly
  */
 export type ReadAction = { ok: true; command: PageCommand; ref?: ElementRef; targetRef?: ElementRef; chosen?: ChosenFiles } | { ok: false; failure: Failure }
 
-// An agent's files and a drag's target, as the page command schema reads them (C-111): files by absolute path become a
+// An agent's files and a drag's target, as the page command schema reads them: files by absolute path become a
 // test's file records, `chooseFiles` becomes the click that opens the picker, and a drag's target named by a reference
 // stands in as a placeholder until the session resolves it.
 function shapedAction(kind: string, rest: Record<string, unknown>): { ok: true; body: Record<string, unknown>; targetRef?: ElementRef; chosen?: ChosenFiles } | { ok: false; failure: Failure } {

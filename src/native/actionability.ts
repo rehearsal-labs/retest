@@ -470,7 +470,7 @@ function unreadyFailure(last: Unready, subject: ActionSubject, needs: ActionNeed
   const details = { check: last.check, waitedMs }
   // R8: an alert nobody waited for stops the input. R7: something over the element, the software keyboard or another
   // window, stops it, which Retest refuses itself. Each in the rule's form. An element not yet visible, enabled
-  // or still is waited for as any driver waits, and reading the app's tree is neither, so those name no rule (D151).
+  // or still is waited for as any driver waits, and reading the app's tree is neither, so those name no rule.
   if (last.check === 'alert') return ruleRefusal('R8', { class: 'not_actionable', happened, todo: reachAdvice[last.check], details })
   if (last.check === 'hittable' || last.check === 'keyboard' || last.check === 'front') return ruleRefusal('R7', { class: 'not_actionable', happened, todo: reachAdvice[last.check], details })
   return { class: 'not_actionable', message: happened, details }

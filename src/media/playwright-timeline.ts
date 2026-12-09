@@ -1,12 +1,11 @@
 // Places timestamped frames on a constant-rate video, for the
-// recorder that runs in Retest's own process over Playwright's ffmpeg (decision D37 of the round). Frames arrive
+// recorder that runs in Retest's own process over Playwright's ffmpeg. Frames arrive
 // whenever the page could be read, never on a fixed beat, while a video shows one frame per tick. Each frame stays on
 // screen from its own moment until the next frame's, so the video keeps the timing of the capture. Time zero is the
 // first frame's timestamp; a frame's moment is its timestamp rounded to the nearest tick. A pause longer than the
 // maximum gap is shortened to it, so one long wait, or a frame stamped on another clock, cannot make the video hold one
 // frame for hours; every shortening is reported, so video time still maps back to the run's clock. Placing stays here
-// and never in ffmpeg: probe A3 measured that ffmpeg placing frames by their arrival puts 40 to 60 percent of video
-// frames one tick off.
+// and never in ffmpeg: ffmpeg placing frames by their arrival puts 40 to 60 percent of video frames one tick off.
 
 /**
  * Where a new frame goes. `first` starts the video. `supersedes`: it falls on the same tick as the frame on screen and

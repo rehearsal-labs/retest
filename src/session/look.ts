@@ -4,7 +4,7 @@ import type { Failure } from '../protocol/failures.ts'
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { Redactor } from '../runner/redactor.ts'
 
-/** What a door hides a screen's text with: every value its holder knows, what a run kept learned among them. */
+/** What a look hides a screen's text with: every value its holder knows, what a run kept learned among them. */
 export type Hiding = Pick<Redactor, 'redact' | 'redactFailure'>
 import type { ScreenWatch, WatchedRecords } from './screen-watch.ts'
 import type { CallAnswer, KeptFrom, LookAnswer, LookArgs, LookTree, TreeLine } from './wire.ts'
@@ -16,7 +16,7 @@ import { recordCut } from '../runner/redactor.ts'
 import { cut } from './answer-text.ts'
 import { refusal } from './wire.ts'
 
-// The look: one read of a session's open screen, for the door. The page's address and title, the page as a short
+// The look: one read of a session's open screen. The page's address and title, the page as a short
 // tree of roles and names when its driver can give one, the dialogs Retest answered and the page's console errors and
 // failed requests since the last look. It sends no input. The tree is the Playwright driver's (`readTree` in
 // src/driver/playwright/tree.ts); a page whose driver reads none, as a stand-in browser of Retest's own tests, gets
@@ -43,7 +43,7 @@ export type LookScreen = {
   readonly watch: ScreenWatch
   readonly kept?: KeptFrom
   readonly looked: boolean
-  /** The attribute a part named by its test id reads: the config's, when it names one other than data-testid (C-004). */
+  /** The attribute a part named by its test id reads: the config's, when it names one other than data-testid. */
   readonly testIdAttribute?: string
 }
 
@@ -66,7 +66,7 @@ function hasTree(page: OwnedPage): page is TreePage {
 export async function lookAt(screen: LookScreen, args: LookArgs, signal: AbortSignal | undefined): Promise<CallAnswer> {
   const part = args.in === undefined ? undefined : readPart(args.in)
   if (part !== undefined && !part.ok) return { ok: false, failure: screen.redactor.redactFailure(part.failure) }
-  // C-004: a part named by its test id reads the attribute the screen's config names, as the screen's lines do.
+  // A part named by its test id reads the attribute the screen's config names, as the screen's lines do.
   const within = part === undefined || screen.testIdAttribute === undefined ? part?.recipe : withTestIdAttribute(part.recipe, screen.testIdAttribute)
   const redact = (text: string): string => printable(screen.redactor.redact(text))
   const read = await screen.page.execute({ kind: 'observePage' }, screen.readWithinMs, signal)

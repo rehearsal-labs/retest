@@ -8,7 +8,7 @@ import { failure, failureSchema } from '../protocol/failures.ts'
 import { describeValue, isPlainObject, parse, s } from '../protocol/schema.ts'
 import { shortTraceSchema, traceScreenSchema } from '../reporters/trace.ts'
 
-// The session wire: what a door and the session holder say to each other. One call is one connection, one JSON line
+// The session wire: what a client and the session holder say to each other. One call is one connection, one JSON line
 // each way, with the wire's name and version in both. README.md beside this file is the written contract; the command
 // line and the MCP server both speak it through `client.ts`.
 
@@ -142,7 +142,6 @@ export type OpenAnswer = { session: SessionFacts; withheld: string[]; holder: Ho
 /** A session a close ended, and how it ended. */
 type ClosedSession = { id: string; ending: EndingKind }
 
-/** `close`'s answer: the session and how it ended, what went wrong closing it, and whether the holder now ends. */
 /**
  * `close`'s answer: the session it closed; or, when no session was open and a run was going, the run it stopped, whose
  * result is written and whose screen is not kept.
@@ -174,7 +173,7 @@ export type EndAnswer = { pid: number; sessions: EndedSession[] }
 
 /**
  * One line of a look's tree: a node's role and name, how deep it sits, the value it shows and its states.
- * `valueWithheld` and `unread` were written by 0.6.0 and earlier and stay readable for older `steps.json` files.
+ * A look writes neither `valueWithheld` nor `unread` any more; a line that carries them is still read and shown.
  */
 export type TreeLine = { role: string; name: string; depth: number; value?: string; states: string[]; valueWithheld?: 'password' | 'secret'; unread?: true }
 
@@ -390,7 +389,7 @@ export type ReadRequest = { readonly ok: true; readonly request: SessionRequest 
  * Reads one line as a call of this wire: its name and version, its context and its arguments, each checked. A line that
  * is not one is answered with a refusal that says why, under the id it carried, or an empty one.
  *
- * @example readRequest('{"wire":"retest-session","version":1,"id":"c1","retest":"0.6.0","config":"/w/retest.config.ts","call":"list","args":{}}').ok // true
+ * @example readRequest('{"wire":"retest-session","version":1,"id":"c1","retest":"2.0.0","config":"/w/retest.config.ts","call":"list","args":{}}').ok // true
  */
 export function readRequest(line: string): ReadRequest {
   let value: unknown
@@ -429,7 +428,7 @@ export function readRequest(line: string): ReadRequest {
 /**
  * The line a call travels as: the call with the wire's name and version, as JSON, and a newline.
  *
- * @example writeRequest({ id: 'c1', retest: '0.6.0', config: '/w/retest.config.ts' }, { call: 'list', args: {} })
+ * @example writeRequest({ id: 'c1', retest: '2.0.0', config: '/w/retest.config.ts' }, { call: 'list', args: {} })
  */
 export function writeRequest(context: CallContext, call: SessionCall): string {
   return `${JSON.stringify({ wire: wireName, version: wireVersion, ...context, call: call.call, args: call.args })}\n`

@@ -106,7 +106,7 @@ class FakeRecording implements RecordingTarget {
   }
 }
 
-/** A media process that starts the one recording it is given, or answers as told. */
+/** A recorder that starts the one recording it is given, or answers as told. */
 class FakeMedia implements MediaRecorder {
   readonly starts: StartRecording[] = []
   readonly #answer: () => Promise<{ kind: 'started'; recording: RecordingTarget } | { kind: 'ended'; ended: Ended }>
@@ -366,7 +366,7 @@ describe('recordSource names the recording and every frame, and reports what cap
     const source = new FakeSource()
     const media = new FakeMedia(() => Promise.reject(new RangeError('the identity’s runId is empty')))
     const report = await recordSource(source, media, options(new AbortController().signal, { runId: '' }))
-    assert.deepEqual([report.status, report.reason], ['not_started', 'The media process started no recording: the identity’s runId is empty'])
+    assert.deepEqual([report.status, report.reason], ['not_started', 'Retest could not start the recording: the identity’s runId is empty'])
     assert.equal(media.starts[0]?.identity.runId, '')
     assert.equal(source.capture, undefined)
   })
@@ -448,7 +448,7 @@ describe('recordSource names the recording and every frame, and reports what cap
     assert.deepEqual(report.problems, ['The recording refused a frame: the frame id has 129 characters; the most is 128'], 'the same failure is named once')
   })
 
-  test('a look id the media process does not take is left off the frame, which is still sent', async () => {
+  test('a look id a recording does not take is left off the frame, which is still sent', async () => {
     const recording = new FakeRecording()
     const source = new FakeSource()
     const clock = new TestClock()
@@ -460,7 +460,7 @@ describe('recordSource names the recording and every frame, and reports what cap
     stop.abort()
     const report = await running
     assert.deepEqual(recording.sent.map((each) => [each.frameId, each.observationId]), [['1', undefined]])
-    assert.deepEqual(report.problems, ['A frame named a look id the media process does not take, so it was sent without one.'])
+    assert.deepEqual(report.problems, ['A frame named a look id that is empty, too long or holds a control character, so it was sent without one.'])
   })
 })
 
@@ -817,7 +817,7 @@ describe('a source that cannot capture says so, and nothing pretends it recorded
     assert.notEqual(refused.ended, missing, 'the report keeps its own copy of the ending')
     const gone = await recordSource(source, new FakeMedia(() => Promise.reject(new Error('the media process has ended with code 2'))), options(new AbortController().signal))
     assert.equal(gone.status, 'not_started')
-    assert.equal(gone.reason, 'The media process started no recording: the media process has ended with code 2')
+    assert.equal(gone.reason, 'Retest could not start the recording: the media process has ended with code 2')
     assert.equal(source.capture, undefined)
   })
 })

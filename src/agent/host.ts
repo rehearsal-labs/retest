@@ -165,7 +165,7 @@ export class AgentHost {
   readonly #hidden: readonly string[]
   readonly #ownRedactor = new Redactor()
   readonly #declaredSecrets: AgentSecrets | undefined
-  // Each owner's own hiding (C-113): the values its sessions read and typed, and the host's, so a placeholder never
+  // Each owner's own hiding: the values its sessions read and typed, and the host's, so a placeholder never
   // tells one owner that a text is another owner's secret. `#allValues` hides every owner's values in what no owner
   // reads, such as the browsers' logs.
   readonly #owners = new Map<string, { readonly redactor: Redactor; readonly secrets: SecretFiller | undefined }>()
@@ -596,7 +596,7 @@ function targetProblems(name: string, target: unknown): string[] {
 }
 
 // An option an agent meets left out is named with why and what to use instead; "unknown key" is left for a name that
-// is nobody's (C-109, C-115, C-118).
+// is nobody's.
 function keyProblem(label: string, key: string, leftOut: Readonly<Record<string, LeftOut>>): string {
   const named = Object.hasOwn(leftOut, key) ? leftOut[key] : undefined
   return named === undefined ? `${label}: unknown key` : leftOutLine(label, named)

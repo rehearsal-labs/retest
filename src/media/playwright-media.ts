@@ -8,8 +8,8 @@ import { MEDIA_PROTOCOL_VERSION } from './protocol.ts'
 import { findPlaywrightFfmpeg, playwrightFfmpegFix, probeFfmpeg } from './playwright-ffmpeg.ts'
 import { PlaywrightRecording, settleWithin } from './playwright-recording.ts'
 
-// The recorder a run uses for every session it records, in Retest's own process over Playwright's own ffmpeg
-// (decision D37 of the round). It answers what the run asks of its recorder: its greeting
+// The recorder a run uses for every session it records, in Retest's own process over Playwright's own ffmpeg.
+// It answers what the run asks of its recorder: its greeting
 // and encoder probe, recordings, the kept frames of an interval, their release, what killed runs left, and its close.
 // It starts no program of its own: each recording starts one ffmpeg, which ends with it.
 

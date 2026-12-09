@@ -53,7 +53,7 @@ describe('media discovery bounds and cancellation', () => {
     }
   })
 
-  test('a run interruption cancels its in-progress discovery before a media process or capture starts', async () => {
+  test('a run interruption cancels its in-progress discovery before a recording or capture starts', async () => {
     const root = tempProject({
       'retest.config.ts': `import {chromium,defineConfig} from 'retest';export default defineConfig({apps:{web:chromium({baseUrl:'http://127.0.0.1:4173',executablePath:'/fake/chrome'})},recording:{record:true}})`,
       'tests/one.retest.ts': `import {test} from 'retest';test('one',async({page})=>{await page.goto('/')})`,

@@ -3,10 +3,10 @@ import type { RecordingRecord } from '../../src/protocol/recording.ts'
 import { availableParallelism, loadavg } from 'node:os'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 
-// A probe of a recording's frames for the capture cases (the capture question of lane E, 2 December): the frames the
-// page's frame source handed on and when, its own counts once stopped, and how long this process's event loop was held
-// meanwhile, which is how late Playwright's client could acknowledge a screencast frame. It changes nothing the source
-// or the recorder do. A red case asks it to describe what it saw, and the queue case counts the frames of its stall.
+// A probe of a recording's frames for the capture cases: the frames the page's frame source handed on and when, its own
+// counts once stopped, and how long this process's event loop was held meanwhile, which is how late Playwright's client
+// could acknowledge a screencast frame. It changes nothing the source or the recorder do. A red case asks it to
+// describe what it saw, and the queue case counts the frames of its stall.
 
 /** What a probe saw of one page's frame source. */
 export type CaptureProbe = {

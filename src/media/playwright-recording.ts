@@ -9,7 +9,7 @@ import { matroskaCluster, matroskaHeader } from './playwright-matroska.ts'
 import { fitJpeg, imageSize, recordingArguments } from './playwright-ffmpeg.ts'
 import { Timeline } from './playwright-timeline.ts'
 
-// One recording of the recorder in Retest's own process (decision D37): frames come in from a source as it captured
+// One recording of the recorder in Retest's own process: frames come in from a source as it captured
 // them, are placed on the ticks of a constant-rate video by `Timeline`, and go to Playwright's ffmpeg one frame per
 // tick in a Matroska stream, which encodes VP9 in WebM at `<output>.webm.partial` and is linked to `<output>.webm` once
 // it is whole. Each frame taken from the queue is kept as it came in `<output>.frames`, so an AI check can ask for the
