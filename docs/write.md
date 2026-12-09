@@ -257,7 +257,7 @@ test('checks layout properties', async ({ page }) => {
 - `status`: a number or a list. The check then waits for the answer.
 - `times`: the exact count. Without it, one request or more passes.
 
-The check waits and looks again, as other checks do. `.not` judges the requests sent so far and does not wait. A secret matches by its value, and every message shows it as `{{name}}`. On a miss, the message lists up to three requests closest to the one asked for. On a phone or a Mac app, the check fails as `unsupported`.
+The check waits and looks again, as other checks do. `.not` judges the requests sent so far and does not wait. A secret matches by its value, and every message shows it as `{{name}}`. The `authorization` header that `httpCredentials` sends shows as the password's `{{name}}` too. On a miss, the message lists up to three requests closest to the one asked for. On a phone or a Mac app, the check fails as `unsupported`. Checked on Chromium, Firefox and WebKit. Electron is not yet checked.
 
 ```ts runnable
 import { expect, test } from 'retest'

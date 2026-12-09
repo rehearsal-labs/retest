@@ -98,7 +98,7 @@ await expect(page).toMatchAriaSnapshot('checkout', { timeout: 5000 })
 - A secret the test typed reads as `{{name}}` in the tree, the baseline and the diff. A password field shows `•••`, never its value.
 - Missing baselines fail. A failed comparison prints a line diff.
 - On a phone or Mac app, a locator takes it with the same lines, patterns, baselines and diff. Retest builds the tree from the app's accessibility tree, each element type under one role ([ARIA snapshots on phones and Mac apps](../phones-and-desktop.md#aria-snapshots-on-phones-and-mac-apps)). `expect(app)` has no page form there.
-- Checked on Chromium, Firefox and WebKit, and on an iOS 26.5 simulator with WebDriverAgent. Electron, Mac apps, Android and iOS through `agent-device` are not yet checked. `.not` and an empty snapshot are refused, and so is Playwright's options-first form `toMatchAriaSnapshot({ name })`.
+- Checked on Chromium, Firefox and WebKit, on an iOS 26.5 simulator with WebDriverAgent and on an Android 15 emulator. Electron, Mac apps and iOS through `agent-device` are not yet checked. `.not` and an empty snapshot are refused, and so is Playwright's options-first form `toMatchAriaSnapshot({ name })`.
 
 ## Value matchers and `expect.poll`
 

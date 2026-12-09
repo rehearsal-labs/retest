@@ -170,7 +170,7 @@ Names and text in Retest locators match the whole text, in the same case, unless
 
 - `getByText('Saved')` matches `"Saved"`. It never matches `"Not saved"` or `"saved"`.
 - Two options each change one thing. `exact: false` matches a part and keeps the case. `ignoreCase: true` matches any case and keeps the whole text. Pass both for a part in any case.
-- Playwright makes `exact: false` a part match in any case, and so do other test runners. Retest splits the two. Write their `{ exact: false }` as `{ exact: false, ignoreCase: true }`.
+- Playwright's `exact: false` matches a part in any case. Write it as `{ exact: false, ignoreCase: true }`.
 - `ignoreCase` works wherever `exact` does, and on `filter({ hasText, hasNotText })`. `toHaveText()` and `toContainText()` take it too.
 - A `RegExp` matches as written and takes neither option.
 - When a whole-text `getByText()` finds nothing, the failure says what the page holds. It prints `Found "Sign in to Acme". Your text is a part of it.` or `Found "sign in". It differs only in case.` It never names a text that holds a secret.
