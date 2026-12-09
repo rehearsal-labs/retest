@@ -17,7 +17,7 @@ import type { FilesAnswer } from '../protocol/files.ts'
 import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
 import type { RawAnswer } from '../protocol/raw-access.ts'
 import type { ReadAnswer } from '../protocol/reads.ts'
-import type { CheckOutcome, LookCommand } from '../assertions/check-loop.ts'
+import type { CheckOutcome } from '../assertions/check-loop.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
@@ -28,7 +28,7 @@ import type { PageFields } from './observations.ts'
 import type { LookingPage } from './before-action.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
 import type { Redactor } from './redactor.ts'
-import type { AriaWritten, KeptPicture, ScreenshotAccess } from './screenshot-baselines.ts'
+import type { BaselineSource, KeptPicture, ScreenshotAccess } from './screenshot-baselines.ts'
 import type { BodyChecks } from './must-check.ts'
 import type { InboxCodeFill, InboxRead, InboxReadBudget, LinkResolution } from './inbox.ts'
 import type { PopupRegistry } from './popups.ts'
@@ -1104,7 +1104,8 @@ export class RunningTest {
     if (unmade !== undefined) {
       const refused = withLocation(unmade, location)
       this.#observed.push(refused)
-      return this.#answerCheck(id, { ok: false, failure: refused })
+      // A missing baseline is the check's own verdict, so `expect.soft` goes on after it, as after a missing picture.
+      return this.#answerCheck(id, { ok: false, failure: refused, ...(message.soft === true && refused.class === 'check_failed' ? { soft: true as const } : {}) })
     }
     const label = `expect(${locator === undefined ? 'page' : describeLocator(locator)}).${check.matcher}()`
     const running = this.#busyWith(app, true)
@@ -1119,14 +1120,9 @@ export class RunningTest {
     const { testId, attemptId } = this.#options
     const compared = baseline === undefined || 'failure' in baseline || baseline.text === undefined ? check : { ...check, text: baseline.text }
     const request = { testId, attemptId, stepId: message.stepId, app, check: compared, locator, timeoutMs, location, soft: message.soft === true }
-    let tree: string | undefined
-    const look = (command: LookCommand, lookMs: number): Promise<CommandResult> => this.#look(message, command, lookMs).then((result) => {
-      if (result.ok && result.kind === 'observe') tree = result.observation.facts?.aria
-      return result
-    })
-    void runCheck(request, { look, time: hostTime }).then(
+    void runCheck(request, { look: (command, lookMs) => this.#look(message, command, lookMs), time: hostTime }).then(
       async (checked) => {
-        const outcome = baseline !== undefined && 'path' in baseline && baseline.text === undefined ? this.#writeAria(checked, { app, path: baseline.path, tree, stepId: message.stepId, location }) : checked
+        const outcome = baseline !== undefined && 'path' in baseline && baseline.text === undefined ? this.#writeAria(checked, { app, path: baseline.path, stepId: message.stepId, location }) : checked
         const named = await this.#stepPicture(app)
         const { failure: found, assertion } = outcome
         const looked = found?.class === 'not_found' && assertion.type === 'assertion.failed' && assertion.observationId !== undefined
@@ -1145,18 +1141,18 @@ export class RunningTest {
     )
   }
 
-  // A passed check in a run that writes ARIA baselines writes the tree its last look read, and its assertion records that
-  // tree as what it expected. A baseline Retest could not write fails the check.
-  #writeAria(outcome: CheckOutcome, written: Omit<AriaWritten, 'tree' | 'observationId' | 'name'> & { tree: string | undefined }): CheckOutcome {
+  // A passed check in a run that writes ARIA baselines writes the tree its assertion recorded. An empty tree proves nothing
+  // and a cut one never matches, so neither is written, and each fails the check, as a baseline Retest could not write does.
+  #writeAria(outcome: CheckOutcome, written: Pick<BaselineSource, 'app' | 'path' | 'stepId' | 'location'>): CheckOutcome {
     const { assertion } = outcome
-    const { tree, path } = written
+    const tree = assertion.type === 'assertion.passed' ? assertion.actual : null
     const name = assertion.check?.matcher === 'toMatchAriaSnapshot' && 'name' in assertion.check ? assertion.check.name : undefined
-    if (assertion.type !== 'assertion.passed' || tree === undefined || name === undefined || assertion.observationId === undefined) return outcome
-    const kept = { ...assertion, check: { matcher: 'toMatchAriaSnapshot' as const, name, text: tree } }
-    const problem = this.#options.screenshots?.writeAria({ ...written, name, tree, path, observationId: assertion.observationId })
-    if (problem === undefined) return { ...outcome, assertion: kept }
+    if (tree === null || name === undefined || assertion.observationId === undefined) return outcome
+    const unwritten = tree.text === '' ? ['is empty', 'An empty tree proves nothing: check an element that holds something.'] : tree.truncated ? [`has ${tree.length} characters, past the ${tree.text.length} Retest keeps`, 'Check a smaller part of the page.'] : undefined
+    const problem = unwritten === undefined ? this.#options.screenshots?.writeAria({ ...written, name, tree: tree.text, observationId: assertion.observationId }) : failure('usage', `The ARIA tree ${unwritten[0]}, so Retest wrote no baseline at ${written.path}. ${unwritten[1]}`)
+    if (problem === undefined) return outcome
     const failed = withLocation(problem, written.location)
-    return { assertion: { ...kept, type: 'assertion.failed', failure: failed }, failure: failed, soft: false }
+    return { assertion: { ...assertion, type: 'assertion.failed', failure: failed }, failure: failed, soft: false }
   }
 
   // One look of the parent's own check, sent as the test process's looks are, under an id no process sends, and answered

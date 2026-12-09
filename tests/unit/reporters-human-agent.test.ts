@@ -353,6 +353,8 @@ describe('human reporter', () => {
       stdout,
       /\n {4}- Expected\n {4}\+ Received\n\n {6}Tasks\n {4}- Release checklist\n {4}\+ Saving…\n {6}Done\n/,
     )
+    const long = render(failingRun(root, { expected: `Tasks\n${'x'.repeat(400)}`, actual: 'Tasks\nSaving…' })).stdout
+    assert.match(long, new RegExp(`\\n {4}- ${'x'.repeat(300)}…\\n {4}\\+ Saving…\\n`), 'each line of a diff is cut at 300 characters')
   })
 
   test('a file that could not be collected gets a card with its reason', () => {

@@ -8,6 +8,7 @@ import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ScreenshotCheckRecord, ScreenshotLook, ScreenshotRequest } from '../protocol/screenshot.ts'
 import type { Redactor } from './redactor.ts'
 import { isDeepStrictEqual } from 'node:util'
+import { recordedLimit } from '../protocol/aria-snapshot.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
 import { checkRecordProblem, decidedByLook, isLayoutCheck, isPageCheck, isScreenshotCheck, locatorCheck, mapLocatorCheckText, mapPageCheckText, pageCheck } from '../protocol/locator-checks.ts'
@@ -102,7 +103,8 @@ export class ServedObservations {
     if (check === undefined) return refused(`sent ${assertion.type} for ${describeLocator(locator)} without the check it made`)
     const rule = locatorCheck(check)
     const recorded = locatorCheck(this.#redactLocatorCheck(check))
-    const judged = { matcher: recorded.matcher, expected: truncateText(recorded.expected), ...(recorded.comparison === undefined ? {} : { comparison: recorded.comparison }) }
+    const limit = recordedLimit(check.matcher)
+    const judged = { matcher: recorded.matcher, expected: truncateText(recorded.expected, limit), ...(recorded.comparison === undefined ? {} : { comparison: recorded.comparison }) }
     if (observationId === undefined) {
       if (sessionId !== undefined) return refused(`sent the session ${quoteText(sessionId)} of a look without the look's id`)
       if (kept.type === 'assertion.passed') return refused(`sent assertion.passed for ${describeLocator(locator)} without naming the look it rested on`)
@@ -122,7 +124,7 @@ export class ServedObservations {
       return refused(`sent assertion.passed for expect(${describeLocator(locator)}).${rule.matcher}(), which fails on ${observationId}, the look it named, where ${matched(observation.count)}`)
     }
     const actual = recorded.actual(this.#redactor?.redactObservation(observation) ?? observation)
-    const written = { ...judged, actual: actual === null ? null : truncateText(actual), observationId, ...pageFields(served.pageUrl, served.pageTitle), sessionId: served.sessionId }
+    const written = { ...judged, actual: actual === null ? null : truncateText(actual, limit), observationId, ...pageFields(served.pageUrl, served.pageTitle), sessionId: served.sessionId }
     return { ok: true, event: kept.type === 'assertion.passed' ? { ...kept, ...written, judgedBy: 'parent', ...this.#neverMatched(served.app, locator, observation) } : { ...kept, ...written } }
   }
 

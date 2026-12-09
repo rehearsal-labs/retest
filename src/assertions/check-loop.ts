@@ -8,6 +8,7 @@ import type { CheckRecord, LocatorCheckRecord, PageCheckRecord, PageLook } from 
 import type { LocatorRecipe } from '../protocol/locator.ts'
 import type { ScreenshotCheckRecord, ScreenshotLook } from '../protocol/screenshot.ts'
 import type { Look } from './look-until.ts'
+import { recordedLimit } from '../protocol/aria-snapshot.ts'
 import { elapsedMs } from '../protocol/deadline.ts'
 import { failure, truncateText } from '../protocol/failures.ts'
 import { layoutCheck, layoutRequest } from '../protocol/layout-checks.ts'
@@ -17,7 +18,7 @@ import { baselineHoldMs, pictureWaits, screenshotCheck, screenshotRequest } from
 import { lookUntil } from './look-until.ts'
 
 /** A look a check sends: at a locator's elements, at the page, a layout measure, or a picture. */
-export type LookCommand = Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
+type LookCommand = Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
 
 /** An assertion as a check writes it, before the runner judges it again on the look it names. */
 export type CheckAssertion = Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>
@@ -152,6 +153,7 @@ async function runPlan<Observed>(plan: Plan<Observed>, request: CheckRequest, { 
 
 function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe, time: RunTime): Plan<Observation> {
   const check = locatorCheck(record)
+  const limit = recordedLimit(record.matcher)
   // The one element a check is not made on at all, as an element that is not an image for toBeLoaded, by name.
   const refusedOn = (observation: Observation): string | undefined => (observation.count === 1 ? check.refused?.(observation, describeLocator(recipe)) : undefined)
   // A check that needs a fact every look does not read asks its looks for it (C-049).
@@ -165,16 +167,16 @@ function locatorPlan(record: LocatorCheckRecord, recipe: LocatorRecipe, time: Ru
     described: (last) => ({
       matcher: check.matcher,
       locator: recipe,
-      expected: truncateText(check.expected),
-      actual: last === undefined ? null : nullableText(check.actual(last)),
+      expected: truncateText(check.expected, limit),
+      actual: last === undefined ? null : nullableText(check.actual(last), limit),
       ...(check.comparison === undefined ? {} : { comparison: check.comparison }),
     }),
     unmet: (last, { attempts, timeoutMs }) => {
       const named = describeLocator(recipe)
       const looked = lookedFor(attempts, timeoutMs)
       const details = {
-        expected: truncateText(check.expected),
-        received: last === undefined ? null : nullableText(check.actual(last)),
+        expected: truncateText(check.expected, limit),
+        received: last === undefined ? null : nullableText(check.actual(last), limit),
         attempts,
         timeoutMs,
         ...(check.comparison === undefined ? {} : { comparison: check.comparison }),
@@ -311,6 +313,6 @@ function withPlace(problem: Failure, location: SourceLocation | undefined): Fail
   return location === undefined ? problem : { ...problem, location }
 }
 
-export function nullableText(text: string | null): TruncatedText | null {
-  return text === null ? null : truncateText(text)
+export function nullableText(text: string | null, limit?: number): TruncatedText | null {
+  return text === null ? null : truncateText(text, limit)
 }

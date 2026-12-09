@@ -24,7 +24,9 @@ import {
   formatDetail,
   formatDuration,
   messageLines,
+  plural,
   quoteRecorded,
+  shownLine,
   statusLabel,
 } from './format.ts'
 import {
@@ -152,13 +154,14 @@ function valueLines(values: RecordedValues, style: Style): string[] {
   }
   const diff = diffShown(expected.text, actual.text, maxDiffLines)
   const lines = [field(style.green('- Expected'), ''), field(style.red('+ Received'), ''), '']
-  if (diff.before > 0) lines.push(style.dim(`${indent}… ${diff.before} lines before`))
+  if (diff.before > 0) lines.push(style.dim(`${indent}… ${plural(diff.before, 'line')} before`))
   for (const line of diff.lines) {
-    if (line.kind === 'same') lines.push(`${indent}  ${line.text}`)
-    else if (line.kind === 'expected') lines.push(style.green(`${indent}- ${line.text}`))
-    else lines.push(style.red(`${indent}+ ${line.text}`))
+    const text = shownLine(line.text)
+    if (line.kind === 'same') lines.push(`${indent}  ${text}`)
+    else if (line.kind === 'expected') lines.push(style.green(`${indent}- ${text}`))
+    else lines.push(style.red(`${indent}+ ${text}`))
   }
-  if (diff.after > 0) lines.push(style.dim(`${indent}… ${diff.after} more lines`))
+  if (diff.after > 0) lines.push(style.dim(`${indent}… ${plural(diff.after, 'more line')}`))
   lines.push(...cutNote('Expected', expected, style), ...cutNote('Received', actual, style))
   return lines
 }

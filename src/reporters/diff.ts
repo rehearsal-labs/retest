@@ -11,6 +11,16 @@ const maxCells = 250_000
 export function diffLines(expected: string, received: string): DiffLine[] {
   const left = splitLines(expected)
   const right = splitLines(received)
+  // The lines both texts start and end with are the same, so only those between them need the table, as in a long tree.
+  let start = 0
+  while (start < left.length && start < right.length && left[start] === right[start]) start++
+  let end = 0
+  while (end < left.length - start && end < right.length - start && left.at(-1 - end) === right.at(-1 - end)) end++
+  const same = (lines: string[]): DiffLine[] => lines.map((text) => line('same', text))
+  return [...same(left.slice(0, start)), ...middleLines(left.slice(start, left.length - end), right.slice(start, right.length - end)), ...same(left.slice(left.length - end))]
+}
+
+function middleLines(left: string[], right: string[]): DiffLine[] {
   if (left.length * right.length > maxCells) {
     return [...left.map((text) => line('expected', text)), ...right.map((text) => line('received', text))]
   }

@@ -334,6 +334,12 @@ export function describeCleanup(record: CleanupRecord): string {
   return `cleanup by the host for ${record.key} ${record.outcome === 'timed_out' ? 'did not finish' : 'failed'}${record.reason === undefined ? '' : `: ${record.reason}`}`
 }
 
+/** A line of a recorded value as a terminal prints it in a diff, cut as `quoteRecorded` cuts a value. */
+export function shownLine(text: string): string {
+  const shown = truncateText(text, shownValueLength)
+  return shown.truncated ? `${shown.text}…` : text
+}
+
 /**
  * A recorded value in quotes, with escapes, cut for a terminal. The note gives the recorded length when
  * any part of it is missing.

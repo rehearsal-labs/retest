@@ -14,8 +14,8 @@ import { isTimeout } from './errors.ts'
 // viewport whatever frame the element is in: `withBox` asks for it right after the look, for the element the look found.
 // The engine's own part is in finders-reads-source.ts, which imports nothing, so the engine can load it first.
 
-// How long the measure of a box, or the read of an ARIA tree, waits for the element the look just found, before the read
-// looks again.
+// How long the measure of a box, or the read of a password field's value in an ARIA tree, waits for the element the look
+// just found, before the read looks again. The tree itself may take the look's whole time, as a long one needs.
 const boxWaitMs = 500
 
 // What an ARIA tree shows in place of a password field's value, so no tree holds what such a field holds.
@@ -40,8 +40,8 @@ export async function withBox(observation: Observation, locator: Locator, call: 
 export async function withAria(observation: Observation, locator: Locator, call: Call): Promise<Observation> {
   if (observation.count !== 1) return observation
   try {
+    const tree = await call.within(locator.ariaSnapshot({ timeout: call.deadline.commandTimeoutMs }))
     const timeout = Math.min(call.deadline.commandTimeoutMs, boxWaitMs)
-    const tree = await call.within(locator.ariaSnapshot({ timeout }))
     const fields = await call.within(locator.locator('input[type="password" i]').or(locator.locator('xpath=self::input[translate(@type, "PASSWORD", "password") = "password"]')).all())
     const values = await Promise.all(fields.map((field) => call.within(field.inputValue({ timeout }))))
     return { ...observation, facts: { ...observation.facts, aria: maskPasswords(tree, values) } }
@@ -52,8 +52,8 @@ export async function withAria(observation: Observation, locator: Locator, call:
   }
 }
 
-// Playwright writes a field's value after its key on a textbox line, in double quotes when YAML needs them, its spaces
-// joined. The value is found from the end, so a name that holds ': ' does not hide it.
+// Playwright writes a field's value after its key, on the line of whatever role the field has, in double quotes when YAML
+// needs them, its spaces joined. Each ': ' in the line is tried from the left, so a name that holds one does not hide it.
 function maskPasswords(tree: string, values: readonly string[]): string {
   const spaced = (text: string): string => text.replace(/\s+/g, ' ').trim()
   const hidden = new Set(values.map(spaced).filter((value) => value !== ''))
@@ -66,7 +66,6 @@ function maskPasswords(tree: string, values: readonly string[]): string {
     }
   }
   return tree.split('\n').map((line) => {
-    if (!/^\s*- '?textbox\b/.test(line)) return line
     for (let at = line.indexOf(': '); at !== -1; at = line.indexOf(': ', at + 1)) {
       if (hidden.has(spaced(unquoted(line.slice(at + 2))))) return `${line.slice(0, at + 2)}${passwordMask}`
     }

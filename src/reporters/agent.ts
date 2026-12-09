@@ -34,6 +34,7 @@ import {
   formatDetail,
   formatDuration,
   messageLines,
+  plural,
   quoteRecorded,
   runNotes,
   splitCounts,
@@ -201,9 +202,11 @@ function failureLines(card: FailureCard): string[] {
   const values = recordedValues(call)
   // An ARIA tree's difference is a line diff, as the card shows it, never cut before its first different line.
   const diff = values !== undefined && call.type === 'assertion.failed' && call.matcher === 'toMatchAriaSnapshot' ? diffShown(values.expected.text, values.actual.text, 40) : undefined
-  if (diff !== undefined) {
+  if (diff !== undefined && values !== undefined) {
     const marks = { same: ' ', expected: '-', received: '+' }
-    lines.push('  - expected + received', ...(diff.before > 0 ? [`  … ${diff.before} lines before`] : []), ...diff.lines.map((line) => `  ${marks[line.kind]} ${line.text}`), ...(diff.after > 0 ? [`  … ${diff.after} more lines`] : []))
+    lines.push('  - expected + received', ...(diff.before > 0 ? [`  … ${plural(diff.before, 'line')} before`] : []), ...diff.lines.map((line) => `  ${marks[line.kind]} ${line.text}`), ...(diff.after > 0 ? [`  … ${plural(diff.after, 'more line')}`] : []))
+    const sides = [['expected', values.expected], ['received', values.actual]] as const
+    lines.push(...sides.filter(([, value]) => value.truncated).map(([side, value]) => `  ${side} shows ${value.text.length} of ${value.length} characters`))
   }
   lines.push(values === undefined || diff !== undefined ? `  ${waited}` : `  expected ${quoteRecorded(values.expected)} received ${quoteRecorded(values.actual)} ${waited}`)
   if (hint !== undefined) lines.push(`  hint ${hint}`)

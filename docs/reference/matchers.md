@@ -84,7 +84,7 @@ await expect(page).toMatchAriaSnapshot('checkout', { timeout: 5000 })
 ```
 
 - Compares the tree Playwright's `ariaSnapshot()` reads, line by line. The whole tree must match, unlike Playwright, where a snapshot may hold only part of the tree. Both sides first lose blank first and last lines and the indentation all their lines share.
-- A name written `/pattern/` matches as a RegExp search in the name. Every other line must be equal.
+- A name or a text written `/pattern/`, as in `- heading /Order #\d+/` or `- paragraph: /Total: \$\d+/`, matches as a RegExp search in it, while a text in quotes and a `/url:` line are compared as written. Every other line must be equal.
 - Text with a line break, or that starts with `-` once trimmed, is the tree. Other text names a baseline at `__snapshots__/<test-file>/<name>.aria.yml`, one file for every engine and platform. Write baselines with `retest run --update-snapshots` (waits until the tree holds still for 1 second).
 - `expect(page)` compares the tree of `body`. A locator must match one element.
 - A secret the test typed reads as `{{name}}` in the tree, the baseline and the diff. A password field shows `•••`, never its value.

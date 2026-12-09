@@ -430,7 +430,7 @@ export interface LocatorAssertions extends LocatorMatchers, WebLocatorMatchers, 
    * Waits until exactly one element matches and its ARIA tree, as Playwright's `ariaSnapshot()` writes it, matches the
    * snapshot: text with a line break, or that starts with `-`, is the tree; any other text names a baseline beside the
    * test file, which a run with `--update-snapshots` writes. The whole tree must match, line by line, unlike Playwright's
-   * partial match. A name written `/pattern/` matches by that RegExp. A secret reads as `{{name}}` in the tree.
+   * partial match. A name or a text written `/pattern/` matches by that RegExp. A secret reads as `{{name}}` in the tree.
    *
    * @example await expect(page.getByRole('main')).toMatchAriaSnapshot(`
    *   - heading "Checkout" [level=2]
