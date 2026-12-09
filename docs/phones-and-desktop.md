@@ -92,6 +92,7 @@ The run says so in one line: `Retest deleted its kept simulator and made a new o
 This was checked with a stand-in only, not yet on a real simulator.
 When a test's clean-up fails, Retest deletes its simulator, so the next test does not wait for it.
 Each worker keeps a simulator of its own, so tests on one device type and runtime run side by side, such as on `retest-kept-2 iPhone 17 (26.5)`.
+A target with `diagnostics.network` takes turns on one simulator instead, since its file's records cannot tell two tests apart.
 A second Retest process running at the same time keeps its own too.
 Delete the kept simulators with `npx retest doctor --remove-simulators`. One that a run is using stays.
 
