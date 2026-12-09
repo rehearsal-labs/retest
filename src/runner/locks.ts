@@ -8,7 +8,7 @@ import { whenStopped } from './bounded.ts'
  * among those waiting, and the test it runs, which the record of a wait names. `scope` is the run it belongs to, when
  * several runs share the table: a record names only the holders of its own run.
  */
-export type LockRequest = { readonly names: readonly string[]; readonly position: number; readonly holder: string; readonly scope?: string }
+type LockRequest = { readonly names: readonly string[]; readonly position: number; readonly holder: string; readonly scope?: string }
 
 /**
  * Locks an attempt holds until it lets them go. `heldBy` names the tests of its own run that held one of them when it
@@ -21,7 +21,7 @@ export type LockLease = { readonly waitedMs: number; readonly heldBy: readonly s
  * for is inside its lease, the wait goes on, since each holder is bound to end; only the time it waits behind an
  * expired lease counts.
  */
-export type LockBound = { readonly pastLeaseMs: number }
+type LockBound = { readonly pastLeaseMs: number }
 
 /** Locks a bounded request holds: they can be given back one at a time, and the lease that holds them can expire. */
 export type HeldLocks = LockLease & {
@@ -48,7 +48,7 @@ export type LockGrant =
     }
 
 /** A request still waiting: the test it runs, its run, and the locks it asked for. */
-export type WaitingRequest = { readonly holder: string; readonly scope: string | undefined; readonly names: readonly string[] }
+type WaitingRequest = { readonly holder: string; readonly scope: string | undefined; readonly names: readonly string[] }
 
 type Holders = { heldBy: string[]; heldElsewhere: number }
 

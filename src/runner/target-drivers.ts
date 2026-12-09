@@ -9,14 +9,14 @@ import { describeAndroidDevice, nativeRuntimeKey } from '../config/native-target
  * Playwright driver; `electron` is its Electron launcher: the app launches afresh for each test, and its first window
  * is the page.
  */
-export type WebTargetDriver =
+type WebTargetDriver =
   | { ok: true; driver: 'chromium'; target: LoadedChromiumTarget }
   | { ok: true; driver: 'electron'; target: LoadedElectronTarget }
   | { ok: true; driver: 'firefox'; target: LoadedFirefoxTarget }
   | { ok: true; driver: 'webkit'; target: LoadedWebKitTarget }
   | { ok: false; failure: Failure }
 
-export type TargetDriver = WebTargetDriver | { ok: true; driver: 'ios-simulator' | 'macos' | 'android'; target: LoadedNativeTarget }
+type TargetDriver = WebTargetDriver | { ok: true; driver: 'ios-simulator' | 'macos' | 'android'; target: LoadedNativeTarget }
 
 const driverNames: Readonly<Record<NativeKind, string>> = {
   'ios-simulator': 'iOS simulator apps',

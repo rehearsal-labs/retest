@@ -51,7 +51,7 @@ export type PagesContext = {
 }
 
 /** Whether a screenshot of a session for a use may be taken, by the app's rules and the session's mark. */
-export type PixelJudge = {
+type PixelJudge = {
   decide(identity: RecordIdentity, use: ScreenshotUse): PixelDecision
 }
 

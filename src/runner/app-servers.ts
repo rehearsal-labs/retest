@@ -12,7 +12,7 @@ import { AppServerError, probeReady, startAppServer } from './app-server.ts'
 // How long the look after a test waits for the server's answer: as long as each look while it starts.
 const lastLookMs = 1000
 
-export type AppServersOptions = {
+type AppServersOptions = {
   /** The absolute path of an app server's log. */
   logFile: (app: string) => string
   redactor: Redactor

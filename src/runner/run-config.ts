@@ -23,7 +23,7 @@ export type RunConfig = {
   readonly variants: boolean
 }
 
-export type RunConfigResult = { ok: true; config: RunConfig } | { ok: false; failure: Failure }
+type RunConfigResult = { ok: true; config: RunConfig } | { ok: false; failure: Failure }
 
 /** The target of milestone 1's single app: the browser the command line named, with nothing to resolve. */
 const singleTargetName = singleAppName

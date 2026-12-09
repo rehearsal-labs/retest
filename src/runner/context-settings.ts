@@ -8,10 +8,10 @@ import { originOf } from '../protocol/url.ts'
 // straight from the runner (R1). HTTP credentials go to one origin, which the secret's own rule must allow, as a fill's.
 
 /** Reads a secret a setting names, for the one origin it goes to; `SecretFiller.settingValue` in secrets.ts. */
-export type SettingSecret = (name: string, destination: { readonly origin: string; readonly appOrigins: readonly string[]; readonly setting: string }) => Promise<string | Failure>
+type SettingSecret = (name: string, destination: { readonly origin: string; readonly appOrigins: readonly string[]; readonly setting: string }) => Promise<string | Failure>
 
 /** What a page's settings are read with: its app and target, the app's base URL, the test's apps' origins, and the secrets. */
-export type SettingsSource = {
+type SettingsSource = {
   readonly app: string
   readonly target: string
   readonly baseUrl: string | undefined

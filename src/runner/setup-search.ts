@@ -6,7 +6,7 @@ import { startStates } from './plan.ts'
 /** The setups a run took from test files it was not given, and the files it could not load while it looked. */
 export type SetupSearch = { borrowed: CollectedTests[]; unreadable: string[] }
 
-export type SetupSearchOptions = {
+type SetupSearchOptions = {
   rootDir: string
   collected: readonly CollectedTests[]
   /** Loads one file's tests as collection does. */

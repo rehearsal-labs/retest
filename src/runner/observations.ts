@@ -26,7 +26,7 @@ export type PageFields = { pageUrl?: string; pageTitle?: string }
  * redacted and whole, and the page it read, as the look itself read it. A look at the page itself holds what it saw
  * of the page, as sent, and the app's base URL. A layout look holds what it was asked to measure and what it measured.
  */
-export type ServedObservation =
+type ServedObservation =
   | (PageFields & { app: string; sessionId: string; locator: LocatorRecipe; observation: Observation })
   | { app: string; sessionId: string; page: PageLook }
   | (PageFields & { app: string; sessionId: string; request: LayoutRequest; layout: LayoutLook })
@@ -36,7 +36,7 @@ export type ServedObservation =
  * Where an assertion looked, as the parent knows it: its app, the session of that app's page in this attempt, and the
  * document the parent last saw that page commit, with its title when it has one.
  */
-export type AssertionPage = PageFields & { app: string | undefined; sessionId?: string }
+type AssertionPage = PageFields & { app: string | undefined; sessionId?: string }
 
 type SentAssertion = Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>
 type AssertionBody = Extract<EventBody, { type: 'assertion.passed' | 'assertion.failed' }>

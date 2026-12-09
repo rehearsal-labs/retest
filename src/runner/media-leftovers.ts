@@ -15,13 +15,13 @@ import { createArtifactFolder, readArtifactFile, referenceProblem, resolveRefere
  * A Retest process, by pid and start time as `ps` prints it, or on Windows as its creation time in 100 ns intervals, so a
  * pid used again by another process is never taken for it.
  */
-export type ProcessMark = { readonly startTimeVersion?: number; readonly pid: number; readonly startedAt?: string | undefined }
+type ProcessMark = { readonly startTimeVersion?: number; readonly pid: number; readonly startedAt?: string | undefined }
 
 /**
  * A run that recorded and did not finish: its id, its folder, the Retest process that owned its media process, and the
  * output of each recording it began, as a reference in its folder without the video's extension.
  */
-export type UnfinishedRun = { readonly runId: string; readonly folder: string; readonly owner: ProcessMark; readonly outputs: readonly string[] }
+type UnfinishedRun = { readonly runId: string; readonly folder: string; readonly owner: ProcessMark; readonly outputs: readonly string[] }
 
 // How many run folders beside this one are read, newest first, and how much of each one's events.
 const maxFolders = 16

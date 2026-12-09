@@ -39,12 +39,12 @@ export type StartMedia = (location: PlaywrightMediaLocation, timeoutMs: number, 
 export type DiscoverMedia = (env: Readonly<Record<string, string | undefined>>, timeoutMs: number, signal?: AbortSignal) => Promise<PlaywrightMediaLocation | string>
 
 /** The media process for a recording, or why the run has none. */
-export type AcquiredMedia = { ok: true; process: RunMediaProcess } | { ok: false; code: EvidenceGapCode; message: string }
+type AcquiredMedia = { ok: true; process: RunMediaProcess } | { ok: false; code: EvidenceGapCode; message: string }
 
 /** The budgets of the media process: starting it and waiting for its encoder, closing it, and each leftovers request. */
-export type RunMediaTimeouts = { readonly start: number; readonly close: number; readonly leftovers: number }
+type RunMediaTimeouts = { readonly start: number; readonly close: number; readonly leftovers: number }
 
-export type RunMediaOptions = {
+type RunMediaOptions = {
   readonly location: PlaywrightMediaLocation | string | ((signal: AbortSignal) => Promise<PlaywrightMediaLocation | string>)
   readonly start: StartMedia
   readonly env?: Readonly<Record<string, string | undefined>>
@@ -288,9 +288,9 @@ export class RunMedia {
 }
 
 /** The budgets of one attempt's recordings. `deadline` is the media process's own time to finish a video. */
-export type RecorderTimeouts = { readonly start: number; readonly stop: number; readonly deadline: number; readonly finish: number; readonly release: number }
+type RecorderTimeouts = { readonly start: number; readonly stop: number; readonly deadline: number; readonly finish: number; readonly release: number }
 
-export type AttemptRecorderOptions = {
+type AttemptRecorderOptions = {
   /** The recorder a session's frames go to. */
   readonly media: RunMedia
   readonly runId: string

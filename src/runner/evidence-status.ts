@@ -7,10 +7,10 @@ import type { TestResult } from '../protocol/result.ts'
 import { failure } from '../protocol/failures.ts'
 
 /** Who a recording belongs to and where it is: its identity, its number in the session, its id in the run. */
-export type RecordingPlace = { identity: RecordIdentity; sequence: number; recordingId: string }
+type RecordingPlace = { identity: RecordIdentity; sequence: number; recordingId: string }
 
 /** What the run knows of a recording besides `recordSource`'s report: the video and the partial file as references in the run folder. */
-export type RecordingFacts = {
+type RecordingFacts = {
   path?: string | undefined
   partialPath?: string | undefined
 }

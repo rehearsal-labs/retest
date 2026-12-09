@@ -233,7 +233,7 @@ type InboxReadMessage = Extract<ChildMessage, { type: 'inbox' }>
 type RawMessage = Extract<ChildMessage, { type: 'raw' }>
 type FilesMessage = Extract<ChildMessage, { type: 'files' }>
 /** What a running test needs of its attempt's files. */
-export type FilesAccess = Pick<AttemptFiles, 'stage' | 'chooser' | 'download' | 'saved' | 'close'>
+type FilesAccess = Pick<AttemptFiles, 'stage' | 'chooser' | 'download' | 'saved' | 'close'>
 type TestScope = { testId: string; attemptId: string }
 type InFlight = {
   message: CommandMessage

@@ -28,7 +28,7 @@ import { tapOf } from './touch-pointer.ts'
 export type LookingPage = Pick<OwnedPage, 'execute' | 'openingDocument' | 'runnerLooks' | 'emulatesTouch' | 'lookToAct'> & Partial<Pick<ElementIdentity, 'dispatchTo'>>
 
 /** One action to look before: the page, the command, its time, the signal that stops it, and whether its page emulates a touch screen. */
-export type ActionLook = {
+type ActionLook = {
   readonly page: LookingPage
   readonly command: PageCommand
   readonly deadline: Deadline
@@ -40,7 +40,7 @@ export type ActionLook = {
  * The look before an action passed, whether the runner looked at all, and the key of the element the action is for when
  * the look was keyed; or why the action was refused, with nothing sent.
  */
-export type ActionLooked = { readonly ok: true; readonly looked: boolean; readonly key?: string } | { readonly ok: false; readonly failure: Failure }
+type ActionLooked = { readonly ok: true; readonly looked: boolean; readonly key?: string } | { readonly ok: false; readonly failure: Failure }
 
 const firstPauseMs = 20
 const longestPauseMs = 200
@@ -109,7 +109,7 @@ export async function sendAction(page: LookingPage, command: BrowserCommand, tim
  * touch screen is asked of the page, every time, so a caller such as the door's session passes
  * nothing for it; `touch` only says so for a page that cannot.
  */
-export type SendOptions = { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean }
+type SendOptions = { readonly signal?: AbortSignal; readonly commandToken?: number; readonly touch?: boolean }
 
 /**
  * `sendAction` for a caller that keeps how far the page's input got, as an agent session does: the page's own
@@ -242,7 +242,7 @@ export async function awaitDocument(page: Pick<OwnedPage, 'openingDocument'>, de
 }
 
 /** An element an action names, and for a drag which end of it the element is. */
-export type HeldElement = { readonly recipe: LocatorRecipe; readonly role?: 'source' | 'target' }
+type HeldElement = { readonly recipe: LocatorRecipe; readonly role?: 'source' | 'target' }
 
 /**
  * The elements an action names, each of which must match exactly one element before the action goes: none for an
@@ -284,7 +284,7 @@ export function heldElements(command: PageCommand): HeldElement[] {
  * `described`, the verb with the element, as "Could not …" says it. A click on a page that emulates a touch screen is a
  * tap (R7), and is named as one.
  */
-export type ActionPhrase = { readonly verb: string; readonly described: string }
+type ActionPhrase = { readonly verb: string; readonly described: string }
 
 /**
  * The phrase of an action for its refusals, in the words the drivers used before the look moved into the runner.
@@ -329,10 +329,10 @@ export function actionPhrase(command: PageCommand, touch: boolean): ActionPhrase
 }
 
 /** What one look before an action decided: the action may go, it is refused at once, or it waits for the next look. */
-export type LookJudgement = { readonly kind: 'ready' } | { readonly kind: 'refused'; readonly failure: Failure } | { readonly kind: 'waiting'; readonly failure: Failure }
+type LookJudgement = { readonly kind: 'ready' } | { readonly kind: 'refused'; readonly failure: Failure } | { readonly kind: 'waiting'; readonly failure: Failure }
 
 /** One look to judge: the action, its phrase, the elements it names, what the look saw of each, and the action's whole time. */
-export type JudgedLook = {
+type JudgedLook = {
   readonly command: PageCommand
   readonly phrase: ActionPhrase
   readonly held: readonly HeldElement[]
@@ -387,7 +387,7 @@ function keyUnreachable(phrase: ActionPhrase, check: 'visible' | 'enabled', wait
  *
  * @example asActionFailure({ class: 'not_actionable', message: "Retest could not read getByTestId('save'): …" }, save, phrase).message // "Retest could not click getByTestId('save'): …"
  */
-export function asActionFailure(failure: Failure, recipe: LocatorRecipe, phrase: ActionPhrase): Failure {
+function asActionFailure(failure: Failure, recipe: LocatorRecipe, phrase: ActionPhrase): Failure {
   const looked = `read ${describeLocator(recipe)}`
   return failure.message.includes(looked) ? { ...failure, message: failure.message.replace(looked, phrase.described) } : failure
 }

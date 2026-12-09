@@ -257,7 +257,7 @@ export class HeldPage {
 }
 
 /** What the keeper needs of the run that keeps a page: when to keep one, and what the held page carries from the run. */
-export type PageKeeperOptions = {
+type PageKeeperOptions = {
   readonly when: KeepPages
   readonly redactor: Redactor
   readonly store: RunStore
@@ -271,7 +271,7 @@ export type PageKeeperOptions = {
 }
 
 /** What a line on an attempt's page needs of the run, given as the attempt's body starts. */
-export type AttemptLineTools = {
+type AttemptLineTools = {
   readonly timeouts: Timeouts
   readonly targets: Variant
   readonly baseUrl: (app: string) => string | undefined
@@ -281,7 +281,7 @@ export type AttemptLineTools = {
 }
 
 /** An attempt whose body ran, as the run is about to close its pages. */
-export type KeepChoice = {
+type KeepChoice = {
   readonly attemptId: string
   readonly setup: boolean
   /** The test's own pages, in the order it declared its apps. */
@@ -302,7 +302,7 @@ export type KeepChoice = {
  * Why the page of a test with raw Playwright access is never kept: its browser was shared with the test's own process,
  * which drove it outside Retest's record, and launched with no secret; a session holds only a page Retest alone drove.
  */
-export const rawNotKept = 'This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove.'
+const rawNotKept = 'This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove.'
 
 type Chosen = { readonly attemptId: string; readonly page: AppPage; readonly tools: AttemptLineTools }
 

@@ -13,7 +13,7 @@ import { hollowChecksWarning, mustCheckWarning, type HollowCheck, type MustCheck
 export type BodyChecks = { readonly page: number; readonly value: number; readonly hooks?: number; readonly hollow?: readonly HollowCheck[] }
 
 /** Everything an attempt checked, from the runner's own records: its body's checks, its host checks and its AI checks. */
-export type AttemptChecks = {
+type AttemptChecks = {
   readonly body: BodyChecks
   readonly hostChecks: readonly HostCheckResult[]
   readonly evaluations: readonly EvaluationRecord[]

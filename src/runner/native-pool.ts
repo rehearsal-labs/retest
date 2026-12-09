@@ -64,12 +64,12 @@ export type NativePoolRuntime = Omit<NativeRuntime, 'openSession'> & {
    */
   readonly reusable?: () => boolean
 }
-export type NativeFactoryContext = { readonly tools: NativeTools; readonly logFolder: string; readonly timeoutMs: number; readonly signal: AbortSignal; readonly redact: (text: string) => string }
+type NativeFactoryContext = { readonly tools: NativeTools; readonly logFolder: string; readonly timeoutMs: number; readonly signal: AbortSignal; readonly redact: (text: string) => string }
 export type StartNative = (target: LoadedNativeTarget, context: NativeFactoryContext) => Promise<{ readonly ok: true; readonly value: { readonly runtime: NativePoolRuntime; readonly close: (timeoutMs: number) => Promise<void> } } | { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }>
 export type ReadyNativeTarget = { readonly browser: NativeBrowserAdapter; readonly runtime: NativeRuntimeIdentity & { readonly execution: NativeExecutionIdentity }; readonly emulation?: never; readonly proxy?: never; readonly context?: never }
 /** Launches the app with a pipe on its standard output: `launchLoggedNativeApp` unless a test gives a stand-in. */
 export type LaunchWithLogs = (options: LoggedNativeLaunchOptions) => Promise<LoggedNativeLaunch>
-export type NativePoolOptions = {
+type NativePoolOptions = {
   readonly logFolder: (app: string, target: string, attemptId: string) => string
   readonly setupMs: number
   readonly cleanupMs: number

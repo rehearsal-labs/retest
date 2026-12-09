@@ -38,7 +38,7 @@ export type PlannedTest = {
 export type PlannedFile = { file: string; ok: true; tests: PlannedTest[]; borrowed?: true } | { file: string; ok: false; failure: Failure }
 
 /** Every setup a loaded file declares, by the state it saves, and whether its file passed its checks. */
-export type Setups = ReadonlyMap<string, { test: PlannedTest; usable: boolean }>
+type Setups = ReadonlyMap<string, { test: PlannedTest; usable: boolean }>
 
 export type Plan = { files: PlannedFile[]; setups: Setups }
 

@@ -11,7 +11,7 @@ import type { Requirement } from './fingerprint.ts'
 import type { HostPreparations } from './preparation.ts'
 import type { SessionOptions } from './sessions.ts'
 
-export type { DiagnosticsConfig, PixelsConfig, RecordingConfig, StrictDiagnostics } from '../config/types.ts'
+export type { DiagnosticsConfig, StrictDiagnostics } from '../config/types.ts'
 export type { HostCheck } from '../protocol/host-check.ts'
 export type { HostEvaluation, HostEvidence } from '../protocol/evaluation.ts'
 export type { Requirement } from './fingerprint.ts'

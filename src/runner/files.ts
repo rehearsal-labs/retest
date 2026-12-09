@@ -17,7 +17,7 @@ import { bounded } from './bounded.ts'
 import { waitCall } from './event-waits.ts'
 
 /** The folder of a run where Retest writes the files a test gives an input by content, while their test runs. */
-export const uploadsFolder = 'uploads'
+const uploadsFolder = 'uploads'
 
 // A saved download is read for secrets a piece at a time, each piece beginning with the end of the one before, so a
 // value that a piece's edge cuts is still read whole, up to this many characters long.
@@ -45,7 +45,7 @@ const electronCancel = "The Electron app's main process can cancel a download in
 const electronPause = "The Electron app's main process can pause a download in its will-download handler, and Retest cannot see whether it did."
 const electronUnseen = "A download the Electron app's main process starts with session.downloadURL() belongs to no window, and Chromium tells Retest nothing of it."
 
-export type AttemptFilesOptions = {
+type AttemptFilesOptions = {
   readonly pages: ReadonlyMap<string, FilesPage>
   readonly runFolder: string
   readonly testId: string
@@ -55,7 +55,7 @@ export type AttemptFilesOptions = {
 }
 
 /** How long a request may wait, the signal that stops it, and the step and place of the call that made it. */
-export type FilesBudget = {
+type FilesBudget = {
   readonly timeoutMs: number
   readonly signal: AbortSignal
   readonly stepId?: string | undefined
@@ -65,7 +65,7 @@ export type FilesBudget = {
 }
 
 /** The files of an input command, as the page takes them: absolute paths, and the type the test named for each, or null. */
-export type ResolvedFiles = { ok: true; paths: string[]; mimeTypes: (string | null)[] } | { ok: false; failure: Failure }
+type ResolvedFiles = { ok: true; paths: string[]; mimeTypes: (string | null)[] } | { ok: false; failure: Failure }
 
 /** A download as the attempt keeps it, from the moment the page began it until it ended or the attempt did. */
 type Kept = {

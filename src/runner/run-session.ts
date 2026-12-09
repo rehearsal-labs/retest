@@ -120,7 +120,7 @@ import { timerMs } from './timer.ts'
 import { AttemptPopups } from './popups.ts'
 import { captureFailure, disposePages, openPage, saveState } from './test-pages.ts'
 
-export type RunSessionOptions = {
+type RunSessionOptions = {
   options: RunOptions
   reporters: readonly Reporter[]
   /** Starts every browser in the Playwright driver's place: tests pass a stand-in; absent, the driver starts it. */

@@ -19,7 +19,7 @@ import { describeRead, readWaitsForOne } from '../protocol/reads.ts'
 // as the test may see it, redacted, by Playwright's own rules for a glob, a regular expression or a URL pattern.
 
 /** One look the runner sends for a read, as it sends a check's: answered to the read alone, within `timeoutMs`. */
-export type ReadLook = (command: PageCommand, timeoutMs: number) => Promise<CommandResult>
+type ReadLook = (command: PageCommand, timeoutMs: number) => Promise<CommandResult>
 
 /** What a read needs: the runner's look, and the clock and waits it keeps time with. */
 export type ReadContext = { readonly look: ReadLook; readonly time: RunTime }
