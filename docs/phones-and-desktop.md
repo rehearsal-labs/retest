@@ -107,6 +107,7 @@ Each element type shows under one role, a role `getByRole` finds it by:
 
 - On Android the types are Retest's names for Android's widget classes, such as Button for `android.widget.Button`.
 - An element of any other type shows as `generic` with its name. One with no name is left out, and what it holds shows in its place.
+- A scroll indicator is left out, since it shows where a view is scrolled, not what it holds. On iOS that is an adjustable element that is not an accessibility element, and on macOS a ScrollBar.
 - A field shows its value and a secure field shows `•••`. An iOS field whose value equals its placeholder shows none, since Retest cannot tell the two apart.
 - A switch or checkbox that is on shows `[checked]`, a disabled control `[disabled]`, and a selected one `[selected]`.
 - A secret typed into a field reads as `{{name}}` in the tree, the baseline and the diff.

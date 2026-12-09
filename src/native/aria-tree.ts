@@ -8,7 +8,8 @@ import { checkedReading, enabledReading, fieldTypes, nameOf, readValue, selected
 // takes its role from its platform's table below, and a named iOS element with the `Header` trait is a heading. A static text
 // is a line of text, a field shows its value, and a secure field shows `•••`, as a password field does on the web. Any
 // other type shows as `generic` with its name; one with no name is left out and what it holds shows in its place, as
-// Playwright leaves out a `div`. The tree is the session's, already redacted, so a typed secret reads as `{{name}}`.
+// Playwright leaves out a `div`. A scroll indicator is left out. The tree is the session's, already redacted, so a
+// typed secret reads as `{{name}}`.
 
 /**
  * The role of each element type in a snapshot, per platform, for the common controls; `text` is a line of text. Each
@@ -47,10 +48,13 @@ export function nativeAriaSnapshot(element: NativeElement, platform: NativeKind)
 }
 
 function nodesOf(element: NativeElement, platform: NativeKind): (AriaNode | string)[] {
+  const traits = platform === 'ios-simulator' ? (element.attributes['traits'] ?? '').split(',').map((trait) => trait.trim()) : []
+  // A scroll indicator says where a view is scrolled, not what it holds, and its name changes with the content's
+  // length: a Mac scroll bar, or an iOS adjustable element that is not an accessibility element.
+  if (element.type === 'ScrollBar' || (traits.includes('Adjustable') && element.attributes['accessible'] === 'false')) return []
   const name = spaced(nameOf(element, platform))
   // SwiftUI wraps a section's heading in a container with the trait too, which has no name.
-  const header = platform === 'ios-simulator' && name !== '' && (element.attributes['traits'] ?? '').split(',').some((trait) => trait.trim() === 'Header')
-  const role = header ? 'heading' : nativeAriaRoles[platform][element.type]
+  const role = name !== '' && traits.includes('Header') ? 'heading' : nativeAriaRoles[platform][element.type]
   if (role === 'text') return [spaced(readValue(textReading(element, platform)) ?? '')].filter((text) => text !== '')
   const children = fieldTypes.has(element.type) || element.type === 'Slider' ? [shownValue(element, platform)] : element.children.flatMap((child) => nodesOf(child, platform))
   const held = children.filter((child) => child !== '')

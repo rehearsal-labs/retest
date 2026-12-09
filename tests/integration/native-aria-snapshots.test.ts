@@ -63,7 +63,7 @@ export default defineConfig({ apps: { phone: { platform: 'ios-simulator', appPat
   }
 
   // Each screen as the simulator gave it in a real run; the first cell names the service's port.
-  const screen = (form: string[]): string => [`- list:`, `  - cell: Connected to ${service.url}`, ...form, '  - generic "Vertical scroll bar, 1 page"', '  - generic "Vertical scroll bar, 1 page"', ''].join('\n')
+  const screen = (form: string[]): string => [`- list:`, `  - cell: Connected to ${service.url}`, ...form, ''].join('\n')
   const signInForm = (accountShown: string, passwordShown: string): string[] => ['  - cell:', '    - heading "Sign in"', '  - cell:', `    - textbox${accountShown}`, '  - cell:', `    - textbox${passwordShown}`, '  - cell:', '    - button "Sign in"']
 
   const updated = await run('/matches its baseline|reads as its name/', { args: ['--update-snapshots'] })
