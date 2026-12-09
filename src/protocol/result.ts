@@ -169,8 +169,8 @@ export type RunResult = {
   /** The run's evidence over every attempt. Absent in a run that records nothing, and in runs recorded before it. */
   evidenceStatus?: RunEvidenceStatus
   /**
-   * How many screenshot baselines a run with `--update-screenshots` wrote, so such a run never reads as an ordinary
-   * pass. Absent in a run that wrote none.
+   * How many screenshot and ARIA baselines a run with `--update-screenshots` or `--update-snapshots` wrote, so such a
+   * run never reads as an ordinary pass. Absent in a run that wrote none.
    */
   baselinesWritten?: number
   /**

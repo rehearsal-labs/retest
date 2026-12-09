@@ -227,11 +227,13 @@ describe('diffLines', () => {
     ])
   })
 
-  test('shows both sides whole when they are too long to compare line by line', () => {
-    const many = Array.from({ length: 600 }, (_, index) => `line ${index}`).join('\n')
-    const lines = diffLines(many, `${many}\nextra`)
-    assert.equal(lines.length, 1201)
-    assert.equal(lines.filter((line) => line.kind === 'same').length, 0)
+  test('keeps the lines both texts start and end with, and shows the rest of each side whole when it is too long to compare line by line', () => {
+    const many = (prefix: string): string[] => Array.from({ length: 600 }, (_, index) => `${prefix} ${index}`)
+    const lines = diffLines(['head', ...many('a'), 'tail'].join('\n'), ['head', ...many('b'), 'tail'].join('\n'))
+    assert.equal(lines.length, 1202)
+    assert.deepEqual(lines.filter((line) => line.kind === 'same').map((line) => line.text), ['head', 'tail'])
+    const changed = diffLines(many('a').join('\n'), many('a').map((text) => (text === 'a 300' ? 'a 300 changed' : text)).join('\n'))
+    assert.deepEqual(changed.filter((line) => line.kind !== 'same'), [{ kind: 'expected', text: 'a 300' }, { kind: 'received', text: 'a 300 changed' }], 'one changed line of a long text is found')
   })
 })
 

@@ -186,8 +186,11 @@ export type ScreenshotAccess = {
  */
 export type AriaBaseline = { path: string; text?: string } | { failure: Failure }
 
-/** The tree a passed ARIA check settled on, to be written as its baseline, and the look and place it came from. */
-export type AriaWritten = { app: string; name: string; path: string; tree: string; observationId: string; stepId?: string | undefined; location?: SourceLocation | undefined }
+/** Where a baseline a passed check wrote came from: the app, the look it settled on, and the check's name, step and place. */
+export type BaselineSource = { app: string; name: string; path: string; observationId: string; stepId?: string | undefined; location?: SourceLocation | undefined }
+
+/** The tree a passed ARIA check settled on, to be written as its baseline. */
+export type AriaWritten = BaselineSource & { tree: string }
 
 type Served = { app: string; key: string; command: PictureCommand; picture: KeptPicture | undefined; look: ScreenshotLook; followed: boolean }
 
@@ -294,7 +297,7 @@ export class AttemptScreenshots implements ScreenshotAccess {
     const path = ariaBaselineFile(this.#testFile, name)
     if (this.#baselines.updateSnapshots) return { path }
     const read = this.#baselines.readText(path)
-    if (read.ok) return read.text.trim() === '' ? { failure: failure('usage', `The baseline at ${path} is empty. Run with --update-snapshots to write it again.`) } : { path, text: read.text }
+    if (read.ok) return read.text.trim() === '' ? { failure: failure('setup_failed', `The baseline at ${path} is empty. Run with --update-snapshots to write it again.`) } : { path, text: read.text }
     if (!read.missing) return { failure: failure('setup_failed', read.problem) }
     return { failure: failure('check_failed', `No baseline named ${JSON.stringify(name)} exists at ${path}. Run with --update-snapshots to save the tree as the baseline.`) }
   }
@@ -306,7 +309,7 @@ export class AttemptScreenshots implements ScreenshotAccess {
     return undefined
   }
 
-  #emitWritten(written: Omit<AriaWritten, 'tree'>, replaced: boolean, size: { width?: number; height?: number; scale?: number }): void {
+  #emitWritten(written: BaselineSource, replaced: boolean, size: { width?: number; height?: number; scale?: number }): void {
     const { testId, attemptId } = this.#context
     const { app, observationId, name, path, stepId, location } = written
     const body: EventBody = {

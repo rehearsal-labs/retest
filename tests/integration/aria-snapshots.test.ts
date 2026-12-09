@@ -23,6 +23,9 @@ const pages = {
   '/form': `<main><label>Email <input id="email"></label><label>Password <input id="password" type="password"></label><label>PIN <input id="pin" type="password" role="searchbox"></label>
 <label>Token <input id="token"></label><label>Note <textarea id="note"></textarea></label><p id="account"></p></main>
 <script>document.getElementById('email').addEventListener('input', (event) => { document.getElementById('account').textContent = 'Account ' + event.target.value })</script>`,
+  '/shop': '<main><h2>Order #12</h2><p>Total: $49</p><a href="/c++/ref">Guide</a></main>',
+  '/rows': `<ul>${Array.from({ length: 5000 }, (_, index) => `<li>Row ${index}</li>`).join('')}</ul>`,
+  '/empty': '<div data-testid="empty"></div>',
   // 150 items, past 4,096 characters, with item 140 changed.
   '/long': `<ul>${Array.from({ length: 150 }, (_, index) => `<li>Item number ${index} of the long list${index === 140 ? ', changed' : ''}</li>`).join('')}</ul>`,
 }
@@ -97,6 +100,40 @@ test('a long tree fails with its difference shown', { apps: ['web'] }, async ({ 
   await expect(web.getByRole('list')).toMatchAriaSnapshot(['- list:', ...items].join('\\n'), { timeout: 1000 })
 })
 
+test('a name Playwright single-quotes and a text match by their patterns, beside a copied url line', { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/shop')
+  await expect(web.getByRole('main')).toMatchAriaSnapshot(\`
+    - main:
+      - heading /Order #\\\\d+/ [level=2]
+      - paragraph: /Total: \\\\$\\\\d+/
+      - link "Guide":
+        - /url: /c++/ref
+  \`)
+})
+
+test('a soft check with a missing baseline lets the test go on', { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/')
+  await expect.soft(web).toMatchAriaSnapshot('missing')
+  await expect(web.getByRole('button')).toHaveText('Pay $49')
+})
+
+test('baselines with a byte order mark and Windows line endings match', { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/')
+  await expect(web.getByRole('main')).toMatchAriaSnapshot('marked')
+  await expect(web.getByRole('main')).toMatchAriaSnapshot('windows')
+})
+
+test('a tree of 5,000 rows matches', { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/rows')
+  const rows = Array.from({ length: 5000 }, (_, index) => '  - listitem: Row ' + index)
+  await expect(web.getByRole('list')).toMatchAriaSnapshot(['- list:', ...rows].join('\\n'))
+})
+
+test('an empty tree writes no baseline', { apps: ['web'] }, async ({ web }) => {
+  await web.goto('/empty')
+  await expect(web.getByTestId('empty')).toMatchAriaSnapshot('empty')
+})
+
 test('.not is refused', { apps: ['web'] }, async ({ web }) => {
   await web.goto('/')
   await expect(web).not.toMatchAriaSnapshot('- main')
@@ -168,6 +205,12 @@ describe('ARIA snapshots', () => {
 
     const updated = await run(t, root, 'the page matches its baseline', { args: ['--update-snapshots'] })
     assert.equal(updated.exit.code, 0, updated.stdout + updated.stderr)
+    const inline = await run(t, root, '/fails with a line diff|writes no baseline/', { args: ['--update-snapshots'] })
+    assert.equal(failed(inline, 'an inline snapshot fails with a line diff').failure.class, 'check_failed', '--update-snapshots still compares an inline snapshot')
+    const empty = testNamed(inline, 'an empty tree writes no baseline').failure
+    assert.deepEqual([empty?.class, empty?.message], ['usage', 'The ARIA tree is empty, so Retest wrote no baseline at tests/__snapshots__/aria.retest.ts/empty.aria.yml. An empty tree proves nothing: check an element that holds something.'])
+    assert.equal(existsSync(join(root, 'tests/__snapshots__/aria.retest.ts/empty.aria.yml')), false)
+    assert.equal(eventsOf(inline.events, 'baseline.written').length, 0)
     assert.equal(updated.result?.baselinesWritten, 1)
     const written = eventsOf(updated.events, 'baseline.written')
     assert.deepEqual(written.map((event) => [event.name, event.path, event.width, event.replaced]), [['checkout', checkout, undefined, false]])
@@ -223,7 +266,28 @@ describe('ARIA snapshots', () => {
     const refused = await run(t, root, '/is refused|are refused/')
     assert.equal(refused.exit.code, 1, refused.stderr)
     assert.deepEqual([testNamed(refused, '.not is refused').failure?.class, testNamed(refused, '.not is refused').failure?.message], ['usage', 'toMatchAriaSnapshot has no .not, since a tree that differs in any line would pass it. Write the tree you expect instead.'])
-    assert.equal(testNamed(refused, 'an empty snapshot is refused').failure?.message, 'toMatchAriaSnapshot() got an empty snapshot, so the check proves nothing. Write the tree you expect, or the name of its baseline.')
+    const empty = testNamed(refused, 'an empty snapshot is refused').failure
+    assert.deepEqual([empty?.class, empty?.message], ['usage', 'toMatchAriaSnapshot() got an empty snapshot, so the check proves nothing. Write the tree you expect, or the name of its baseline.'])
+  })
+
+  test('patterns read a name Playwright single-quotes and a text, a copied url line is no pattern, a soft missing baseline goes on, and a baseline file may have a byte order mark or Windows line endings', async (t) => {
+    const root = await project(t)
+    const snapshots = 'tests/__snapshots__/aria.retest.ts'
+    await writeFiles(root, { [`${snapshots}/marked.aria.yml`]: `\uFEFF${tree.join('\n')}\n`, [`${snapshots}/windows.aria.yml`]: `${tree.join('\r\n')}\r\n` })
+    const finished = await run(t, root, '/by their patterns|lets the test go on|Windows line endings/')
+    assert.equal(finished.exit.code, 1, finished.stdout + finished.stderr)
+    for (const name of ['a name Playwright single-quotes and a text match by their patterns, beside a copied url line', 'baselines with a byte order mark and Windows line endings match']) {
+      assert.equal(testNamed(finished, name).status, 'passed', JSON.stringify(testNamed(finished, name).failure))
+    }
+    const soft = testNamed(finished, 'a soft check with a missing baseline lets the test go on')
+    assert.deepEqual([soft.status, soft.failure?.class], ['failed', 'check_failed'])
+    assert.ok(eventsOf(finished.events, 'assertion.passed').some((event) => event.testId === soft.testId && event.matcher === 'toHaveText'), 'the test went on to its next check')
+  })
+
+  test('a tree of 5,000 rows is read and matched within the check\'s own time', async (t) => {
+    const root = await project(t)
+    const finished = await run(t, root, '5,000 rows')
+    assert.equal(finished.exit.code, 0, finished.stdout + finished.stderr)
   })
 })
 

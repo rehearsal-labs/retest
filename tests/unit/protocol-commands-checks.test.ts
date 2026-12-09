@@ -8,6 +8,7 @@ import type { OptionChoiceRecord } from '../../src/protocol/option-choices.ts'
 import type { ParseResult } from '../../src/protocol/schema.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { ariaLines, ariaMatches, ariaShown, ariaSnapshotProblem } from '../../src/protocol/aria-snapshot.ts'
 import { commandResultSchema, pageCommandSchema } from '../../src/protocol/commands.ts'
 import { retestEventSchema } from '../../src/protocol/events.ts'
 import {
@@ -727,5 +728,35 @@ describe('observedRecord and observation ids', () => {
 
     assert.deepEqual([1, 2, 13].map(formatObservationId), ['o1', 'o2', 'o13'])
     for (const sequence of [0, -1, 1.5, Number.NaN, 2 ** 53]) assert.throws(() => formatObservationId(sequence), RangeError)
+  })
+})
+
+// The trees here are what Playwright 1.65.1's ariaSnapshot() writes for each page, read on Chromium, Firefox and WebKit.
+describe('ARIA snapshots', () => {
+  test('a name or a text written /pattern/ matches by it, on a line Playwright single-quotes or not, and nothing else is a pattern', () => {
+    const matches = (expected: string, received: string): boolean => ariaMatches([expected], [received])
+    assert.ok(matches('- heading /Order #\\d+/ [level=2]', `- 'heading "Order #12" [level=2]'`), 'a name that holds " #"')
+    assert.ok(matches('- button /Step 1: Pay/', `- 'button "Step 1: Pay"'`), "a name that holds ': ', in a key the snapshot left unquoted")
+    assert.ok(matches(`- 'button /Sam''s: Pay/'`, `- 'button "Sam''s: Pay"'`), 'a single quote doubled inside the quotes')
+    assert.ok(matches('- link /[a/b]c/', '- link "bc"'), 'a slash in a character class')
+    assert.ok(matches('- paragraph: /Order #\\d+/', '- paragraph: "Order #12"'), 'a text in double quotes')
+    assert.ok(matches('- text: /Total: \\$\\d+/', '- text: "Total: $49"'), 'a text pattern that holds ": "')
+    assert.ok(matches('- paragraph: /Order \\d+/', '- paragraph: Order 4821'), 'a text without quotes')
+    assert.ok(!matches('- paragraph: /Order #\\d+/', '- paragraph: Total'))
+    assert.ok(!matches('- paragraph: "/a+/"', '- paragraph: aaa'), 'a quoted text is no pattern')
+    assert.ok(!matches('- /url: /c.+/', '- /url: /c++/ref'), 'a property is no pattern')
+    const copied = '- link "C":\n  - /url: /c++/ref\n- link "Login":\n  - /url: /(auth/login'
+    assert.equal(ariaSnapshotProblem({ text: copied }), undefined, 'a copied tree with /url: lines is no usage error')
+    assert.ok(ariaMatches(ariaLines(copied), ariaLines(copied)))
+    assert.match(ariaSnapshotProblem({ text: '- paragraph: /(foo/' }) ?? '', /^has the pattern \/\(foo\/, which is not a RegExp/)
+    assert.equal(ariaSnapshotProblem({ name: 'page', text: '- paragraph: /(foo/' }), undefined, "a baseline's text that only looks like a pattern")
+    assert.ok(ariaMatches(['- paragraph: /(foo/'], ['- paragraph: /(foo/']))
+  })
+
+  test('a baseline is read without its byte order mark and Windows line endings, and a diff pairs a pattern past an added line', () => {
+    assert.deepEqual(ariaLines('\uFEFF- main:\r\n  - button "Pay"\r\n'), ['- main:', '  - button "Pay"'])
+    const expected = ['- list:', '  - listitem: /Row \\d+/', '  - button /Pay \\$\\d+/']
+    const received = ['- list:', '  - listitem: Row 1', '  - listitem: Row 2', '  - button "Pay $49"']
+    assert.equal(ariaShown(expected, received), ['- list:', '  - listitem: /Row \\d+/', '  - listitem: Row 2', '  - button /Pay \\$\\d+/'].join('\n'))
   })
 })

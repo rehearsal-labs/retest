@@ -489,14 +489,14 @@ function ariaRule(snapshot: readonly string[] | string): SingleRule {
   return {
     matcher: 'toMatchAriaSnapshot',
     expected: expected?.join('\n') ?? `a tree to write as the baseline ${quoteText(String(snapshot))}`,
-    comparison: 'the whole tree, line by line and exactly, once both lose their blank first and last lines and the indentation all their lines share; a name written /pattern/ is a RegExp search in the name',
+    comparison: 'the whole tree, line by line and exactly, once both lose their blank first and last lines and the indentation all their lines share; a name or a text written /pattern/ is a RegExp search in it',
     holds: (observation) => {
       const lines = tree(observation)
       return lines === undefined ? undefined : expected === undefined || ariaMatches(expected, lines)
     },
     actual: (observation) => {
       const lines = tree(observation)
-      return lines === undefined ? null : ariaShown(expected ?? lines, lines)
+      return lines === undefined ? null : expected === undefined ? lines.join('\n') : ariaShown(expected, lines)
     },
     unmet: (observation, locator) => (tree(observation) === undefined ? `Retest could not read the ARIA tree of ${locator}.` : `The ARIA tree of ${locator} does not match the snapshot.`),
     met: (_observation, locator) => `The ARIA tree of ${locator} matches the snapshot.`,

@@ -18,7 +18,7 @@ import { baselineHoldMs, pictureWaits, screenshotCheck, screenshotRequest } from
 import { lookUntil } from './look-until.ts'
 
 /** A look a check sends: at a locator's elements, at the page, a layout measure, or a picture. */
-export type LookCommand = Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
+type LookCommand = Extract<PageCommand, { kind: 'observe' | 'observePage' | 'observeLayout' | 'observeScreenshot' }>
 
 /** An assertion as a check writes it, before the runner judges it again on the look it names. */
 export type CheckAssertion = Extract<ChildEvent, { type: 'assertion.passed' | 'assertion.failed' }>
