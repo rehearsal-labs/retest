@@ -214,7 +214,7 @@ describe('init in a new project', () => {
     const project = temporaryFolder()
     await init(project, ['--yes', '--ci', 'github'])
     const before = snapshot(project)
-    const { code, stdout, installs } = await init(project, ['--yes', '--ci', 'github'])
+    const { code, stdout, installs } = await init(project, ['--yes', '--ci', 'github'], { config: loadedConfig(project, { apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) } }) })
     assert.equal(code, 0)
     assert.deepEqual(snapshot(project), before)
     assert.deepEqual(installs, [], 'package.json lists every package, so nothing is installed')
@@ -715,8 +715,7 @@ describe('init and the MCP server', () => {
         '      "env": {',
         '        "MY_FLAG": "1",',
         '        "APP_PASSWORD": "${env:APP_PASSWORD}",',
-        '        "PATH": "${env:PATH}",',
-        '        "TMPDIR": "${env:TMPDIR}"',
+        '        "PATH": "${env:PATH}"',
         '      },',
         '      "timeout": 900,',
         '      "type": "stdio"',
@@ -790,7 +789,7 @@ describe('init and the MCP server', () => {
           '      }',
           '    }',
           '',
-          '  .codex/config.toml sets the retest server in a way init does not change. Set its table to these lines:',
+          '  .codex/config.toml has a retest table that init does not change. Check that it holds these lines:',
           '    [mcp_servers.retest]',
           '    command = "npx"',
           '    args = ["retest", "mcp"]',
@@ -802,6 +801,28 @@ describe('init and the MCP server', () => {
       ),
       stdout,
     )
+  })
+
+  test('a config that is there is read after the install, one that does not load is named, and Codex servers in another form are left', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    writeFileSync(join(project, 'retest.config.ts'), '// existing\n')
+    mkdirSync(join(project, '.codex'))
+    writeFileSync(join(project, '.codex/config.toml'), 'mcp_servers.docs.command = "docs-mcp"\n')
+    const config = loadedConfig(project, { apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) }, secrets: { password: env('SHOP_PASSWORD') } })
+    let installed = false
+    const loadConfig: CliDependencies['loadConfig'] = async () => {
+      if (!installed) throw new Error("Cannot find package 'retest'")
+      return { ok: true, config }
+    }
+    const { code, stdout } = await init(project, ['--yes', '--mcp', 'claude,codex'], { loadConfig, install: () => ((installed = true), { kind: 'exited', code: 0 }) })
+    assert.equal(code, 0)
+    assert.ok(stdout.indexOf('  Running npm install') < stdout.indexOf('.mcp.json'), stdout)
+    assert.match(read(project, '.mcp.json'), /"SHOP_PASSWORD": "\$\{SHOP_PASSWORD\}"/)
+    assert.equal(read(project, '.codex/config.toml'), 'mcp_servers.docs.command = "docs-mcp"\n')
+    assert.ok(stdout.includes('  .codex/config.toml sets its MCP servers in a form init does not edit. Add these lines to it yourself:\n    [mcp_servers.retest]\n'), stdout)
+    installed = false
+    const again = await init(project, ['--yes', '--no-install', '--mcp', 'claude'], { loadConfig })
+    assert.ok(again.stdout.includes('\n  retest.config.ts did not load, so init named none of its secrets. Once it loads, run npx retest init again.\n'), again.stdout)
   })
 
   test('a file that links outside the project is left as is and its lines are printed, while a link inside is followed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {

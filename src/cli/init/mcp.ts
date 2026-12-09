@@ -17,8 +17,8 @@ export const agentFiles: Readonly<Record<CodingAgent, { label: string; file: str
   antigravity: { label: 'Antigravity CLI', file: '.agents/mcp_config.json', command: 'agy' },
 }
 
-/** How the project runs a package's binary, and the variables the config's secrets read. */
-export type McpServer = { manager: PackageManager; secrets: readonly string[]; platform: NodeJS.Platform }
+/** How the project runs a package's binary, the variables the config's secrets read, and where `init` runs. */
+export type McpServer = { manager: PackageManager; secrets: readonly string[]; platform: NodeJS.Platform; env: Environment }
 
 /** What `init` did to one agent's file, and the lines to add by hand when it could not change the file safely. */
 export type McpSetup = { change: FileChange; byHand?: string }
@@ -46,7 +46,9 @@ export function setUpMcp(root: string, agents: readonly CodingAgent[], server: M
   const launch = { command, args: [...rest, 'retest', 'mcp'] }
   // The config's secrets, PATH and the temporary folder, so the server reaches the session holder a terminal reaches.
   const variables = [...new Set([...server.secrets, 'PATH', ...(server.platform === 'win32' ? ['TEMP', 'TMP'] : ['TMPDIR'])])]
-  return agents.map((agent) => (agent === 'codex' ? codexSetup(root, launch, variables) : jsonSetup(root, agent, launch, variables)))
+  // Grok Build's docs give its Cursor file no default for a variable, so a TMPDIR unset here is left out of its entry.
+  const grok = hostVariable(server.env, 'TMPDIR') === undefined ? variables.filter((name) => name !== 'TMPDIR') : variables
+  return agents.map((agent) => (agent === 'codex' ? codexSetup(root, launch, variables) : jsonSetup(root, agent, launch, agent === 'grok-build' ? grok : variables)))
 }
 
 function jsonSetup(root: string, agent: Exclude<CodingAgent, 'codex'>, launch: { command: string; args: string[] }, variables: readonly string[]): McpSetup {
@@ -91,8 +93,9 @@ function codexSetup(root: string, launch: { command: string; args: string[] }, v
   const right = lines.every((line) => own.includes(line) || (line.startsWith('tool_') && own.some((row) => /^tool_timeout_sec\s*=/.test(row))))
   const label = 'Codex, once you trust the project'
   if (start !== -1 && right) return changed(file, 'left as is', label)
-  if (start !== -1 || rows.some((row) => /^(?:\[\s*mcp_servers\s*\]|mcp_servers\s*[=.])/.test(row))) {
-    return byHand(file, `${file} sets the retest server in a way init does not change. Set its table to these lines:`, table)
+  if (start !== -1) return byHand(file, `${file} has a retest table that init does not change. Check that it holds these lines:`, table)
+  if (rows.some((row) => /^(?:\[\s*mcp_servers\s*\]|mcp_servers\s*[=.])/.test(row))) {
+    return byHand(file, `${file} sets its MCP servers in a form init does not edit. Add these lines to it yourself:`, table)
   }
   if (linksOut(root, file)) return byHand(file, `${file} is behind a link that leads outside the project, so init left it as is. Add these lines to it yourself:`, table)
   mkdirSync(dirname(join(root, file)), { recursive: true })
