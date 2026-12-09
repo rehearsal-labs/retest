@@ -477,6 +477,25 @@ async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<
   return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'android', serial: device.serial, folder, bootedHere, lock: lock.holder }, session, bundle, execution }) }
 }
 
+/**
+ * Whether a run can use the Android device a target names, as doctor asks: agent-device lists it, and it runs, or it
+ * is an emulator a run boots. Starts agent-device in a folder of its own and boots nothing.
+ *
+ * @example await readAndroidTarget(target.device, loaded.start, systemTools) // { ok: true, running: false }
+ */
+export async function readAndroidTarget(wanted: Extract<AgentDeviceTargetConfig, { readonly platform: 'android' }>['device'], start: AgentDeviceStarter, tools: NativeTools): Promise<{ readonly ok: true; readonly running: boolean } | { readonly ok: false; readonly problem: string }> {
+  const folder = await makeOwnedFolder('retest-agent-device-', tools)
+  try {
+    const host = await start({ stateDir: folder, env: childEnvironment(undefined, tools.hiddenVariables), cwd: folder })
+    const found = await findAndroidDevice(host, wanted, { timeoutMs: 30_000 }).finally(() => host.close(30_000))
+    if (!found.ok) return found
+    if (!found.device.booted && found.device.kind !== 'emulator') return { ok: false, problem: `The Android device ${describeAndroidDevice(wanted)} is not running, and Retest boots only an emulator.` }
+    return { ok: true, running: found.device.booted }
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+}
+
 // One Retest process drives an Android device at a time, across every process on the machine: a kernel lock on its
 // serial, which the system lets go when the holding process ends, and which its holder names by writing its pid.
 async function holdDeviceLock(serial: string, tools: NativeTools): Promise<{ readonly ok: true; readonly holder: ChildProcess } | { readonly ok: false; readonly problem: string }> {

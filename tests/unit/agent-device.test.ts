@@ -37,7 +37,7 @@ describe('agent-device doctor checks and screenshot sources', () => {
   const subject = { group: 'phone', subject: "{ platform: 'ios-simulator', driver: 'agent-device' }" }
   const loader = (version: string) => () => Promise.resolve({ module: { startAgentDevice: () => Promise.reject(new Error('doctor starts nothing')) }, version })
 
-  test('doctor names the installed agent-device and the app, or what is missing, and starts nothing', async (t) => {
+  test('doctor names the installed agent-device, the app and on Android the device, or what is missing', async (t) => {
     const folder = await mkdtemp(join(tmpdir(), 'retest-doctor-agent-device-'))
     t.after(() => rm(folder, { recursive: true, force: true }))
     const app = join(folder, 'TaskPhone.app')
@@ -48,16 +48,23 @@ describe('agent-device doctor checks and screenshot sources', () => {
     const android: LoadedAgentDeviceTarget = { name: 'android', platform: 'android', appPath: apk, package: 'com.example.tasks', device: { serial: 'emulator-5554' }, driver: 'agent-device' }
     const ready = await checkAgentDeviceTarget(subject, ios, loader(agentDeviceVersion))
     assert.deepEqual(ready, { ...subject, ok: true, text: `agent-device ${agentDeviceVersion} is installed, and the app is there; doctor starts neither` })
-    const androidRow = await checkAgentDeviceTarget(subject, android, loader(agentDeviceVersion))
-    assert.ok(androidRow.ok)
-    assert.match(androidRow.text, /has not run on a real emulator or device yet/)
+    // On Android doctor asks agent-device which devices it lists, and boots none.
+    const listed = [{ platform: 'android', name: 'Pixel_9', kind: 'emulator', booted: true, identifiers: { serial: 'emulator-5554' } }, { platform: 'android', name: 'proof35', kind: 'emulator', booted: false, identifiers: { serial: 'proof35' } }]
+    const lists = () => Promise.resolve({ module: { startAgentDevice: () => Promise.resolve({ client: { devices: { list: () => Promise.resolve(listed) } }, close: () => Promise.resolve({}) }) }, version: agentDeviceVersion })
+    const rows = await Promise.all([{ serial: 'emulator-5554' }, { name: 'proof35' }, { serial: 'emulator-5600' }].map((device) => checkAgentDeviceTarget(subject, { ...android, device }, lists)))
+    assert.deepEqual(rows.map((row) => row.text), [
+      `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists emulator-5554 as running`,
+      `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists proof35 as an emulator a run boots`,
+      'agent-device finds no Android emulator or device with the serial emulator-5600: it lists Pixel_9 (emulator-5554), proof35 (proof35).',
+    ])
+    assert.deepEqual(rows.map((row) => row.ok), [true, true, false])
     const other = await checkAgentDeviceTarget(subject, ios, loader('0.20.0'))
     assert.ok(!other.ok)
     assert.match(other.text, /installed agent-device is 0\.20\.0/)
     const missing = await checkAgentDeviceTarget(subject, { ...ios, appPath: join(folder, 'Missing.app') }, loader(agentDeviceVersion))
     assert.ok(!missing.ok && /No app at/.test(missing.text))
     // A native target's row goes to the agent-device row when the target runs through it.
-    const routed = await checkNativeTarget({ app: 'phone', subject: subject.subject, target: android, env: {} }, { loadAgentDevice: loader(agentDeviceVersion) })
+    const routed = await checkNativeTarget({ app: 'phone', subject: subject.subject, target: android, env: {} }, { loadAgentDevice: lists })
     assert.ok(routed.ok && /APK is there/.test(routed.text))
   })
 

@@ -6,7 +6,9 @@ import type { NativeTools } from '../../native/processes.ts'
 import type { Check } from '../doctor/checks.ts'
 import type { Environment } from '../terminal.ts'
 import { lstat } from 'node:fs/promises'
+import { errorMessage } from '../../protocol/failures.ts'
 import { agentDeviceTarget } from '../../config/native-targets.ts'
+import { readAndroidTarget } from '../../native/agent-device/runtime.ts'
 import { agentDeviceVersion, loadAgentDevice } from '../../native/agent-device/package.ts'
 import { checkXcode, nativePins } from '../../native/executors.ts'
 import { buildPlatform, cacheFolders, cacheVariable, describePin, describePlatform, findPin, inspectBuild, pinnedBuilds } from './builds.ts'
@@ -74,8 +76,11 @@ export async function checkAgentDeviceTarget(check: { readonly group: string; re
   if (!loaded.ok) return { ...check, ok: false, text: loaded.failure.message }
   const present = await lstat(target.appPath).then((stats) => (target.platform === 'android' ? stats.isFile() : stats.isDirectory()), () => false)
   if (!present) return { ...check, ok: false, text: `No ${target.platform === 'android' ? 'APK' : 'app'} at ${target.appPath}, the path appPath gives.`, fix: 'Build the app there, or change the path.' }
-  const unverified = target.platform === 'android' ? '; Android through agent-device has not run on a real emulator or device yet' : ''
-  return { ...check, ok: true, text: `agent-device ${agentDeviceVersion} is installed, and the ${target.platform === 'android' ? 'APK' : 'app'} is there; doctor starts neither${unverified}` }
+  if (target.platform !== 'android') return { ...check, ok: true, text: `agent-device ${agentDeviceVersion} is installed, and the app is there; doctor starts neither` }
+  const device = await readAndroidTarget(target.device, loaded.start, systemTools).catch((error: unknown) => ({ ok: false as const, problem: `Retest could not ask agent-device for the Android devices: ${errorMessage(error)}` }))
+  if (!device.ok) return { ...check, ok: false, text: device.problem, fix: 'Start the emulator, or name one that agent-device lists.' }
+  const name = 'serial' in target.device ? target.device.serial : target.device.name
+  return { ...check, ok: true, text: `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists ${name} as ${device.running ? 'running' : 'an emulator a run boots'}` }
 }
 
 /** What `checkScreenRecording` reads with: the tools, the system's unless a test passes fakes, and a stop. */
