@@ -431,7 +431,7 @@ describe('Electron targets', () => {
         },
       })
       assert.deepEqual(message.sort(), [
-        'apps.desktop.appPth: unknown key',
+        'apps.desktop.appPth: unknown key. Did you mean appPath?',
         'apps.desktop.emulate: unknown key',
         'apps.desktop.headless: unknown key',
         'apps.desktop.proxy: unknown key',

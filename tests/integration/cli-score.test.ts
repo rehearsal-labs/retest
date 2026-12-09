@@ -114,7 +114,7 @@ describe('retest score <url>', () => {
       '',
       'Fix next:',
       `  1. (+17 pts) ${site}/names: 2 buttons are named "Delete", under heading "Milk" and under heading "Eggs". Give each a name of its own, such as an aria-label that names its item.`,
-      `  2. (+12 pts) ${site}/names: 2 buttons have no name: <button class="icon edit"> and <button class="icon trash">. Add an aria-label, a label or a data-testid.`,
+      `  2. (+12 pts) ${site}/names: 2 buttons have no name: <button class="icon edit"> and <button class="icon trash">. Give each a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find them.`,
       '',
       '71 is below --min-score 90.',
       '',
@@ -217,7 +217,7 @@ describe('retest score [files...]', () => {
       pages: 2,
       fixes: [
         { points: 9, where: hollow, what: 'The test still passes when POST /notes/api/inbox answers 500. Check what the server kept, such as the record after a reload.' },
-        { points: 5, where: tools, what: '2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Add an aria-label, a label or a data-testid.' },
+        { points: 5, where: tools, what: '2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Give each a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find them.' },
       ],
       exitCode: 1,
     })
@@ -239,7 +239,7 @@ describe('retest score [files...]', () => {
       '',
       'Fix next:',
       `  1. (+9 pts) ${hollow}: The test still passes when POST /notes/api/inbox answers 500. Check what the server kept, such as the record after a reload.`,
-      `  2. (+5 pts) ${tools}: 2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Add an aria-label, a label or a data-testid.`,
+      `  2. (+5 pts) ${tools}: 2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Give each a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find them.`,
       '',
     ].join('\n'))
 

@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { openingCapabilities, undeclared } from '../../driver/capabilities.ts'
 import { checkElectronFiles, readElectronVersion } from '../../driver/electron.ts'
 import { playwrightCapabilities } from '../../driver/playwright/capabilities.ts'
+import { aiSdkProviders, missingPackage, type AiSdkProvider } from '../../evaluation/ai-sdk.ts'
 import { environmentCredential, judgeVariables, learnJudgeCredentials } from '../../evaluation/judges.ts'
 import { meetsMinimum, minimumNodeVersion, probeTransformer } from '../../loader/node.ts'
 import { systemTools } from '../../native/processes.ts'
@@ -90,7 +91,7 @@ export async function runChecks(config: LoadedConfig, context: CheckContext): Pr
   checks.push(...(await checkScreenRecording(config, { tools: { ...(context.tools ?? systemTools), ...hidden }, signal: context.dependencies.signal })))
   checks.push(...await checkMedia(config, context.dependencies.env))
   checks.push(...checkSecrets(secrets))
-  checks.push(...checkJudgeCredentials(config, context.dependencies.env))
+  checks.push(...checkJudgeCredentials(config, context.dependencies.env), ...checkJudgePackages(config))
   return redactChecks(checks, redactor)
 }
 
@@ -313,6 +314,20 @@ function checkJudgeCredentials(config: LoadedConfig, env: CheckDependencies['env
     const check = { group: 'judges', subject: `${judge.name}.${name}` }
     return [typeof read === 'string' ? { ...check, ok: true, text: `${source.env} is set` } : { ...check, ok: false, text: read.problem }]
   }))
+}
+
+// Retest's AI SDK adapter imports ai and its provider's package when a check first uses its judge. Doctor only resolves
+// each, as that import would, and names one that is missing as a run names it.
+function checkJudgePackages(config: LoadedConfig): Check[] {
+  const missing = new Map<string, string>()
+  for (const judge of config.evaluation?.judges.values() ?? []) {
+    const provider = Object.keys(aiSdkProviders).find((each): each is AiSdkProvider => each === judge.options['provider'])
+    if (judge.adapter.kind !== 'package' || judge.adapter.specifier !== 'retest/evaluation/ai-sdk' || provider === undefined) continue
+    for (const name of ['ai', aiSdkProviders[provider]] as const) {
+      try { import.meta.resolve(name) } catch (error) { if (!missing.has(name)) missing.set(name, missingPackage(name, provider, errorMessage(error))) }
+    }
+  }
+  return [...missing].map(([name, text]) => ({ group: 'judges', subject: name, ok: false, text }))
 }
 
 /**

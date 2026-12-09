@@ -532,6 +532,18 @@ process.exit(1)
       assert.match(unset.stdout, new RegExp(`visual\\.apiKey\\s+\\S+ The credential apiKey of the judge "visual" reads ${variable}, which is not set\\. Set it in the environment that runs Retest\\.\\n`))
     })
 
+    test('names each package an AI SDK judge imports that is not installed, as a run names it', async () => {
+      // This repository installs neither ai nor @ai-sdk/anthropic, so both are missing here.
+      const root = tempProject({ 'retest.config.ts': '' })
+      const judges = { words: { adapter: 'retest/evaluation/ai-sdk', credentials: { apiKey: env(variable) }, options: { provider: 'anthropic', model: 'claude-sonnet-5' }, accepts: ['text'] } }
+      const fake = fakeCli({ cwd: root, config: loadedConfig(root, { apps: { web: chromium() }, evaluation: { judges } }), env: { [variable]: key }, launchBrowser: async (launch) => fakeBrowser(launch.executablePath) })
+      assert.equal(await fake.cli(['doctor']), 2)
+      const install = 'Install ai@\\^7 and @ai-sdk/anthropic@\\^4 in the project that runs Retest\\.'
+      assert.match(fake.stdout.text, new RegExp(`\\n\\s+ai\\s+\\S+ The AI SDK judge needs the package ai, which is not installed\\. ${install}\\n`))
+      assert.match(fake.stdout.text, new RegExp(`\\n\\s+@ai-sdk/anthropic\\s+\\S+ The AI SDK judge needs the package @ai-sdk/anthropic, which is not installed\\. ${install}\\n`))
+      assert.match(fake.stdout.text, /2 problems\./)
+    })
+
     test('without a judge the server sees the variable, so the check above can tell', async () => {
       const checked = await doctor(false)
       assert.match(serverLog(checked.root), /the judge variable is present/)

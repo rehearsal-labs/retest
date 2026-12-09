@@ -540,6 +540,13 @@ describe('validateConfig: what it rejects', () => {
     assert.deepEqual(problems({ apps: { web: chromium({ executablePath: '' }) } }), ['apps.web.executablePath: expected a path, received ""'])
   })
 
+  test('an unknown key names the nearest key its object takes, when a typo could explain it', () => {
+    const address = 'http://127.0.0.1:4173'
+    assert.deepEqual(problems({ apps: { web: { browser: 'firefox', baseURL: address } } }), ['apps.web.baseURL: unknown key. Did you mean baseUrl?'])
+    assert.deepEqual(problems({ apps: { web: { targets: { chromium: chromium() }, baseURL: address } } }), ['apps.web.baseURL: unknown key. Did you mean baseUrl?'])
+    assert.deepEqual(problems({ apps: { web: chromium({ baseUrl: address }) }, secret: {} }), ['secret: unknown key. Did you mean secrets?'])
+  })
+
   test('app settings belong to the app, never to a target inside it', () => {
     const inside = { targets: { beta: { ...chrome({ channel: 'beta' }), baseUrl: 'http://127.0.0.1:4173', start: { command: 'x', ready: 'http://x' } } } }
     assert.deepEqual(problems({ apps: { web: inside } }), [
@@ -737,7 +744,7 @@ describe('validateConfig: what it rejects', () => {
     assert.deepEqual(problems({ apps: webApps, states: ['signed-in', 'signed-in'] }), ['states[1]: repeats states[0]'])
     assert.deepEqual(problems({ apps: webApps, timeouts: { acton: 5, test: 0, action: maxTimeout + 1 } }), [
       'timeouts.test: expected integer >= 1, received 0',
-      'timeouts.acton: unknown key',
+      'timeouts.acton: unknown key. Did you mean action?',
     ])
     assert.deepEqual(problems({ apps: webApps, timeouts: { action: maxTimeout + 1 } }), [
       `timeouts.action: expected integer <= ${maxTimeout}, received ${maxTimeout + 1}`,

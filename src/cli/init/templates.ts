@@ -72,9 +72,9 @@ export function configSource(answers: InitAnswers): string {
 export const exampleTestSource: string = [
   `import { expect, test } from '${packageName}'`,
   '',
-  "test('shows the home page', async ({ page }) => {",
+  "test('loads the home page', async ({ page }) => {",
   "  await page.goto('/')",
-  "  await expect(page.getByRole('main')).toBeVisible()",
+  "  await expect(page.locator('body')).toBeAttached()",
   '})',
   '',
 ].join('\n')

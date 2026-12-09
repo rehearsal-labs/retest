@@ -18,7 +18,7 @@ retest score: 71 / 100 for http://localhost:3000/tasks
 
 Fix next:
   1. (+17 pts) http://localhost:3000/tasks: 2 buttons are named "Delete", under heading "Milk" and under heading "Eggs". Give each a name of its own, such as an aria-label that names its item.
-  2. (+12 pts) http://localhost:3000/tasks: 2 buttons have no name: <button class="icon edit"> and <button class="icon trash">. Add an aria-label, a label or a data-testid.
+  2. (+12 pts) http://localhost:3000/tasks: 2 buttons have no name: <button class="icon edit"> and <button class="icon trash">. Give each a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find them.
 ```
 
 The card names the address Retest scored, after any redirect.
@@ -46,7 +46,7 @@ App testability (2 pages)
 
 Fix next:
   1. (+9 pts) tests/notes.retest.ts:17: The test still passes when POST /notes/api/inbox answers 500. Check what the server kept, such as the record after a reload.
-  2. (+5 pts) http://localhost:3000/notes/tools: 2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Add an aria-label, a label or a data-testid.
+  2. (+5 pts) http://localhost:3000/notes/tools: 2 buttons have no name: <button type="button" class="icon undo"> and <button type="button" class="icon redo">. Give each a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find them.
 ```
 
 Test honesty comes from verify. App testability is graded on the page each passing test ends on, as the test left it, with what the page threw, logged and got a 5xx answer for while the test ran. An answer the test's own route gave is not counted. Each page is graded once for each origin and path, and each part is the average over those pages.

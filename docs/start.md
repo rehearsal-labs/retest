@@ -52,11 +52,12 @@ npx --yes retest init \
 npx retest install --with-deps chromium   # Playwright's Chromium and headless shell, plus Linux system libraries
 npx retest install firefox webkit         # Playwright's Firefox and WebKit
 npx retest install chrome msedge          # Google Chrome and Microsoft Edge
-npx retest install --list                 # Show pinned builds and cache state; downloads nothing
+npx retest install --list                 # List Retest's pinned native tools; downloads nothing
 ```
 
 - Playwright stores browsers in `~/Library/Caches/ms-playwright` (macOS), `~/.cache/ms-playwright` (Linux) or `%LOCALAPPDATA%\ms-playwright` (Windows), or in `PLAYWRIGHT_BROWSERS_PATH`.
 - Retest stores pinned builds in `~/Library/Caches/retest` (macOS), `$XDG_CACHE_HOME/retest` or `~/.cache/retest` (Linux), or `%LOCALAPPDATA%\retest` (Windows).
+- `retest install --list` lists Retest's pinned native tools, not browsers. `retest doctor` checks each browser your config names.
 - `retest run`, `retest doctor` and `retest install --list` never download anything.
 - Run `retest licences [engine]` to print the verified licence notices kept with installed pinned builds.
 
@@ -124,7 +125,7 @@ npx retest doctor
 - Clicks a button on a blank page of its own in each browser, then takes a picture, within the action timeout (10 s by default). An emulated phone gets a tap. No app page is touched. A browser that fails this is a problem, since its tests would fail the same way. The line says what failed and which browser to try.
 - Starts and stops each app's `start` server (or checks that `baseUrl` answers).
 - Verifies that every `env()` secret variable is set and valid.
-- Verifies that each judge's `env()` credential is set, as a run reads it. It never shows the value and never calls the model.
+- Verifies that each judge's `env()` credential is set, as a run reads it, and that a `retest/evaluation/ai-sdk` judge's packages are installed. It never shows the value and never calls the model.
 - Checks the installed Xcode for each iOS simulator or macOS target that a pinned executor drives, as a run checks it.
 - Checks pinned build checksums and macOS Screen Recording permission when a macOS app is configured.
 - Checks Playwright's `ffmpeg` when the config records an app.
