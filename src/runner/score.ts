@@ -13,11 +13,11 @@ type ScoreFix = { points: number; where: string; what: string }
 
 export type ScoreResult = { mode: 'url' | 'suite'; score: number; parts: ScorePart[]; pages: number; fixes: ScoreFix[]; exitCode: 0 | 1 | 2 }
 
-// What one page showed: the document's width when it scrolls sideways, the roles of the controls past the right edge and
+// What one page showed: the viewport's width in words and the document's width when it scrolls sideways, the roles of the controls past the right edge and
 // of those with words cut off, each image that did not load, and a line for each error, console error and 5xx answer.
 export type PageAudit = {
   readonly url: string
-  readonly width: number
+  readonly width: string
   readonly sideways?: number
   readonly controls: readonly Control[]
   readonly pastEdge: readonly string[]
@@ -29,7 +29,7 @@ export type PageAudit = {
 }
 
 /** The roles a score counts as controls. */
-export const controlRoles: readonly AriaRole[] = ['button', 'link', 'textbox', 'combobox', 'checkbox', 'radio', 'switch', 'tab', 'menuitem']
+export const controlRoles: readonly [AriaRole, ...AriaRole[]] = ['button', 'link', 'textbox', 'combobox', 'checkbox', 'radio', 'switch', 'tab', 'menuitem']
 
 // A problem a part found, and how much of the part's lost points it holds.
 type Problem = { readonly weight: number; readonly what: string }
@@ -45,24 +45,24 @@ export function scorePage(audit: PageAudit, minScore?: number): ScoreResult {
 
 function naming({ url, controls }: PageAudit): Graded {
   const unnamed = controls.filter((control) => control.name.trim() === '' && control.testId === null)
-  const problems = [...Map.groupBy(unnamed, (control) => control.role)].map(([role, each]) => ({ weight: each.length, what: `${counted(each.length, role)} ${each.length === 1 ? 'has' : 'have'} no name. Add an aria-label, a label or a data-testid.` }))
-  const facts = controls.length === 0 ? '0 controls' : unnamed.length === 0 ? `all ${counted(controls.length, 'control')} have a name` : `${unnamed.length} of ${counted(controls.length, 'control')} have no name`
+  const problems = [...Map.groupBy(unnamed, (control) => control.role)].map(([role, each]) => ({ weight: each.length, what: `${counted(each.length, role)} ${each.length === 1 ? 'has' : 'have'} no name: ${listWords(each.slice(0, 3).map(({ tag }) => short(tag)), 'and')}. Add an aria-label, a label or a data-testid.` }))
+  const facts = controls.length === 0 ? '0 controls' : `${controls.length - unnamed.length} of ${counted(controls.length, 'control')} named`
   return grade({ max: 35, total: controls.length, problems, facts, where: url, id: 'naming' })
 }
 
 function unique({ url, controls }: PageAudit): Graded {
   const named = controls.filter((control) => control.name.trim() !== '')
   const shared = [...Map.groupBy(named, (control) => `${control.role} ${JSON.stringify(control.name.trim())}`).values()].filter((each) => each.length > 1)
-  const problems = shared.map((each) => ({ weight: each.length, what: `${counted(each.length, each[0]?.role ?? 'control')} are named ${JSON.stringify(each[0]?.name.trim().slice(0, 60))}. Give each a name of its own, such as an aria-label that names its item.` }))
+  const problems = shared.map((each) => ({ weight: each.length, what: `${counted(each.length, each[0]?.role ?? 'control')} are named ${JSON.stringify(short(each[0]?.name.trim() ?? ''))}${places(each)}. Give each a name of its own, such as an aria-label that names its item.` }))
   const alike = shared.reduce((sum, each) => sum + each.length, 0)
-  const facts = named.length === 0 ? '0 named controls' : alike === 0 ? `all ${counted(named.length, 'named control')} are unique` : `${alike} of ${counted(named.length, 'named control')} share a role and name`
+  const facts = named.length === 0 ? '0 named controls' : `${named.length - alike} of ${counted(named.length, 'named control')} unique`
   return grade({ max: 25, total: named.length, problems, facts, where: url, id: 'unique' })
 }
 
 function layout({ url, width, sideways, pastEdge, clipped, broken }: PageAudit): Graded {
   const checks = [
-    sideways === undefined ? undefined : { fact: `scrolls sideways at ${width} pixels`, what: `The page is ${sideways} pixels wide in a ${width} pixel viewport. Find what runs past the right edge and let it wrap or shrink.` },
-    pastEdge.length === 0 ? undefined : { fact: `${counted(pastEdge.length, 'control')} past the right edge`, what: `${roles(pastEdge)} end past the right edge at ${width} pixels wide. Let them wrap or shrink to fit.` },
+    sideways === undefined ? undefined : { fact: `scrolls sideways ${width}`, what: `The page is ${sideways} pixels wide, so it scrolls sideways ${width}. Find what runs past the right edge and let it wrap or shrink.` },
+    pastEdge.length === 0 ? undefined : { fact: `${counted(pastEdge.length, 'control')} past the right edge`, what: `${roles(pastEdge)} ${pastEdge.length === 1 ? 'ends' : 'end'} past the right edge ${width}. Let ${pastEdge.length === 1 ? 'it' : 'them'} wrap or shrink to fit.` },
     clipped.length === 0 ? undefined : { fact: `${counted(clipped.length, 'control')} with words cut off`, what: `A container cuts off the words of ${roles(clipped)}. Let the text wrap, or shorten it with an ellipsis.` },
     broken.length === 0 ? undefined : { fact: counted(broken.length, 'broken image'), what: `${counted(broken.length, 'image')} did not load: ${listWords(broken.slice(0, 3), 'and')}. Fix each address.` },
   ].filter((check) => check !== undefined)
@@ -96,6 +96,15 @@ function counted(amount: number, noun: string): string {
   const [one, many] = nouns[noun] ?? [noun, `${noun}s`]
   return `${amount} ${amount === 1 ? one : many}`
 }
+
+// Where each of the first three controls is, when the tree gives a landmark or a heading for any.
+function places(controls: readonly Control[]): string {
+  const known = controls.slice(0, 3).flatMap(({ place }) => (place === undefined ? [] : [place]))
+  return known.length === 0 ? '' : `, ${listWords(known, 'and')}`
+}
+
+// A page's text cut to a length a fix line can hold, once it is clean.
+const short = (text: string): string => (text.length > 60 ? `${text.slice(0, 59)}…` : text)
 
 function roles(list: readonly string[]): string {
   return listWords([...Map.groupBy(list, (role) => role)].map(([role, each]) => counted(each.length, role)), 'and')

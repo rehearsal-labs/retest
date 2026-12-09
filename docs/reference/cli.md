@@ -108,7 +108,7 @@ Exit codes: `0` when every mutant was killed or not applicable, `1` when a mutan
 
 ## `retest score` options
 
-- `--browser <name>`: `chromium` (default), `firefox`, `webkit`, or a Chromium's path. `retest score` reads no config.
+- `--browser <name|path>`: `chromium` (default), `firefox`, `webkit`, or a Chromium's path. `retest score` reads no config.
 - `--min-score <n>`: exit 1 when the score is below `n`, a whole number from 0 to 100.
 - `--json`: print the result as one JSON document.
 - `--agent`: print the card for coding agents, ending with the next step.
@@ -118,8 +118,8 @@ Exit codes: `0` when every mutant was killed or not applicable, `1` when a mutan
 | Code | Meaning |
 | --- | --- |
 | `0` | Passed or unsteady, and cleaned up (or read/installed/listed cleanly). |
-| `1` | One or more tests failed a check, host check, required AI check, strict diagnostics rule or `session try` line, or called a Retest API wrongly (a `usage` failure inside a test, such as a `secret()` where none may go). |
-| `2` | Usage error on the command line, invalid config, a test's call to an API Retest leaves out (`unsupported`, such as `page.evaluate()`), missing secret, missing browser/build, collection/setup/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning in a strict run (the default). |
+| `1` | One or more tests failed a check, host check, required AI check, strict diagnostics rule or `session try` line, or called a Retest API wrongly (a `usage` failure inside a test, such as a `secret()` where none may go). For `retest score`, a score below `--min-score`. |
+| `2` | Usage error on the command line, invalid config, a test's call to an API Retest leaves out (`unsupported`, such as `page.evaluate()`), missing secret, missing browser/build, collection/setup/cleanup failure, lost browser or app server, inconclusive required AI check, incomplete required diagnostics or recording, `test.only` under `CI`, or a rule warning in a strict run (the default). For `retest score`, a page that did not open or answered 400 or more. |
 | `130` | Interrupted by SIGINT (Ctrl+C) or programmatic stop. |
 | `143` | Stopped by SIGTERM (or Ctrl+Break on Windows). |
 

@@ -101,20 +101,45 @@ async function readWithin(session: PageSession, request: TreeRequest, described:
   }
 }
 
-/** A control the page shows, as `retest score` counts it: its role, its accessible name, and its own test id. */
-export type Control = { readonly role: string; readonly name: string; readonly testId: string | null }
+/** A control the page shows, as `retest score` counts it: its role, accessible name, own test id, the start of its tag, and the landmark or heading it is under. */
+export type Control = { readonly role: string; readonly name: string; readonly testId: string | null; readonly tag: string; readonly place?: string }
 
-/** Each element the page shows with one of `roles`, from the snapshot a look reads, but not a frame's. Sends no input. */
-export async function readControls(session: PageSession, roles: ReadonlySet<string>, timeoutMs: number): Promise<Control[]> {
-  const call = new Call({ timeoutMs })
-  const found: AriaNode[] = []
-  const visit = (node: AriaNode): void => {
-    if (roles.has(node.role) && node.seen) found.push(node)
-    if (node.role !== 'iframe') for (const child of node.children) if (typeof child !== 'string') visit(child)
+const landmarkRoles: ReadonlySet<string> = new Set(['banner', 'complementary', 'contentinfo', 'form', 'main', 'navigation', 'region', 'search'])
+
+/**
+ * Each element the page shows with one of `roles`, from the snapshot a look reads, but not a frame's, nor one a container
+ * with hidden overflow cuts off whole, nor one that takes no pointer, which Playwright gives no reference to read it by.
+ * Sends no input, and reads again when a document commits during the read.
+ */
+export async function readControls(session: PageSession, roles: ReadonlySet<string>, timeoutMs: number, signal?: AbortSignal): Promise<Control[]> {
+  const call = new Call({ timeoutMs, signal })
+  for (;;) {
+    try {
+      if (session.navigation.opening() === undefined || call.deadline.reached) return await controlsOf(session.page, roles, call)
+    } catch (error) {
+      if (!isBetweenDocuments(error) || call.deadline.reached) throw error
+    }
+    await call.pause(retryPauseMs)
   }
-  readNodes(await session.page.ariaSnapshotJSON({ mode: 'ai', boxes: true, ...call.limits })).forEach(visit)
-  const reads = await readLines(session.page, found.map((node) => ({ node, depth: 0, value: undefined })), defaultTestIdAttribute, call)
-  return found.flatMap((node, index) => (reads[index]?.shown === false ? [] : [{ role: node.role, name: node.name, testId: reads[index]?.id ?? null }]))
+}
+
+async function controlsOf(page: Page, roles: ReadonlySet<string>, call: Call): Promise<Control[]> {
+  const found: { node: AriaNode; place: string | undefined }[] = []
+  let place: string | undefined
+  const visit = (node: AriaNode): void => {
+    const outside = place
+    if ((node.role === 'heading' && node.name !== '') || landmarkRoles.has(node.role)) place = `${node.role === 'heading' ? 'under' : 'inside'} ${node.role}${node.name === '' ? '' : ` ${JSON.stringify(node.name)}`}`
+    if (roles.has(node.role) && node.seen && node.ref !== undefined) found.push({ node, place })
+    if (node.role !== 'iframe') for (const child of node.children) if (typeof child !== 'string') visit(child)
+    if (landmarkRoles.has(node.role)) place = outside
+  }
+  readNodes(await page.ariaSnapshotJSON({ mode: 'ai', boxes: true, ...call.limits })).forEach(visit)
+  const reads = await readLines(page, found.map(({ node }) => ({ node, depth: 0, value: undefined })), defaultTestIdAttribute, call, true)
+  if (found.length > 0 && reads.length === 0) throw new Error("Retest could not read the page's controls.")
+  return found.flatMap(({ node, place: under }, index) => {
+    const read = reads[index]
+    return read?.shown === true ? [{ role: node.role, name: node.name, testId: read.id, tag: read.tag ?? '', ...(under === undefined ? {} : { place: under }) }] : []
+  })
 }
 
 // The one element a look is narrowed to, or the page itself; a locator that finds none or several is refused by name.
@@ -246,16 +271,17 @@ async function keptTree(page: Page, listed: readonly Listed[], request: TreeRequ
   return { nodes, left: Math.max(0, elements.length - request.limit) + Math.max(0, lines.length - reading) + left }
 }
 
-const linesSchema = s.array(s.nullable(s.object({ text: s.string(), shown: s.boolean(), id: s.nullable(s.string()), ids: s.array(s.object({ id: s.string(), text: s.string() })) })))
+const linesSchema = s.array(s.nullable(s.object({ text: s.string(), shown: s.boolean(), id: s.nullable(s.string()), ids: s.array(s.object({ id: s.string(), text: s.string() })), tag: s.optional(s.string()) })))
 
 // Each line's element as the page holds it now, found by its reference (`getByRef`), all in one call in Playwright's
-// world; an attribute that is no plain name reads no test id. Any failure but a new document reads nothing.
-async function readLines(page: Page, lines: readonly Listed[], attribute: string, call: Call): Promise<Infer<typeof linesSchema>> {
+// world; an attribute that is no plain name reads no test id. Any failure but a new document reads nothing. A score's
+// `controls` also read each one's tag, and do not count one a container cuts off whole as shown.
+async function readLines(page: Page, lines: readonly Listed[], attribute: string, call: Call, controls = false): Promise<Infer<typeof linesSchema>> {
   const query = randomBytes(8).toString('hex')
   const notes = lines.flatMap(({ node }, index) => (node.ref === undefined ? [] : [ownPartIn(page.getByRef(node.ref), actionEngineName, actionPart({ note: 'line', query, index }))]))
   if (notes.length === 0) return []
   try {
-    return await readInPlaywrightWorld({ page }, { read: 'lines', query, count: lines.length, attribute: testIdAttributeProblem(attribute) === undefined ? attribute : null }, linesSchema, call.deadline.commandTimeoutMs, notes)
+    return await readInPlaywrightWorld({ page }, { read: 'lines', query, count: lines.length, attribute: testIdAttributeProblem(attribute) === undefined ? attribute : null, ...(controls ? { controls: true as const } : {}) }, linesSchema, call.deadline.commandTimeoutMs, notes)
   } catch (error) {
     if (isBetweenDocuments(error)) throw error
     return []

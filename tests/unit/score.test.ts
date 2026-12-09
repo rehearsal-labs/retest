@@ -1,3 +1,4 @@
+import type { Control } from '../../src/driver/playwright/tree.ts'
 import type { PageAudit, ScoreResult } from '../../src/runner/score.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -7,13 +8,15 @@ import { scorePage } from '../../src/runner/score.ts'
 
 const url = 'http://127.0.0.1:4173/tasks'
 
+const control = (role: string, name: string, testId: string | null = null, place?: string): Control => ({ role, name, testId, tag: `<${role === 'link' ? 'a' : role === 'textbox' ? 'input' : 'button'} class="${role}-${name || 'icon'}">`, ...(place === undefined ? {} : { place }) })
+
 const clean: PageAudit = {
   url,
-  width: 1280,
+  width: 'at 1280 pixels wide',
   controls: [
-    { role: 'textbox', name: 'Task', testId: null },
-    { role: 'button', name: 'Add', testId: null },
-    { role: 'link', name: 'Home', testId: null },
+    control('textbox', 'Task'),
+    control('button', 'Add'),
+    control('link', 'Home'),
   ],
   pastEdge: [],
   clipped: [],
@@ -34,8 +37,8 @@ describe('retest score grading', () => {
       mode: 'url',
       score: 100,
       parts: [
-        { id: 'naming', points: 35, max: 35, facts: 'all 3 controls have a name' },
-        { id: 'unique', points: 25, max: 25, facts: 'all 3 named controls are unique' },
+        { id: 'naming', points: 35, max: 35, facts: '3 of 3 controls named' },
+        { id: 'unique', points: 25, max: 25, facts: '3 of 3 named controls unique' },
         { id: 'layout', points: 20, max: 20, facts: '4 of 4 checks clean' },
         { id: 'runtime', points: 20, max: 20, facts: '0 uncaught errors, 0 console errors, 0 answers with a 5xx status' },
       ],
@@ -52,13 +55,13 @@ describe('retest score grading', () => {
     const result = scorePage({
       ...clean,
       controls: [
-        { role: 'button', name: '', testId: null },
-        { role: 'button', name: ' ', testId: null },
-        { role: 'button', name: '', testId: 'trash' },
-        { role: 'button', name: 'Delete', testId: null },
-        { role: 'button', name: 'Delete', testId: 'delete-eggs' },
-        { role: 'link', name: 'Delete', testId: null },
-        { role: 'checkbox', name: 'Done', testId: null },
+        control('button', ''),
+        control('button', ' '),
+        control('button', '', 'trash'),
+        control('button', 'Delete'),
+        control('button', 'Delete', 'delete-eggs'),
+        control('link', 'Delete'),
+        control('checkbox', 'Done'),
       ],
       sideways: 1600,
       broken: ['http://127.0.0.1:4173/logo.png'],
@@ -69,9 +72,9 @@ describe('retest score grading', () => {
     assert.deepEqual(pointsOf(result), { naming: 25, unique: 13, layout: 10, runtime: 7 })
     assert.equal(result.score, 25 + 13 + 10 + 7)
     assert.deepEqual(result.parts.map(({ facts }) => facts), [
-      '2 of 7 controls have no name',
-      '2 of 4 named controls share a role and name',
-      'scrolls sideways at 1280 pixels and 1 broken image',
+      '5 of 7 controls named',
+      '2 of 4 named controls unique',
+      'scrolls sideways at 1280 pixels wide and 1 broken image',
       '0 uncaught errors, 1 console error, 1 answer with a 5xx status',
     ])
   })
@@ -80,11 +83,11 @@ describe('retest score grading', () => {
     const messy: PageAudit = {
       ...clean,
       controls: [
-        { role: 'button', name: '', testId: null },
-        { role: 'button', name: '', testId: null },
-        { role: 'button', name: 'Delete', testId: null },
-        { role: 'button', name: 'Delete', testId: null },
-        { role: 'checkbox', name: 'Done', testId: null },
+        control('button', ''),
+        control('button', ''),
+        control('button', 'Delete', null, 'under heading "Milk"'),
+        control('button', 'Delete', null, 'under heading "Eggs"'),
+        control('checkbox', 'Done'),
       ],
       clipped: ['button'],
       broken: ['http://127.0.0.1:4173/logo.png'],
@@ -92,8 +95,8 @@ describe('retest score grading', () => {
     }
     const result = scorePage(messy)
     assert.deepEqual(result.fixes, [
-      { points: 17, where: url, what: '2 buttons are named "Delete". Give each a name of its own, such as an aria-label that names its item.' },
-      { points: 14, where: url, what: '2 buttons have no name. Add an aria-label, a label or a data-testid.' },
+      { points: 17, where: url, what: '2 buttons are named "Delete", under heading "Milk" and under heading "Eggs". Give each a name of its own, such as an aria-label that names its item.' },
+      { points: 14, where: url, what: '2 buttons have no name: <button class="button-icon"> and <button class="button-icon">. Add an aria-label, a label or a data-testid.' },
       { points: 7, where: url, what: 'The page had 1 console error, first: boom. Fix what logs it.' },
       { points: 5, where: url, what: 'A container cuts off the words of 1 button. Let the text wrap, or shorten it with an ellipsis.' },
       { points: 5, where: url, what: '1 image did not load: http://127.0.0.1:4173/logo.png. Fix each address.' },
