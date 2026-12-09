@@ -151,7 +151,7 @@ describe('target drivers and doctor', () => {
 
     test('a web app whose only target has a typo reports the typo alone, and nothing of its kind', () => {
       const typo = { apps: { web: { baseUrl: 'http://127.0.0.1:4173', targets: { chrome: { browser: 'chrome', headles: false } } } } }
-      assert.equal(problems(typo), `${path}: apps.web.targets.chrome.headles: unknown key`)
+      assert.equal(problems(typo), `${path}: apps.web.targets.chrome.headles: unknown key. Did you mean headless?`)
     })
 
     test('a native target takes no browser settings, and needs its app, device and runtime', () => {

@@ -4,7 +4,7 @@ import type { Path } from '../protocol/schema.ts'
 import type { RecordingConfig } from './types.ts'
 import { appPixelRules, appPixelRulesSchema } from '../media/policy.ts'
 import { describeChoices, describeValue, isPlainObject, s } from '../protocol/schema.ts'
-import { Problems } from './problems.ts'
+import { Problems, unknownKey } from './problems.ts'
 
 /**
  * Recording as a run follows it, with every default filled in. `apps` holds the apps the config turned on or off by
@@ -42,7 +42,7 @@ export function readRecording(value: unknown, problems: Problems, apps: readonly
     return undefined
   }
   const before = problems.issues.length
-  for (const key of Object.keys(value)) if (!recordingKeys.has(key)) problems.add([...path, key], key === 'nativeWithholding' ? 'is no longer read, so remove it' : 'unknown key')
+  for (const key of Object.keys(value)) if (!recordingKeys.has(key)) problems.add([...path, key], key === 'nativeWithholding' ? 'is no longer read, so remove it' : unknownKey(key, recordingKeys))
   const record = value['record'] === undefined ? false : problems.check(s.boolean(), value['record'], [...path, 'record'])
   const required = value['required'] === undefined ? false : problems.check(s.boolean(), value['required'], [...path, 'required'])
   const keep = value['keep'] === undefined ? 'all' : problems.check(s.enum(['all', 'failures']), value['keep'], [...path, 'keep'])

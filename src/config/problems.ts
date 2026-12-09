@@ -1,5 +1,6 @@
-import type { Path, Schema } from '../protocol/schema.ts'
-import { describeValue, formatPath, parse } from '../protocol/schema.ts'
+import type { Issue, Path, Schema } from '../protocol/schema.ts'
+import { suggest } from '../cli/suggest.ts'
+import { describeValue, formatPath, isPlainObject, parse } from '../protocol/schema.ts'
 import { isName } from '../protocol/names.ts'
 import { isWebUrl } from '../protocol/url.ts'
 
@@ -19,7 +20,7 @@ export class Problems {
     const parsed = parse(schema, value)
     if (parsed.ok) return parsed.value
     const prefix = formatPath(path)
-    for (const issue of parsed.issues) this.issues.push({ key: displayKey(prefix + issue.path.slice(1)), message: issue.message })
+    for (const issue of parsed.issues) this.issues.push({ key: displayKey(prefix + issue.path.slice(1)), message: issueMessage(issue, schema, value) })
     return undefined
   }
 
@@ -56,4 +57,22 @@ export function configKey(path: Path): string {
 function displayKey(formatted: string): string {
   const key = formatted.slice(1)
   return key.startsWith('.') ? key.slice(1) : key
+}
+
+/** A schema issue's message, which names the nearest key for an unknown key of the object the schema reads. */
+export function issueMessage<T>(issue: Issue, schema: Schema<T>, value: unknown): string {
+  const key = /^\$\.([A-Za-z_$][\w$]*)$/.exec(issue.path)?.[1]
+  if (key === undefined || issue.message !== 'unknown key') return issue.message
+  const option = schema.kind === 'discriminated-union' && isPlainObject(value) ? schema.options.get(value[schema.key]) : undefined
+  return unknownKey(key, Object.keys(schema.kind === 'object' ? schema.shape : (option?.shape ?? {})))
+}
+
+/**
+ * The message of a key its object does not take, naming the nearest of `known` when a typo could explain it.
+ *
+ * @example unknownKey('baseURL', ['baseUrl', 'start']) // 'unknown key. Did you mean baseUrl?'
+ */
+export function unknownKey(key: string, known: Iterable<string>): string {
+  const near = suggest(key, [...known])
+  return near === undefined ? 'unknown key' : `unknown key. Did you mean ${near}?`
 }

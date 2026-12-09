@@ -12,7 +12,7 @@ import type {
 } from './loaded.ts'
 import type { Problems } from './problems.ts'
 import type { CustomEmulation, NativePlatform, Viewport } from './types.ts'
-import { configKey } from './problems.ts'
+import { configKey, issueMessage } from './problems.ts'
 import { folderKey } from '../runner/resources.ts'
 import { errorMessage } from '../protocol/failures.ts'
 import { resolve } from 'node:path'
@@ -243,13 +243,14 @@ function readStandaloneTarget(name: string, entry: unknown, path: Path, context:
   return { name, ...settings, targets: new Map([[target.name, target]]) }
 }
 
-// A target on its own is named after its browser, or its platform.
+// A target on its own is named after its browser, or its platform. Its schema holds the app's keys, which were taken
+// out before, so an unknown key such as baseURL names baseUrl.
 function readTargetKind(shape: Record<string, unknown>, path: Path, context: ReadContext): LoadedTarget | undefined {
   if (Object.hasOwn(shape, 'platform')) {
     const native = readNativeShape(shape, path, context.problems)
     return native === undefined ? undefined : loadNativeTarget(native.platform, native, path, context)
   }
-  const target = context.problems.check(targetSchema, shape, path)
+  const target = context.problems.check(standaloneTargetSchema, shape, path)
   return target === undefined ? undefined : loadTarget(target.browser, target, path, context)
 }
 
@@ -547,7 +548,7 @@ function readNativeShape(value: Record<string, unknown>, path: Path, problems: P
     if (android && key !== undefined) problems.add([...path, key], `an Android app takes no ${key === 'diagnostics' ? 'diagnostics' : `launch ${key}`} yet: Retest does not pass them through agent-device`)
     else if (issue.path.startsWith('$.arguments')) problems.add([...path, 'arguments'], 'expected a list of argument strings; argument values are withheld')
     else if (issue.path.startsWith('$.environment')) problems.add([...path, 'environment'], 'expected environment variable names mapped to strings; values are withheld')
-    else problems.issues.push({ key: configKey(path) + issue.path.slice(1), message: issue.message })
+    else problems.issues.push({ key: configKey(path) + issue.path.slice(1), message: issueMessage(issue, nativeTargetSchema, value) })
   }
   return undefined
 }

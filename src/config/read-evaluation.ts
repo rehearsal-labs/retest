@@ -9,6 +9,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { defaultEvaluationLimits } from '../evaluation/budget.ts'
 import { describeChoices, describeValue, isArray, isPlainObject } from '../protocol/schema.ts'
 import { maxTimeout } from '../protocol/timeouts.ts'
+import { unknownKey } from './problems.ts'
 
 /** A factory as the config gave it: the project's own code, whose result the parent checks before using it. */
 export type MakeEvaluator = (setup: EvaluatorSetup) => unknown
@@ -60,7 +61,7 @@ export function readEvaluation(value: unknown, file: string, problems: Problems)
     problems.add(['evaluation'], `expected object, received ${describeValue(value)}`)
     return undefined
   }
-  for (const key of Object.keys(value)) if (!evaluationKeys.has(key)) problems.add(['evaluation', key], 'unknown key')
+  for (const key of Object.keys(value)) if (!evaluationKeys.has(key)) problems.add(['evaluation', key], unknownKey(key, evaluationKeys))
   const judges = readJudges(value['judges'], file, problems)
   const defaultJudge = readDefaultJudge(value['defaultJudge'], judges, problems)
   const timeoutMs = readMilliseconds(value['timeoutMs'], ['evaluation', 'timeoutMs'], problems) ?? defaultEvaluationTimeoutMs
@@ -91,7 +92,7 @@ function readJudge(name: string, entry: unknown, path: Path, { file, problems }:
     problems.add(path, `expected a judge such as { adapter: './judges/visual.ts', accepts: ['images'] }, received ${describeValue(entry)}`)
     return undefined
   }
-  for (const key of Object.keys(entry)) if (!judgeKeys.has(key)) problems.add([...path, key], 'unknown key')
+  for (const key of Object.keys(entry)) if (!judgeKeys.has(key)) problems.add([...path, key], unknownKey(key, judgeKeys))
   const adapter = readAdapter(entry['adapter'], [...path, 'adapter'], { file, problems })
   const credentials = readCredentials(name, entry['credentials'], [...path, 'credentials'], problems)
   const options = readOptions(entry['options'], [...path, 'options'], problems)
