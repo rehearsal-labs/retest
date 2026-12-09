@@ -1,7 +1,7 @@
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { InnerStep, LocatorPick, LocatorRecipe, LocatorStep, RoleStates, TextMatch } from '../protocol/locator.ts'
 import { ariaRoles } from '../protocol/aria-role.ts'
-import { locatorSteps, readSelector, roleStateKeys, textPatternOf } from '../protocol/locator.ts'
+import { finderName, locatorSteps, readSelector, roleStateKeys, textPatternOf } from '../protocol/locator.ts'
 import { formatValue } from './format-value.ts'
 
 // Each builder checks what a JavaScript caller passed, since types do not reach it, and says what is wrong.
@@ -76,7 +76,7 @@ export function roleRecipe(role: unknown, options: unknown): BuiltRecipe {
  * @example textRecipe('text', 'Saved', { exact: false }) // { recipe: { by: 'text', text: 'Saved', exact: false } }
  */
 export function textRecipe(by: 'label' | 'text' | 'placeholder' | 'altText' | 'title', text: unknown, options: unknown): BuiltRecipe {
-  const call = finderCall(by)
+  const call = finderName(by)
   const read = readText(text)
   if (read === null) return { problem: `${call}() takes the text to find, or a RegExp, received ${formatValue(text)}.` }
   const given = readOptions(call, options, ['exact'])
@@ -168,21 +168,6 @@ export function filterStep(member: 'filter' | 'locator', options: unknown, held:
     step.visible = visible
   }
   return { step: Object.keys(step).length > 1 ? step : undefined }
-}
-
-function finderCall(by: 'label' | 'text' | 'placeholder' | 'altText' | 'title'): string {
-  switch (by) {
-    case 'label':
-      return 'getByLabel'
-    case 'text':
-      return 'getByText'
-    case 'placeholder':
-      return 'getByPlaceholder'
-    case 'altText':
-      return 'getByAltText'
-    case 'title':
-      return 'getByTitle'
-  }
 }
 
 function readIndex(index: unknown): LocatorPick | undefined {

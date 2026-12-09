@@ -42,7 +42,7 @@ export const roleStateKeys: readonly (keyof RoleStates)[] = ['checked', 'disable
  * `querySelectorAll` matches it; `xpath` an XPath expression, read from the elements the step before kept, as
  * Playwright reads it. A test id matches the whole value of its attribute, case and all, or a pattern is searched for
  * in it; `attribute` names the attribute when the config's `testIdAttribute` names one other than `data-testid`, as
- * the runner writes it in (C-004).
+ * the runner writes it in.
  */
 export type FinderStep =
   | { by: 'testId'; value: TextMatch; attribute?: string; pick?: LocatorPick }
@@ -70,14 +70,14 @@ export type FinderStep =
   | { by: 'xpath'; selector: string; pick?: LocatorPick }
 
 /** A choice of one match made again, after the step before already kept one: `first().nth(1)` is a pick step after `first()`. */
-export type PickStep = { by: 'pick'; pick: LocatorPick }
+type PickStep = { by: 'pick'; pick: LocatorPick }
 
 /**
  * A filter on the matches of the step before that holds no locator: `hasText` keeps those whose text matches,
  * `hasNotText` those whose text does not, and `visible` those shown, or with `false` those hidden, as a look reads it
  * for `toBeVisible`. A string matches the whole text, case and all (R9); a pattern is searched for.
  */
-export type TextFilterStep = { by: 'filter'; hasText?: TextMatch; hasNotText?: TextMatch; visible?: boolean; pick?: LocatorPick }
+type TextFilterStep = { by: 'filter'; hasText?: TextMatch; hasNotText?: TextMatch; visible?: boolean; pick?: LocatorPick }
 
 /**
  * A step of a locator given to another, inside `has`, `hasNot`, `and()` or `or()`: any step but one that holds a locator
@@ -154,7 +154,7 @@ const xpathStep = { by: s.literal('xpath'), selector: s.string(), pick }
 const pickStep = { by: s.literal('pick'), pick: pickValue }
 const textFilterStep = { by: s.literal('filter'), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), visible: flag, pick }
 
-export const innerStepSchema: Schema<InnerStep> = s.discriminatedUnion('by', [
+const innerStepSchema: Schema<InnerStep> = s.discriminatedUnion('by', [
   s.object(testIdStep),
   s.object(roleStep),
   s.object(labelStep),
@@ -173,7 +173,7 @@ const filterStep = { by: s.literal('filter'), has: s.optional(inner), hasNot: s.
 const andStep = { by: s.literal('and'), locator: inner, pick }
 const orStep = { by: s.literal('or'), locator: inner, pick }
 
-export const locatorStepSchema: Schema<LocatorStep> = s.discriminatedUnion('by', [
+const locatorStepSchema: Schema<LocatorStep> = s.discriminatedUnion('by', [
   s.object(testIdStep),
   s.object(roleStep),
   s.object(labelStep),
@@ -192,7 +192,7 @@ export const locatorStepSchema: Schema<LocatorStep> = s.discriminatedUnion('by',
 const within = s.optional(s.array(locatorStepSchema))
 const dialect = s.optional(s.literal('playwright'))
 
-export const frameRecipeSchema: Schema<FrameRecipe> = s.discriminatedUnion('by', [
+const frameRecipeSchema: Schema<FrameRecipe> = s.discriminatedUnion('by', [
   s.object({ ...testIdStep, within }),
   s.object({ ...roleStep, within }),
   s.object({ ...labelStep, within }),
@@ -242,7 +242,7 @@ export function locatorSteps(recipe: LocatorRecipe): LocatorStep[] {
  *
  * @example heldLocators({ by: 'and', locator: [{ by: 'title', text: 'Subscribe' }] }).length // 1
  */
-export function heldLocators(step: LocatorStep): InnerStep[][] {
+function heldLocators(step: LocatorStep): InnerStep[][] {
   switch (step.by) {
     case 'filter':
       return [...(step.has === undefined ? [] : [step.has]), ...(step.hasNot === undefined ? [] : [step.hasNot])]
@@ -405,7 +405,7 @@ function describeFilter(step: Extract<LocatorStep, { by: 'filter' }>, dialect: L
   return options.length === 0 ? '' : `{ ${options.join(', ')} }`
 }
 
-function finderName(by: 'label' | 'text' | 'placeholder' | 'altText' | 'title'): string {
+export function finderName(by: 'label' | 'text' | 'placeholder' | 'altText' | 'title'): string {
   switch (by) {
     case 'label':
       return 'getByLabel'

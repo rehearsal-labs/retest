@@ -285,10 +285,10 @@ export type HostEvidence =
   | { readonly app?: string; readonly diagnostics: DiagnosticsPart | readonly DiagnosticsPart[] }
 
 /** A host's absence requirement: a seen violation can fail it; samples cannot prove it. */
-export type HostAbsence = { readonly requirement: string; readonly absence: true; readonly kind?: never }
+type HostAbsence = { readonly requirement: string; readonly absence: true; readonly kind?: never }
 
 /** A host criterion's explicit question over a recorded interval. */
-export type HostCriterion = { readonly requirement: string; readonly kind: CriterionKind; readonly absence?: never }
+type HostCriterion = { readonly requirement: string; readonly kind: CriterionKind; readonly absence?: never }
 
 /**
  * A required check a host declares for a test, which the parent runs itself after the test's body, on that attempt's
@@ -328,7 +328,7 @@ const criterionSchema: Schema<Criterion> = s.union([
 const diagnosticsPartSchema = s.enum(['console', 'network'])
 
 // Two recording options share a kind, so the selector is a plain union: a recording names a step or a length, never both.
-export const evidenceSelectorSchema: Schema<EvidenceSelector> = s.union([
+const evidenceSelectorSchema: Schema<EvidenceSelector> = s.union([
   s.object({ kind: s.literal('screenshot'), app: s.optional(s.string()) }),
   s.object({ kind: s.literal('text'), text: s.string(), label: s.optional(s.string()) }),
   s.object({ kind: s.literal('recording'), app: s.optional(s.string()), step: s.string() }),
@@ -345,7 +345,7 @@ export const evaluationCallSchema: Schema<EvaluationCall> = s.object({
   timeoutMs: s.optional(s.number({ integer: true, min: 1 })),
 })
 
-export const evaluationVerdictSchema: Schema<EvaluationVerdict> = s.enum(['pass', 'fail', 'inconclusive', 'error', 'cancelled', 'not_run'])
+const evaluationVerdictSchema: Schema<EvaluationVerdict> = s.enum(['pass', 'fail', 'inconclusive', 'error', 'cancelled', 'not_run'])
 
 export const evaluationAnswerSchema: Schema<EvaluationAnswer> = s.object({
   checkId: s.string(),

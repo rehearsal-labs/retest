@@ -2,7 +2,7 @@ import type { Page, PlaywrightFixtures } from 'retest/playwright'
 
 // Finders as `retest/playwright` types them for a Playwright test file. A table row by name type-checks,
 // as a row by position, a cell by name and a role held in a variable do: the Playwright driver finds a row by its
-// cells' text (D163), and Retest's own drivers refuse it by name when it runs.
+// cells' text, and Retest's own drivers refuse it by name when it runs.
 export async function rows(page: Page, role: 'row' | 'cell'): Promise<void> {
   await page.getByRole('row').nth(2).getByRole('cell', { name: 'Grace Hopper' }).click()
   await page.getByTestId('team').getByRole('row', { exact: true }).first().click()
@@ -12,7 +12,7 @@ export async function rows(page: Page, role: 'row' | 'cell'): Promise<void> {
   page.getByTestId('team').getByRole('row', { name: /Grace/ })
 }
 
-// Part 4 of 0.7: the reads by selector and a locator's added reads, and the request fixture, which is the page's own.
+// The reads by selector and a locator's added reads, and the request fixture, which is the page's own.
 export async function reads(page: Page, { request }: PlaywrightFixtures): Promise<void> {
   const heading: string = await page.textContent('h1', { timeout: 1000 })
   const hidden: boolean = await page.getByRole('status').isHidden()

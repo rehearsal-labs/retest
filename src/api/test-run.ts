@@ -18,8 +18,8 @@ import type { JoinedRaw, PlaywrightPage } from './raw-page.ts'
 import type { RunTime } from './run-time.ts'
 import type { BlockHooks, Hook, RunnableTest, RuntimeContext } from './test-body.ts'
 import { dirname, join } from 'node:path'
-import { describeCommand } from '../protocol/commands.ts'
-import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
+import { describeCommand, isNavigationKind } from '../protocol/commands.ts'
+import { Deadline, elapsedMs } from '../protocol/deadline.ts'
 import { failure, withAlso, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
 import { rawNotDeclared } from '../protocol/raw-access.ts'
@@ -54,7 +54,7 @@ export type TestRunOptions = {
   raw?: boolean
   /**
    * The whole address of each app's page whose driver tells it, redacted, from the `run` message, which `page.url()`
-   * reads at once (C-066); `notePageAddress` keeps it current.
+   * reads at once; `notePageAddress` keeps it current.
    */
   addresses?: Readonly<Record<string, string>>
 }
@@ -117,7 +117,7 @@ export type CheckAsking = {
 export type RouteChange = { readonly app: string; readonly label: string; readonly request: RouteRequest; readonly location: SourceLocation | undefined }
 
 /**
- * A wait set up before its action, as `page.waitForEvent()` sets one up (C-032): the app, the call as the test wrote it,
+ * A wait set up before its action, as `page.waitForEvent()` sets one up: the app, the call as the test wrote it,
  * where the test sent it from, and the time it gave itself with `{ timeout }`, when it gave one. It holds no app, so the
  * action that opens what it waits for goes as an ordinary command.
  */
@@ -150,9 +150,6 @@ export type FixtureBegun = { readonly value: Promise<unknown>; readonly tearDown
 type Sending = { readonly timeoutMs: number; readonly location: SourceLocation | undefined; readonly callTimeoutMs?: number }
 /** The times an app's page gives calls that name none: every call's, and the navigations' own. */
 type DefaultTimes = { readonly all?: number; readonly navigation?: number }
-
-// Commands that open a document, which the navigation budget times; the parent applies the same rule.
-const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward'])
 
 const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
@@ -193,14 +190,14 @@ export class TestRun {
   readonly #filesRequests = new Map<number, (answer: FilesAnswer) => void>()
   readonly #routeChanges = new Map<number, (answer: RouteReply) => void>()
   readonly #reads = new Map<number, (answer: ReadAnswer) => void>()
-  // The whole address of each app's page, on a driver that tells it, as the parent last said it committed (C-066).
+  // The whole address of each app's page, on a driver that tells it, as the parent last said it committed.
   readonly #addresses: Map<string, string>
   // Each app's share of the browser launched for this test alone, by app, joined once; and the parent's answers.
   readonly #rawJoins = new Map<string, Promise<JoinedRaw>>()
   readonly #rawAnswers = new Map<number, (answer: RawAnswer) => void>()
   readonly #lanes = new CommandLanes()
   // The time each app's page gives a call that names none, as `page.setDefaultTimeout()` and
-  // `page.setDefaultNavigationTimeout()` set it (C-169).
+  // `page.setDefaultNavigationTimeout()` set it.
   readonly #defaultTimes = new Map<string, DefaultTimes>()
   readonly #aborted = Promise.withResolvers<void>()
   // Each fixture's value by the fixture, and the tear-downs of those set up, in the order they were set up.
@@ -226,7 +223,7 @@ export class TestRun {
 
   /**
    * The whole address of an app's page as the parent last told it, redacted, or undefined for a page whose driver does not
-   * tell it, whose address is read with a look (C-066).
+   * tell it, whose address is read with a look.
    */
   address(app: string): string | undefined {
     return this.#addresses.get(app)
@@ -459,7 +456,7 @@ export class TestRun {
 
   /**
    * Asks the parent to arm an app's page for its next JavaScript dialog, at once, and resolves with what `wrap` makes of
-   * the dialog as soon as it opens, as `page.waitForEvent('dialog')` does (C-032). The wait is set up before the action
+   * the dialog as soon as it opens, as `page.waitForEvent('dialog')` does. The wait is set up before the action
    * that opens the dialog, which the test sends as an ordinary command, so the wait holds no app and is no second
    * command. `wrap` is given how the action running on the app when the dialog opened ends, so its answer waits for that
    * action, as the wrapping form's does. A wait nothing awaited fails as `not_awaited`. Only the Playwright driver serves
@@ -622,14 +619,14 @@ export class TestRun {
   awaitFiles<T>({ label, request, location, timeoutMs }: FilesWaiting, wrap: (answer: Extract<FilesAnswer, { ok: true }>) => T | Promise<T>, action?: () => unknown): Operation<T> {
     const work = { label, location }
     const operation = this.#track<T>('read', work)
-    // A wait for a picker or a download arms a page, whether its action comes with it or after it (C-032).
+    // A wait for a picker or a download arms a page, whether its action comes with it or after it.
     const arming = action !== undefined || (request.kind !== 'saved' && request.kind !== 'release' && request.waitForEvent === true)
     const refusal = this.#refusal() ?? (arming ? this.#whileReading(work) : undefined)
     if (refusal !== undefined) {
       operation.reject(refusal)
       return operation
     }
-    const id = this.#sendFiles(request, smallestBudget(timeoutMs, this.#deadline.commandTimeoutMs), location)
+    const id = this.#sendFiles(request, Math.min(timeoutMs, this.#deadline.commandTimeoutMs), location)
     const answered = new Promise<FilesAnswer>((resolve) => this.#filesRequests.set(id, resolve))
     started(action).then(
       async () => {
@@ -816,14 +813,14 @@ export class TestRun {
 
   /** How long an assertion may keep looking: its own budget, or `ownMs`, cut to what the test has left. */
   assertionBudget(ownMs: number = this.timeouts.assertion): number {
-    return smallestBudget(ownMs, this.#deadline.commandTimeoutMs)
+    return Math.min(ownMs, this.#deadline.commandTimeoutMs)
   }
 
   /**
    * Sets the time an app's page gives each call that names no `{ timeout }` of its own: every action, every wait for
    * what the page opens and, unless a navigation time is set, every `goto`, `reload`, `goBack` and `goForward`; or,
-   * for `navigation`, those four alone. Longer or shorter than the config's budget, and always inside the test's time
-   * (C-169). The page checked `timeoutMs` is a whole number of milliseconds Retest takes.
+   * for `navigation`, those four alone. Longer or shorter than the config's budget, and always inside the test's time.
+   * The page checked `timeoutMs` is a whole number of milliseconds Retest takes.
    */
   setDefaultTime(app: string, kind: 'all' | 'navigation', timeoutMs: number): void {
     const set = this.#defaultTimes.get(app) ?? {}
@@ -843,7 +840,7 @@ export class TestRun {
   /**
    * Starts an action on an app at once. It fails straight away if anything else is running on that app. `options`
    * are what the test passed the action, such as `{ timeout: 2000 }`, which sets its time, longer or shorter than the
-   * config's budget, inside the test's time (C-169); without one, the page's default time does, when the test set one.
+   * config's budget, inside the test's time; without one, the page's default time does, when the test set one.
    */
   action(app: string, command: ActionCommand, location: SourceLocation | undefined, options?: unknown): Operation<void> {
     return this.actionRead(app, command, location, readCallOptions(calledMethod(command), options))
@@ -851,7 +848,7 @@ export class TestRun {
 
   /**
    * `action`, with its options already read by the method that took them, as a pointer action reads its button,
-   * modifiers, position, click count and delay beside its time (C-017); a refusal rejects the action as `action` does.
+   * modifiers, position, click count and delay beside its time; a refusal rejects the action as `action` does.
    */
   actionRead(app: string, command: ActionCommand, location: SourceLocation | undefined, read: ReadCallOptions): Operation<void> {
     return this.actionAnswered<void>(app, command, { location, read }, () => undefined)
@@ -859,7 +856,7 @@ export class TestRun {
 
   /**
    * `actionRead`, resolved with what `answer` makes of the page's answer, as `selectOption` resolves with the values it
-   * chose (C-020).
+   * chose.
    */
   actionAnswered<T>(app: string, command: ActionCommand, { location, read }: { readonly location: SourceLocation | undefined; readonly read: ReadCallOptions }, answer: (result: Extract<CommandResult, { ok: true }>) => T): Operation<T> {
     const work = { label: describeCommand(command), location }
@@ -875,7 +872,7 @@ export class TestRun {
       return operation
     }
     this.#lanes.startAction(app, work)
-    const navigation = navigationKinds.has(command.kind)
+    const navigation = isNavigationKind(command.kind)
     const budget = navigation ? this.timeouts.navigation : this.timeouts.action
     const asked = read.timeoutMs ?? this.defaultTime(app, navigation ? 'navigation' : 'action')
     const own = asked === undefined ? {} : { callTimeoutMs: asked }
@@ -1215,7 +1212,7 @@ export class TestRun {
 function calledMethod(command: ActionCommand): string {
   switch (command.kind) {
     case 'press':
-      // The page keyboard's other members are presses too (C-023).
+      // The page keyboard's other members are presses too.
       if (command.stroke !== undefined) return `keyboard.${command.stroke}`
       if (command.typed !== undefined) return command.typed === 'keys' ? 'keyboard.type' : 'keyboard.insertText'
       return command.locator === undefined ? 'keyboard.press' : 'press'

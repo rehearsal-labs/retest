@@ -4,7 +4,7 @@ import type { HostCheck, HostCheckActual, HostCheckResult, TextQuery } from '../
 import type { TestHostCheck } from './host-checks.ts'
 import type { AppPage, PagesContext } from './test-pages.ts'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { Deadline, elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { errorMessage, failure, failureSchema, truncateText, withAlso } from '../protocol/failures.ts'
 import { hostCheckRecord, matchesAddress } from '../protocol/host-check.ts'
 import { parse } from '../protocol/schema.ts'
@@ -135,7 +135,7 @@ export async function decideHostCheck(call: HostCheckCall): Promise<DecidedHostC
   let unread: Failure | undefined
   for (;;) {
     const waitToEndMs = deadline.waitToEndMs
-    const delay = smallestBudget(lookDelays[Math.min(attempts, lookDelays.length - 1)] ?? 0, waitToEndMs)
+    const delay = Math.min(lookDelays[Math.min(attempts, lookDelays.length - 1)] ?? 0, waitToEndMs)
     if (delay > 0 && (await bounded(sleep(delay), timerMs(delay + abortGraceMs), call.stopped)).status === 'stopped') return stopped(call)
     if (delay > 0 && delay === waitToEndMs) {
       while (!deadline.reached) {

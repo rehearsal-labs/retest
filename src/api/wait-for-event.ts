@@ -1,5 +1,5 @@
 import type { AppPage } from './app-page.ts'
-import type { Download, FileChooser } from './page.ts'
+import type { Download, FileChooser, WaitedEvent } from './page.ts'
 import type { TestRun } from './test-run.ts'
 import { failure } from '../protocol/failures.ts'
 import { rawAccessHas } from '../protocol/raw-access.ts'
@@ -12,14 +12,11 @@ import { awaitChooser, awaitDownload } from './files.ts'
 import { formatValue } from './format-value.ts'
 import { misuse } from './misuse.ts'
 
-// `page.waitForEvent()`, Playwright's form of a wait set up before its action (C-032): for a dialog, a popup, a file
+// `page.waitForEvent()`, Playwright's form of a wait set up before its action: for a dialog, a popup, a file
 // picker or a download, as `page.dialog()`, `page.popup()`, `page.fileChooser()` and `page.download()` wait around their
 // action. The wait is armed in the parent at once and holds no app, so the action that opens what it waits for goes as
 // an ordinary command and is no second command (R2); a wait nothing awaits fails as `not_awaited`. It counts as waited
 // for under R8, as the wrapping forms do. It takes no predicate (R6): the runner hands over the next one the page opens.
-
-/** What `page.waitForEvent()` waits for. */
-export type WaitedEvent = 'dialog' | 'popup' | 'filechooser' | 'download'
 
 const waitedEvents: readonly WaitedEvent[] = ['dialog', 'popup', 'filechooser', 'download']
 
@@ -29,7 +26,7 @@ export type EventWaitTarget = { readonly run: TestRun; readonly app: string; rea
 /**
  * Sets up a wait for the next `event` the app's page opens, before its action, and resolves with it once it opens:
  * a dialog, a popup as a page of its own, a file picker or a download. The wait lasts its own `{ timeout }`, or the
- * page's default time, or else the action budget, from the moment it is set up (C-169).
+ * page's default time, or else the action budget, from the moment it is set up.
  *
  * @example const dialog = await waitForEvent(target, 'dialog', undefined)
  */

@@ -9,7 +9,7 @@ test('screenshot matcher', async ({ page }) => {
   await expect(page.getByTestId('chart')).toHaveScreenshot('chart', { maxDiffPixels: 50 })
   await expect(page).toHaveScreenshot('settings', { maxDiffPixelRatio: 0.001, threshold: 0.2 })
   await expect.soft(page).toHaveScreenshot('settings', options)
-  // Lane D7, C-060 and C-061: how the picture is taken, and Playwright's rarer options, which are not in Retest.
+  // How the picture is taken, and Playwright's rarer options, which are not in Retest.
   await expect(page).toHaveScreenshot('inbox', { mask: [page.getByTestId('clock')], maskColor: '#0f0', animations: 'allow', caret: 'initial', scale: 'device' })
   await expect(page.getByTestId('chart')).toHaveScreenshot('chart', { mask: [page.getByTestId('legend'), page.getByRole('img')], animations: 'disabled', caret: 'hide', scale: 'css' })
   await expect(page).toHaveScreenshot('inbox', { animations: 'paused' }) // type-error TS2322 Type '"paused"' is not assignable to type

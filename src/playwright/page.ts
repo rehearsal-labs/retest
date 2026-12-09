@@ -4,8 +4,8 @@ import type { ApiRequest, ClickOptions, Clock, DblclickOptions, Locator as Retes
 import type { AriaRole } from '../protocol/aria-role.ts'
 
 /**
- * What a Playwright call answers where Retest's answers nothing: the response of a navigation, or the values a select
- * chose. The call resolves to a value that fails by name as soon as anything reads it.
+ * What a Playwright call answers where Retest's answers nothing: the response of a navigation. The call resolves to a
+ * value that fails by name as soon as anything reads it.
  */
 export type Unanswered = unknown
 
@@ -14,7 +14,7 @@ export type SelectOptionChoice = { readonly label: string } | { readonly value: 
 
 /**
  * The options `getByRole` takes for `Role`: the same for every role. A table row takes a name, found by its cells' text
- * as Playwright finds it (D163).
+ * as Playwright finds it.
  */
 export type RoleOptionsFor<Role extends AriaRole> = Role extends AriaRole ? RoleOptions : never
 
@@ -31,8 +31,8 @@ export interface Finders {
    */
   getByTestId(testId: string | RegExp): Locator
   /**
-   * Finds elements by ARIA role and accessible name. A row by name is refused, since Chrome gives a table row no
-   * name from its cells where Playwright does.
+   * Finds elements by ARIA role and accessible name. The Playwright driver finds a table row by name from its cells'
+   * text, as Playwright does; Retest's own drivers refuse a row by name.
    *
    * @example await page.getByRole('button', { name: 'Save' }).click()
    */
@@ -127,8 +127,8 @@ export interface Locator extends Finders, Pick<RetestLocator, 'isHidden' | 'isDi
   /** Ticks the control when `checked` is true and unticks it when false, as `check()` and `uncheck()` do. */
   setChecked(checked: boolean, options?: PositionOptions): Promise<void>
   /**
-   * Chooses one option of a `<select>`, named by its label or by its value. A bare string, a list and `{ index }` are
-   * refused by name, since Playwright reads a string as a value or a label and Retest has to know which.
+   * Chooses one option of a `<select>`, named by its label or by its value. When the test runs, a bare string, a list
+   * and `{ index }` reach Retest's own `selectOption` too, and the call resolves with the values chosen.
    *
    * @example await page.getByLabel('Priority').selectOption({ label: 'High' })
    */
@@ -155,9 +155,9 @@ export interface Page extends Finders, Pick<RetestPage, 'getAttribute' | 'textCo
   goto(url: string, options?: CallOptions): Promise<Unanswered>
   /** Reloads the page and waits for it to load. */
   reload(options?: CallOptions): Promise<Unanswered>
-  /** Goes back one entry in the page's history. A page with no earlier entry fails. */
+  /** Goes back one entry in the page's history. A page with no earlier entry stays where it is, and the call passes. */
   goBack(options?: CallOptions): Promise<Unanswered>
-  /** Goes forward one entry in the page's history. A page with no later entry fails. */
+  /** Goes forward one entry in the page's history. A page with no later entry stays where it is, and the call passes. */
   goForward(options?: CallOptions): Promise<Unanswered>
   /** Sets the time of every later call on this page that gives no timeout of its own, inside the test's time. */
   setDefaultTimeout(timeout: number): void

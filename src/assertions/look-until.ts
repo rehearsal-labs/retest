@@ -1,7 +1,7 @@
 import type { RunTime } from '../api/run-time.ts'
 import type { CommandResult, ObserveAfter } from '../protocol/commands.ts'
 import type { Failure, SourceLocation } from '../protocol/failures.ts'
-import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs } from '../protocol/deadline.ts'
 import { failure, withLocation } from '../protocol/failures.ts'
 
 /** One look the parent served: what it saw, the id and session it was served with, and the page's change count. */
@@ -75,7 +75,7 @@ export async function lookUntil<Observed>(options: LookOptions<Observed>): Promi
   for (;;) {
     // Rounded up, so a wait cut to the deadline ends at it; a timer that fires early leaves time, and the loop waits again.
     const waitToEndMs = deadline.waitToEndMs
-    const delay = smallestBudget(options.delays === undefined ? pollDelay(attempts) : (options.delays[Math.min(attempts, options.delays.length - 1)] ?? 0), waitToEndMs)
+    const delay = Math.min(options.delays === undefined ? pollDelay(attempts) : (options.delays[Math.min(attempts, options.delays.length - 1)] ?? 0), waitToEndMs)
     let after: ObserveAfter | undefined
     const changes = last?.changes
     if (changes === undefined) {

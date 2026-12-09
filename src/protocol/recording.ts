@@ -121,7 +121,7 @@ export type RecordingClock = {
 }
 
 /** Source timing facts. run-arrival uses the host clock and establishes no target paint timestamp. */
-export type RecordingCapture = {
+type RecordingCapture = {
   clockMapping?: { timestamp: 'run-arrival'; targetClock: 'not-used'; imageRead: 'request-to-arrival' | 'since-start' | 'previous-delivery-to-arrival' | 'previous-acknowledgement-to-arrival' }
   achievedFps?: number
   captureMs?: { count: number; minMs: number; meanMs: number; maxMs: number }
@@ -171,7 +171,7 @@ export type RecordingRecord = {
 const count = s.number({ integer: true, min: 0 })
 const microseconds = s.number({ integer: true, min: 0 })
 
-export const evidenceGapSchema: Schema<EvidenceGap> = s.object({
+const evidenceGapSchema: Schema<EvidenceGap> = s.object({
   code: s.enum(evidenceGapCodes),
   message: s.string(),
   app: s.optional(s.string()),

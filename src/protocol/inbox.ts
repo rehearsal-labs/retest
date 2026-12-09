@@ -75,7 +75,7 @@ export const inboxRequestSchema: Schema<InboxRequest> = s.object({ inbox: s.stri
 
 const receivedLinkRecordSchema: Schema<ReceivedLinkRecord> = s.object({ text: s.string(), origin: s.string(), path: s.string(), token: s.boolean() })
 
-export const receivedMessageRecordSchema: Schema<ReceivedMessageRecord> = s.object({
+const receivedMessageRecordSchema: Schema<ReceivedMessageRecord> = s.object({
   id: s.string(),
   inbox: s.string(),
   subject: s.string(),

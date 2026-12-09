@@ -6,7 +6,6 @@ import type { RouteAnswerSummary, RouteReply, RouteRequest } from '../protocol/r
 import type { TestHost } from './dialogs.ts'
 import { originAndPath } from '../shared/page-url.ts'
 import { notSupported, undeclared } from '../driver/capabilities.ts'
-import { smallestBudget } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { describeRoutePattern, describeRouteRequest, routeRequestProblem, summarizeRouteAnswer } from '../protocol/routes.ts'
@@ -60,7 +59,7 @@ export class TestRoutes {
     const problem = routeRequestProblem(request)
     if (problem !== undefined) return { ok: false, failure: problem }
     const remaining = this.#host.remainingMs()
-    const budget = Math.max(1, remaining === undefined ? timeoutMs : smallestBudget(timeoutMs, remaining))
+    const budget = Math.max(1, remaining === undefined ? timeoutMs : Math.min(timeoutMs, remaining))
     // A page whose driver did not declare routes is never asked, and one that declared them with no way to change them
     // gives the same error.
     const refused = undeclared(page.capabilities, ['routes'])

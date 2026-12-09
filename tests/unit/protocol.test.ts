@@ -1088,7 +1088,7 @@ describe('commands', () => {
     assert.deepEqual(issues(commandResultSchema, { ok: true, kind: 'goBack' }), [{ path: '$.url', message: 'missing required key' }])
     assert.deepEqual(issues(commandResultSchema, { ok: true, kind: 'observePage', observation: { url: null } }).map((issue) => issue.path), ['$.observation.title'])
     assert.deepEqual(issues(pageCommandSchema, { kind: 'select', locator, choices: 'Canada' }), [{ path: '$.choices', message: 'expected array, received "Canada"' }])
-    // Lane D3 (C-020): the schema carries selectOption's forms; select() without that method is held to a label or a
+    // The schema carries selectOption's forms; select() without that method is held to a label or a
     // value by selectCommandProblem, in the parent.
     for (const choice of [{ label: 'Canada', value: 'ca' }, { text: 'Canada' }, { index: 1 }]) {
       assert.equal(parse(pageCommandSchema, { kind: 'select', locator, choices: [choice] }).ok, true, JSON.stringify(choice))
@@ -1157,7 +1157,7 @@ describe('commands', () => {
     assert.equal(describeCommand({ kind: 'setViewportSize', width: 390, height: 844 }), 'page.setViewportSize({ width: 390, height: 844 })')
     assert.equal(describeCommand({ kind: 'press', key: "'" }), "page.keyboard.press('\\'')")
     assert.equal(describeCommand({ kind: 'press', key: 'x'.repeat(500) }), `page.keyboard.press('${'x'.repeat(200)}…')`)
-    // Review 3, finding 9: typed text is named by its length, as its record names it.
+    // Typed text is named by its length, as its record names it.
     assert.equal(describeCommand({ kind: 'press', key: 'Sup3r-s3cret!!', typed: 'keys', delay: 200 }), 'page.keyboard.type(text of 14 characters, { delay: 200 })')
     assert.equal(describeCommand({ kind: 'press', key: 'é', typed: 'text' }), 'page.keyboard.insertText(text of 1 character)')
     assert.equal(

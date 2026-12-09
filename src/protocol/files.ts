@@ -95,7 +95,7 @@ export function inputFilesProblem(files: readonly InputFileRecord[], method: str
     const problem = 'path' in file ? pathProblem(file, platform) : contentProblem(file)
     if (problem !== undefined) return failure('usage', `${method}() ${problem}`)
   }
-  // C-029: the bytes cross from the test's process to the runner as data, so one call carries at most so many.
+  // The bytes cross from the test's process to the runner as data, so one call carries at most so many.
   const bytes = files.reduce((total, file) => total + ('base64' in file ? base64Bytes(file.base64) : 0), 0)
   if (bytes <= maxContentBytes) return undefined
   return failure('usage', `${method}() takes files given by content of at most ${maxContentBytes / mebibyte} MiB in one call, together, received ${(bytes / mebibyte).toFixed(1)} MiB. Write a larger file to disk and give its path.`)

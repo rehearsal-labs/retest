@@ -4,7 +4,7 @@ import type { Key, ModifierName } from './keys.ts'
 import { modifierNames, namedKeys, parseKey } from './keys.ts'
 import { quoteText } from './text.ts'
 
-// Every key Playwright's keyboard names (C-022), beyond the 14 named keys every driver of Retest's presses: the codes of
+// Every key Playwright's keyboard names, beyond the 14 named keys every driver of Retest's presses: the codes of
 // Playwright's US keyboard layout, as `KeyA`, `Digit1`, `F1` or `NumpadEnter`, a modifier pressed on its own, and a
 // character typed with Shift held, as `Shift+a`. Only a driver that declares `extra.everyKey` presses them; on any other
 // the runner refuses such a key by name before the driver hears of it. A key neither form takes is refused as `usage`
@@ -90,7 +90,7 @@ function everyKeyModifiers(text: string): readonly ModifierName[] | undefined {
 export type PressShape = { readonly locator?: unknown; readonly key: string; readonly delay?: number | undefined; readonly stroke?: KeyStroke | undefined; readonly typed?: TypedAs | undefined }
 
 /**
- * What is wrong with a press (C-022, C-023): its key, read by `readPressKey`; a key held down or let up, which is one key
+ * What is wrong with a press: its key, read by `readPressKey`; a key held down or let up, which is one key
  * of a US keyboard with no modifiers and takes no delay; and text typed, which takes no key's rules. Either goes only to
  * the page's keyboard. Undefined when nothing is.
  *

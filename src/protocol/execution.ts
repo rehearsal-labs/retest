@@ -251,7 +251,7 @@ export type Ending = { kind: EndingKind; checkId?: string; notRun?: string[] }
 const hex = s.string()
 const names = s.array(s.string())
 
-export const moduleRecordSchema: Schema<ModuleRecord> = s.object({ path: s.string(), sha256: hex })
+const moduleRecordSchema: Schema<ModuleRecord> = s.object({ path: s.string(), sha256: hex })
 
 export const bundleRecordSchema: Schema<BundleRecord> = s.object({ sha256: hex, modules: s.array(moduleRecordSchema) })
 
@@ -320,11 +320,11 @@ export const nativeExecutionIdentitySchema: Schema<NativeExecutionRecord> = s.ob
   xcode: s.optional(s.object({ version: s.string(), build: s.string() })),
 })
 
-export const nativeStartingStateSchema: Schema<NativeStartingState> = s.object({
+const nativeStartingStateSchema: Schema<NativeStartingState> = s.object({
   appData: s.enum(['reset', 'kept']), keychain: s.enum(['reset', 'kept']), boundary: s.string(), appReset: s.optional(s.literal(true)), notIsolated: names,
 })
 
-export const notEnforcedSchema: Schema<NotEnforced> = s.object({ rule: s.enum(['R7', 'R8']), part: s.enum(['dialog', 'file-picker', 'window', 'key']), capability: s.string() })
+const notEnforcedSchema: Schema<NotEnforced> = s.object({ rule: s.enum(['R7', 'R8']), part: s.enum(['dialog', 'file-picker', 'window', 'key']), capability: s.string() })
 
 export const executionRecordSchema: Schema<ExecutionRecord> = s.object({
   bundle: s.optional(bundleRecordSchema),

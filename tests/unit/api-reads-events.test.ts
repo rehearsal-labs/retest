@@ -38,7 +38,7 @@ function pageWithFacts(): Responder {
   }
 }
 
-describe('page.url() and page.title() (C-066, C-067)', () => {
+describe('page.url() and page.title()', () => {
   check('page.url() gives the whole address at once, as the parent last told it, and sends nothing', async () => {
     const { runPage, run, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'), { addresses: { page: 'http://127.0.0.1:4173/tasks?tab=2#top' } })
     const read: string[] = []
@@ -73,7 +73,7 @@ describe('page.url() and page.title() (C-066, C-067)', () => {
   })
 })
 
-describe('the options of a navigation (C-065)', () => {
+describe('the options of a navigation', () => {
   check("goto carries waitUntil and referer, a load state of load is the default and goes as none, and the time stays the call's own", async () => {
     const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'))
     const verdict = await runPage(async ({ page }) => {
@@ -106,7 +106,7 @@ describe('the options of a navigation (C-065)', () => {
   })
 })
 
-describe('the reads and waits of an element and of the page (C-068, C-069)', () => {
+describe('the reads and waits of an element and of the page', () => {
   check('each read crosses to the parent as data, and gives the value alone', async () => {
     const { runPage, messages } = inProcessRun('a.retest.ts', pageWithFacts())
     const read: unknown[] = []
@@ -197,7 +197,7 @@ describe('the reads and waits of an element and of the page (C-068, C-069)', () 
   })
 })
 
-describe('the actions of C-070 and C-070b', () => {
+describe('clear(), focus(), blur() and scrollIntoViewIfNeeded()', () => {
   check('clear, focus, blur and scrollIntoViewIfNeeded are actions of their own, each with its own time', async () => {
     const { runPage, messages } = inProcessRun('a.retest.ts', pageWithText('Saved'))
     const verdict = await runPage(async ({ page }) => {

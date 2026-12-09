@@ -1,7 +1,7 @@
 import type { Failure, FailureClass, FailureDetail, SourceLocation } from './failures.ts'
 
-// The nine trust rules (SURFACE part 1) in one table, and the one form a rule's refusal or warning takes. The
-// wording below, the reports, `docs/rules.md` and the door read the table; nothing else spells a rule's id or name.
+// The nine trust rules in one table, and the one form a rule's refusal or warning takes. The wording below, the
+// reports, `docs/rules.md` and the coding-agent session read the table; nothing else spells a rule's id or name.
 // Every refusal of a rule goes through `ruleRefusal`, and a warning's message through `ruleMessage`: a first line that
 // names the rule, the sentence of what happened, the sentence of what to do, and `details.rule`. A refusal keeps the
 // failure class it had before the form, so a reader that sorts by class reads it as before.

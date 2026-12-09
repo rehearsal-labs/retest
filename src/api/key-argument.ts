@@ -3,7 +3,7 @@ import type { ModifierName, NamedKey } from '../protocol/keys.ts'
 import type { LayoutKey } from '../protocol/press-keys.ts'
 
 // The rule is `readPressKey`'s, read in the same order: the named keys every driver presses, and every key Playwright
-// names, as F1, KeyA or Shift+a, which only the Playwright driver presses (C-022). The types cannot read Unicode's
+// names, as F1, KeyA or Shift+a, which only the Playwright driver presses. The types cannot read Unicode's
 // categories, and TypeScript 7 counts a character by code point where 6 counts code units, so past ASCII's whitespace
 // only `readPressKey` knows which single characters type; it runs in the test process before the press is sent, and in
 // the parent again. A modifier written twice is refused there too.

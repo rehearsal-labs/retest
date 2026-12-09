@@ -93,8 +93,7 @@ export class AppPage implements Page<true> {
     this.sessionStorage = pageStorage({ run, app }, 'sessionStorage')
   }
 
-
-  // `waitUntil` and `referer` go with the command (C-065); the rest is the action's own options.
+  // `waitUntil` and `referer` go with the command; the rest is the action's own options.
   goto(url: string | InboxLink, options?: unknown): Promise<void> {
     const location = this.#run.location()
     const { command, call } = navigationOptions(this.#run, 'goto', options)
@@ -184,12 +183,6 @@ export class AppPage implements Page<true> {
     return waitForTimeout({ run: this.#run, app: this.#app }, timeout)
   }
 
-
-
-
-
-
-
   setDefaultTimeout(timeout: number): void {
     this.#run.setDefaultTime(this.#app, 'all', this.#defaultTime('setDefaultTimeout', timeout))
   }
@@ -205,7 +198,7 @@ export class AppPage implements Page<true> {
     throw misuse(`page.${method}() takes a whole number of milliseconds from 1 to ${maxTimeout}, received ${formatValue(timeout)}. Every call stays inside the test's time.`, this.#run)
   }
 
-  // C-066: the whole address, at once, as Playwright's page.url() gives it, from what the runner last said the page
+  // The whole address, at once, as Playwright's page.url() gives it, from what the runner last said the page
   // committed, with every value Retest knows as a secret hidden. Only a web page has an address.
   url(): string {
     const told = this.#run.address(this.#app)
@@ -218,7 +211,7 @@ export class AppPage implements Page<true> {
     return openFrame({ run: this.#run, app: this.#app, path: undefined, dialect: this.#dialect }, locator)
   }
 
-  // C-067: the whole title, as the page has it.
+  // The whole title, as the page has it.
   title(): Promise<string> {
     const location = this.#run.location()
     return this.#run.read(this.#app, 'page.title()', location, () => this.#title(location))
@@ -480,7 +473,7 @@ export class AppLocator implements Locator<true> {
     return this.#pointer('click', clickOptions, options, (pointer) => ({ kind: 'click', locator: recipe, ...pointer }))
   }
 
-  // Two fast clicks a page hears as a double click (C-024), sent as a click of two presses.
+  // Two fast clicks a page hears as a double click, sent as a click of two presses.
   dblclick(options?: unknown): Promise<void> {
     const { recipe } = this.#target
     return this.#pointer('dblclick', dblclickOptions, options, (pointer) => ({ kind: 'click', locator: recipe, method: 'dblclick', ...pointer, clickCount: 2 }))
@@ -566,7 +559,7 @@ export class AppLocator implements Locator<true> {
   }
 
   // Chooses options as Playwright's selectOption names them, with keys as select() does, and resolves with the values of
-  // the options chosen (C-020).
+  // the options chosen.
   selectOption(values: unknown, options?: unknown): Promise<string[]> {
     const { run, app, recipe } = this.#target
     const location = run.location()
@@ -578,7 +571,7 @@ export class AppLocator implements Locator<true> {
     return run.actionAnswered(app, command, { location, read: timeOf(readActionOptions('selectOption', options, [])) }, chosen)
   }
 
-  // Types the value key by key at the caret, as Playwright's pressSequentially types it (C-023). A secret, or an inbox's
+  // Types the value key by key at the caret, as Playwright's pressSequentially types it. A secret, or an inbox's
   // code, is typed through the same checks as fill()'s (R1), and never through Playwright's own typing.
   pressSequentially(value: unknown, options?: unknown): Promise<void> {
     const { run, app, recipe } = this.#target
@@ -598,7 +591,7 @@ export class AppLocator implements Locator<true> {
     return this.#pointer('check', positionOnly, options, (pointer) => ({ kind: 'check', locator: recipe, ...pointer }))
   }
 
-  // Ticks or unticks the control by `checked`, as check() or uncheck() does, with their options (C-018).
+  // Ticks or unticks the control by `checked`, as check() or uncheck() does, with their options.
   setChecked(checked: unknown, options?: unknown): Promise<void> {
     const { run, recipe } = this.#target
     if (typeof checked !== 'boolean') throw misuse(`setChecked() takes true or false, received ${formatValue(checked)}.`, run)
@@ -633,7 +626,7 @@ export class AppLocator implements Locator<true> {
     return setInputFiles(this.#target, files, options)
   }
 
-  // C-069: each read is a look the runner serves and records, and gives the value alone, redacted as page text is.
+  // Each read is a look the runner serves and records, and gives the value alone, redacted as page text is.
   textContent(options?: unknown): Promise<string> {
     return readElement(this.#target, { method: 'textContent' }, options, asText)
   }
@@ -700,13 +693,13 @@ export class AppLocator implements Locator<true> {
     return waitForElement(this.#target, options)
   }
 
-  // C-070: clear() is fill(''), through the same guard.
+  // clear() is fill(''), through the same guard.
   clear(options?: unknown): Promise<void> {
     const { run, app, recipe } = this.#target
     return run.action(app, { kind: 'clear', locator: recipe }, run.location(), options)
   }
 
-  // C-070b, R7: focus() only on an element a person could reach; blur() takes the focus off the element.
+  // focus() only on an element a person could reach (R7); blur() takes the focus off the element.
   focus(options?: unknown): Promise<void> {
     const { run, app, recipe } = this.#target
     return run.action(app, { kind: 'focus', locator: recipe }, run.location(), options)
@@ -722,15 +715,12 @@ export class AppLocator implements Locator<true> {
     return run.action(app, { kind: 'scrollIntoView', locator: recipe }, run.location(), options)
   }
 
-
-
-
   tap(options?: unknown): Promise<void> {
     const { recipe } = this.#target
     return this.#pointer('tap', pointOptions, options, (pointer) => ({ kind: 'tap', locator: recipe, ...pointer }))
   }
 
-  // A pointer action, with the options its method takes beside its time (C-017).
+  // A pointer action, with the options its method takes beside its time.
   #pointer(method: string, allowed: readonly PointerOptionName[], options: unknown, command: (pointer: PointerOptions) => ActionCommand): Promise<void> {
     const { run, app } = this.#target
     const read = readActionOptions(method, options, allowed)
@@ -760,7 +750,7 @@ export class AppLocator implements Locator<true> {
   }
 }
 
-// The pointer options each method takes, as Playwright's own method takes them (C-017).
+// The pointer options each method takes, as Playwright's own method takes them.
 const clickOptions: readonly PointerOptionName[] = ['button', 'modifiers', 'position', 'clickCount', 'delay']
 const dblclickOptions: readonly PointerOptionName[] = ['button', 'modifiers', 'position', 'delay']
 const pointOptions: readonly PointerOptionName[] = ['modifiers', 'position']
@@ -781,7 +771,7 @@ export class AppKeyboard implements NativeKeyboard<'ios-simulator'> {
     return press(this.#target, key, options)
   }
 
-  // Holds one key down until up() lets it go, as Playwright's keyboard.down does (C-023). Keys held stay held across
+  // Holds one key down until up() lets it go, as Playwright's keyboard.down does. Keys held stay held across
   // actions: a click while Shift is down is a Shift-click.
   down(key: unknown, options?: unknown): Promise<void> {
     return stroke(this.#target, 'down', key, options)
@@ -791,12 +781,12 @@ export class AppKeyboard implements NativeKeyboard<'ios-simulator'> {
     return stroke(this.#target, 'up', key, options)
   }
 
-  // Types text key by key on whatever holds the focus, as Playwright's keyboard.type does (C-023).
+  // Types text key by key on whatever holds the focus, as Playwright's keyboard.type does.
   type(text: unknown, options?: unknown): Promise<void> {
     return typeText(this.#target, 'keys', text, options)
   }
 
-  // Puts text in at once where the focus is, with no key events, as Playwright's keyboard.insertText does (C-023).
+  // Puts text in at once where the focus is, with no key events, as Playwright's keyboard.insertText does.
   insertText(text: unknown, options?: unknown): Promise<void> {
     return typeText(this.#target, 'text', text, options)
   }
@@ -898,7 +888,7 @@ function heldLocator(owner: LocatorTarget, value: unknown, member: string): Held
 
 // A frame is opened by the locator of its element, made on the page or frame `frame()` is called on, of the same app.
 function openFrame(owner: FrameOwner, value: unknown): AppFrame {
-  // C-167: Playwright's page.frame(name) and page.frame({ name, url }) stay out of 0.6.0, refused by name.
+  // Playwright's page.frame(name) and page.frame({ name, url }) stay out, refused by name.
   const leftOut = typeof value === 'string' ? leftOutForm('page.frame(name)') : leftOutOptionIn('page.frame', value)
   if (leftOut !== undefined) throw leftOut
   const target = locatorTarget(value)
@@ -910,7 +900,7 @@ function openFrame(owner: FrameOwner, value: unknown): AppFrame {
 }
 
 // A key `readPressKey` refuses is never sent. The parent reads the key again, since it trusts nothing the test process
-// checked. A press takes `delay` beside its time (C-022).
+// checked. A press takes `delay` beside its time.
 function press({ run, app, recipe }: InputTarget, key: unknown, options: unknown): Promise<void> {
   const location = run.location()
   if (typeof key !== 'string') throw misuse(`press() takes a key as text, such as 'Enter', received ${formatValue(key)}.`, run)
@@ -928,7 +918,7 @@ function timeOf(read: ReturnType<typeof readActionOptions>): ReadCallOptions {
   return read.timeoutMs === undefined ? { ok: true } : { ok: true, timeoutMs: read.timeoutMs }
 }
 
-// keyboard.down() and keyboard.up(): one key of a US keyboard, held or let go on the page's keyboard (C-023).
+// keyboard.down() and keyboard.up(): one key of a US keyboard, held or let go on the page's keyboard.
 function stroke({ run, app }: InputTarget, stroke: KeyStroke, key: unknown, options: unknown): Promise<void> {
   const location = run.location()
   if (typeof key !== 'string') throw misuse(`keyboard.${stroke}() takes a key as text, such as 'Shift', received ${formatValue(key)}.`, run)

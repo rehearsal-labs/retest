@@ -1,7 +1,7 @@
 import type { Same } from './support/same.ts'
 import { test, type ClickOptions, type DblclickOptions, type ElementPoint, type Locator, type PointOptions, type PositionOptions } from 'retest'
 
-// The pointer options of phase D (lane D3): a click's button, modifiers, point, presses and delay, a double click, and a
+// The pointer options: a click's button, modifiers, point, presses and delay, a double click, and a
 // hover, a check or an uncheck at a point. force stays refused under R7, and trial, noWaitAfter, signal, steps and
 // scroll are left out, each a type error that says what to do instead. What the types cannot see, such as a click count of 4, is
 // refused when the test runs.

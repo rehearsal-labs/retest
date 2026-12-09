@@ -7,7 +7,7 @@ import type { PopupAnswer } from '../protocol/popups.ts'
 import type { TestHost } from './dialogs.ts'
 import type { AppPage } from './test-pages.ts'
 import { notSupported, undeclared } from '../driver/capabilities.ts'
-import { elapsedMs, monotonicClock, smallestBudget } from '../protocol/deadline.ts'
+import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage, failure, withLocation } from '../protocol/failures.ts'
 import { formatLine } from '../protocol/location.ts'
@@ -199,7 +199,7 @@ export class TestPopups {
 
   #budget(timeoutMs: number): number {
     const remaining = this.#host.remainingMs()
-    return remaining === undefined ? timeoutMs : Math.max(1, smallestBudget(timeoutMs, remaining))
+    return remaining === undefined ? timeoutMs : Math.max(1, Math.min(timeoutMs, remaining))
   }
 
   // A failure the parent gave a wait is its own, as an inbox read's is.

@@ -25,7 +25,7 @@ import type { ElementRef, ServedLook } from './looks.ts'
 import { withPickerAdvice } from '../driver/file-chooser.ts'
 import { commandCapabilities, locatorFormUndeclared, notSupported, undeclared } from '../driver/capabilities.ts'
 import { isAdded } from '../driver/contract.ts'
-import { Deadline, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline } from '../protocol/deadline.ts'
 import { commandLocators, describeCommand, pageCommandSchema } from '../protocol/commands.ts'
 import { unwaitedDialogMessage, withDialogWords } from '../protocol/dialogs.ts'
 import { errorMessage, failure, failureSchema } from '../protocol/failures.ts'
@@ -663,7 +663,7 @@ export class AgentSession {
 
   #budget(budget: number, options: CallOptions): number {
     const own = options.timeoutMs !== undefined && Number.isSafeInteger(options.timeoutMs) && options.timeoutMs > 0 ? [options.timeoutMs] : []
-    return Math.max(1, smallestBudget(budget, ...own, this.#hold.remainingMs))
+    return Math.max(1, Math.min(budget, ...own, this.#hold.remainingMs))
   }
 
   // Where a reference's action goes. The reference is resolved against its look, then the look's locator is read again

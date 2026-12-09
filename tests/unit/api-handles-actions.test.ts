@@ -248,7 +248,7 @@ describe('locators', () => {
     })
   }
 
-  test('a locator chosen once chooses again from what it kept, as a step of its own (C-008)', async () => {
+  test('a locator chosen once chooses again from what it kept, as a step of its own', async () => {
     const { runPage, commands } = inProcessRun(file, page)
     const verdict = await runPage(async ({ page: handle }) => {
       await handle.getByRole('listitem').first().nth(2).click()
@@ -261,7 +261,7 @@ describe('locators', () => {
     )
   })
 
-  test("phase D's finders make the recipes the runner reads, in the order they were called", async () => {
+  test("Playwright's finders and filters make the recipes the runner reads, in the order they were called", async () => {
     const { runPage, commands } = inProcessRun(file, page)
     const verdict = await runPage(async ({ page: handle }) => {
       const items = handle.getByRole('listitem')

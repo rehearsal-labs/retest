@@ -9,7 +9,7 @@ import type { NativeReference } from './session.ts'
 import { hostTime } from '../api/run-time.ts'
 import { pollDelay } from '../assertions/look-until.ts'
 import { observedItemLimit } from '../protocol/commands.ts'
-import { Deadline, elapsedMs, smallestBudget } from '../protocol/deadline.ts'
+import { Deadline, elapsedMs } from '../protocol/deadline.ts'
 import { truncateText } from '../protocol/failures.ts'
 import { locatorCheck, oneLabelNote } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
@@ -263,7 +263,7 @@ export async function pollNative(options: NativePollOptions): Promise<NativeAsse
   })
   for (;;) {
     const waitToEndMs = deadline.waitToEndMs
-    const delay = smallestBudget(pollDelay(attempts), waitToEndMs)
+    const delay = Math.min(pollDelay(attempts), waitToEndMs)
     if (delay > 0) await sleep(delay, signal).catch(() => undefined)
     if (delay > 0 && delay === waitToEndMs) {
       while (!deadline.reached && !signal.aborted) await sleep(deadline.waitToEndMs, signal).catch(() => undefined)

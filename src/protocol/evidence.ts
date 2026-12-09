@@ -1,5 +1,7 @@
 import type { CaptureSourceName, RecordIdentity } from './identity.ts'
 
+export type CaptureReference = { instance: string; generation: number; observationId: string }
+
 /**
  * A file a session captured, and whose it is: its `path` in the run folder, POSIX and relative to it; its identity, the
  * `app` it shows, `sessionId`, the session that captured it, and the test and attempt that held that session, with
@@ -10,8 +12,6 @@ import type { CaptureSourceName, RecordIdentity } from './identity.ts'
  * not know the run's clock. `source` says what took it. A screenshot is the only kind so far. A screenshot is pixels:
  * text redaction never reaches it, and a secret a page shows is in it.
  */
-export type CaptureReference = { instance: string; generation: number; observationId: string }
-
 export type EvidenceReference = RecordIdentity & {
   kind: 'screenshot'
   path: string

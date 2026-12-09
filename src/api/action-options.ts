@@ -7,9 +7,9 @@ import { maxTimeout } from '../protocol/timeouts.ts'
 import { forceRefusal } from './call-options.ts'
 import { formatValue } from './format-value.ts'
 
-// The options a pointer action or a key takes (C-017): `button`, `modifiers`, `position`, `clickCount` and
+// The options a pointer action or a key takes: `button`, `modifiers`, `position`, `clickCount` and
 // `delay`, each on the actions that take it in Playwright, beside `timeout`. `force` stays refused under R7, and
-// `trial`, `noWaitAfter`, `signal`, `steps` and `scroll` are left out (V13), each refused by name with what Retest does
+// `trial`, `noWaitAfter`, `signal`, `steps` and `scroll` are left out, each refused by name with what Retest does
 // instead.
 
 /** A name of a pointer option. */

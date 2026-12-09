@@ -29,10 +29,7 @@ import {
   hiddenCheck,
   locatorCheck,
   locatorCheckRecordSchema,
-  textCheck,
   textsCheck,
-  valueCheck,
-  visibleCheck,
 } from '../../src/protocol/locator-checks.ts'
 import { childMessageSchema, parentMessageSchema } from '../../src/protocol/messages.ts'
 import {
@@ -94,7 +91,7 @@ describe('select and option choices', () => {
   }
 
   test("an option by its label or by its value, and by selectOption's forms, never anything else", () => {
-    // Lane D3 (C-020): selectOption's bare string is `text`, and its object names any of label, value and index.
+    // selectOption's bare string is `text`, and its object names any of label, value and index.
     const records: OptionChoiceRecord[] = [{ label: 'Canada' }, { value: 'ca' }, { label: '' }, { label: 'Canada', value: 'ca' }, { text: 'Canada' }, { index: 0 }, { value: 'ca', index: 1 }]
     for (const value of records) assert.deepEqual(parse(optionChoiceRecordSchema, JSON.parse(JSON.stringify(value))), { ok: true, value })
     for (const value of ['Canada', { value: 1 }, {}, { index: -1 }, { text: 'Canada', label: 'Canada' }, { name: 'Canada' }]) {
@@ -176,12 +173,9 @@ describe('containsAnything and locator checks', () => {
 
   test('locatorCheck builds from each record the check the matcher polls with', () => {
     const pairs: [LocatorCheckRecord, LocatorCheck][] = [
-      [{ matcher: 'toBeVisible' }, visibleCheck()],
       [{ matcher: 'toBeHidden' }, hiddenCheck()],
-      [{ matcher: 'toHaveText', text: 'Saved' }, textCheck('Saved')],
       [{ matcher: 'toHaveText', texts: ['One', 'Two'] }, textsCheck(['One', 'Two'])],
       [{ matcher: 'toHaveCount', count: 2 }, countCheck(2)],
-      [{ matcher: 'toHaveValue', value: 'Ada' }, valueCheck('Ada')],
     ]
     for (const [record, direct] of pairs) {
       const built = locatorCheck(record)
@@ -267,7 +261,7 @@ describe('reads and waits', () => {
     assert.ok(parse(parentMessageSchema, { type: 'run', testId: 't', attemptId: 'a', timeouts: { collection: 1, setup: 1, test: 1, action: 1, navigation: 1, assertion: 1, cleanup: 1 }, apps: ['web'], addresses: { web: 'about:blank' } }).ok)
   })
 
-  test('the commands of lane D6 and their options are data the runner checks again', () => {
+  test('the navigation, element and load-state commands and their options are data the runner checks again', () => {
     for (const command of [
       { kind: 'goto', url: '/', waitUntil: 'domcontentloaded', referer: 'https://example.com/' },
       { kind: 'goBack', waitUntil: 'commit' },

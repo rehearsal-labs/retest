@@ -564,7 +564,7 @@ export interface Download {
 
 /**
  * A file given by its content rather than a path: the name the page reads, its bytes or its text, which is written as
- * UTF-8, and, when given, the type the page must read for it. `buffer` is Playwright's name for the bytes (C-029). The
+ * UTF-8, and, when given, the type the page must read for it. `buffer` is Playwright's name for the bytes. The
  * browser types a file by the end of its name, so a `mimeType` it does not give the file fails the call. The files given
  * by content in one call hold at most 50 MiB together.
  */
@@ -669,7 +669,7 @@ export type ApiRequest = Record<'get' | 'post' | 'put' | 'patch' | 'delete' | 'h
 export type ElementPoint = { readonly x: number; readonly y: number }
 
 /**
- * Playwright's options every action leaves out (V13), each a type error that says what to do instead. `force` stays
+ * Playwright's options every action leaves out, each a type error that says what to do instead. `force` stays
  * refused under R7.
  */
 export type LeftOutActionOptions = {
@@ -1029,7 +1029,7 @@ export type NativeStepPick = 'first' | 'last' | number
 export type SwipeDirection = 'up' | 'down' | 'left' | 'right'
 
 /** Finders scoped to the owned native tree; identifiers are accessibility identifiers. */
-export interface NativeFinders<Platform extends NativePlatform> {
+interface NativeFinders<Platform extends NativePlatform> {
   getByTestId(id: TestIdValue): NativeLocator<Platform>
   getByRole(role: AriaRole, options?: NativeRoleOptions): NativeLocator<Platform>
   getByLabel(text: string | RegExp, options?: TextOptions): NativeLocator<Platform>
@@ -1131,7 +1131,7 @@ export interface NativeLocator<Platform extends NativePlatform = NativePlatform>
 export type OptionChoice = string | { readonly value: string }
 
 /**
- * An option as `selectOption` names it (C-020): a string, the option's value or its label, or any of `value`, `label`
+ * An option as `selectOption` names it: a string, the option's value or its label, or any of `value`, `label`
  * and `index`, each of which must match.
  */
 export type SelectOptionValue = string | { readonly value?: string; readonly label?: string; readonly index?: number }
