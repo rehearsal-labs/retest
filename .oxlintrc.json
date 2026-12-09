@@ -54,14 +54,6 @@
   "overrides": [
     {
       "files": [
-        "tests/native/**/*.ts"
-      ],
-      "rules": {
-        "unicorn/no-invalid-fetch-options": "off"
-      }
-    },
-    {
-      "files": [
         "tests/**/*.test.ts"
       ],
       "plugins": [
