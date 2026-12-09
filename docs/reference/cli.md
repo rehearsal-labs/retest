@@ -19,6 +19,7 @@ Run as `npx retest <command> [options]` after installation, or `npx @rehearsal-l
 | `retest guide [topic]` | Print the coding-agent skill, a skill topic, or a documentation page |
 | `retest session <action> [id]` | Drive a persistent browser session (`open`, `look`, `try`, `close`, `list`) |
 | `retest mcp [options]` | Run the MCP stdio server exposing `run`, `open`, `look`, `try` and `close` |
+| `retest score <url>` | Grade how testable one page is, from 0 to 100, with a ranked fix list, without a config ([Score a page](https://github.com/rehearsal-labs/retest/blob/main/docs/score.md)) |
 | `retest help [command]` | Show help for any command |
 
 ## `retest init` options
@@ -94,6 +95,13 @@ Arguments may name files or folders. A folder stands for every test file in it a
 - **`guide [topic]`:** skill overview (no topic), skill topic (`fix`, `playwright`, `refused`, `rules`, `shape`, `write`), user doc index (`docs`), or user doc page (`docs/start`, `docs/write`, `docs/reference/cli`, etc.).
 - **`session <open|look|try|close|list> [id]`:** `--config <path>`, `--app <name>` (with `open`), `--target <name>` (with `open`), `--in <part>` (with `look`), `--trace` (with `look`), `--from <file | ->` (with `try`), `--json`.
 - **`mcp`:** `--config <path>`.
+
+## `retest score` options
+
+- `--browser <name>`: `chromium` (default), `firefox`, `webkit`, or a Chromium's path. `retest score` reads no config.
+- `--min-score <n>`: exit 1 when the score is below `n`, a whole number from 0 to 100.
+- `--json`: print the result as one JSON document.
+- `--agent`: print the card for coding agents, ending with the next step.
 
 ## Exit codes
 
