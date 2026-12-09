@@ -122,7 +122,7 @@ Retest finds a locator's element again before every action and every check. An a
 | `getByTitle(text, options?)` | Element by `title` attribute (web only) |
 | `locator(cssOrXpath, filter?)` | Plain CSS selector or XPath (`//`, `..`, `xpath=`) |
 
-Rule R9: text and names match whole and case-sensitive by default (trimmed, runs of spaces collapsed to one). Pass `{ exact: false }` or a `RegExp` to match a substring or ignore case.
+Rule R9: text and names match the whole text in the same case, trimmed, with runs of spaces read as one. Pass `{ exact: false }` to match a part, `{ ignoreCase: true }` to match any case, or both. A `RegExp` matches as written.
 
 Chain locators to scope searches, pick one match with `first()`, `last()` or `nth(index)`, or narrow matches with `filter({ has, hasNot, hasText, hasNotText, visible })`, `and(other)` and `or(other)`.
 

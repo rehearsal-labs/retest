@@ -41,7 +41,7 @@ happened, and ends with what to do.
   If it does not, the app is wrong.
 
 **R9 whole-text.** Names and text match whole and with their case, unless the test says otherwise.
-- Retest says: `getByRole('button', { name: 'Pay' })` matched no element, beside "Pay now".
-- Instead: write the whole text, `{ name: 'Pay now' }`. For part of it: `{ exact: false }`.
+- Retest says: `No element has the text "Sign in". Found "Sign in to Acme". Your text is a part of it.`
+- Instead: write the whole text, `getByText('Sign in to Acme')`. For part of it: `{ exact: false }`. For any case: `{ ignoreCase: true }`.
 
 What to do with a refusal or a warning: `retest guide refused`.

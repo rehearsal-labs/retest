@@ -166,13 +166,18 @@ A dialog, file picker or window nobody waited for never passes silently.
 
 ### R9 whole-text
 
-Names and text in Retest locators match whole and case-sensitive unless the test asks otherwise.
+Names and text in Retest locators match the whole text, in the same case, unless the test asks otherwise.
 
-- `getByText('Saved')` matches `"Saved"` and never `"Not saved"`.
+- `getByText('Saved')` matches `"Saved"`. It never matches `"Not saved"` or `"saved"`.
+- Two options each change one thing. `exact: false` matches a part and keeps the case. `ignoreCase: true` matches any case and keeps the whole text. Pass both for a part in any case.
+- Playwright makes `exact: false` a part match in any case, and so do other test runners. Retest splits the two. Write their `{ exact: false }` as `{ exact: false, ignoreCase: true }`.
+- `ignoreCase` works wherever `exact` does, and on `filter({ hasText, hasNotText })`. `toHaveText()` and `toContainText()` take it too.
+- A `RegExp` matches as written and takes neither option.
+- When a whole-text `getByText()` finds nothing, the failure says what the page holds. It prints `Found "Sign in to Acme". Your text is a part of it.` or `Found "sign in". It differs only in case.` It never names a text that holds a secret.
 - Playwright's text engine and text pseudo-classes (`:has-text()`, `text=`, `>>`, `:visible`) are refused under R9.
-- Files run with `retest run --playwright` use Playwright's substring, case-insensitive matching unless `exact: true`.
+- Files run with `retest run --playwright` keep Playwright's matching: a part in any case unless `exact: true`. They take no `ignoreCase`.
 
-**To do:** pass the full text, `{ exact: false }`, or a `RegExp`.
+**To do:** pass the full text. Add `{ exact: false }` for a part or `{ ignoreCase: true }` for any case, or use a `RegExp`.
 
 ## Raw Playwright access
 

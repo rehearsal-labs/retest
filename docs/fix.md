@@ -40,7 +40,7 @@ Card details:
 
 - **Diagnostics scope:** a failure card leaves out the long `Scope` paragraph. Only an Electron failure keeps a `Scope` note: Retest does not capture the main process, and each window's capture covers that window only. `retest inspect` keeps the full scope paragraph under `Diagnostics`.
 - **Mistyped test id:** a one-step `getByTestId('totl')` with no scope, filter or pick that finds nothing prints `No element has the test id "totl". Did you mean "total"?` (test ids only).
-- **Whole-text mismatch:** a whole-text `getByText('Signed in as sam.')` that finds nothing prints `No element has the whole text "Signed in as sam.". A longer text holds the words: "Signed in as sam. Help".`
+- **Whole-text mismatch:** a whole-text `getByText('Sign in')` that finds nothing says what the page holds. It prints `No element has the text "Sign in". Found "Sign in to Acme". Your text is a part of it.`, or `Found "sign in". It differs only in case.` A text that holds a secret is never named.
 - **Longer received text:** a `toHaveText` failure whose received text holds the expected text adds a `Hint` line: `The received text holds the expected text inside a longer text.` No card tells you to change a check.
 - **Look counts:** the failure card, `retest inspect` and the HTML timeline print the same count for a failed check, such as `looked 6 times` or `looked 6 times, 1 gave no answer`. Passed checks leave out the unanswered count.
 - **Caught failures:** a failure the test caught keeps its check message, carries `details.rule: "R5"`, and adds the note `R5 failure-is-final: the test caught this failure. A caught failure still fails the test.`

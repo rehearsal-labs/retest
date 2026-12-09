@@ -2,7 +2,7 @@
 
 Retest runs on the `playwright` library, so it finds, waits and acts as Playwright does. It is its own runner, with its own `expect`, and these differences are on purpose. Each one is a rule with an id.
 
-- **Text matches whole.** `getByText('Saved')` does not match "Not saved", and `{ name: 'Pay' }` does not match "Pay now". Playwright matches any part, in any case. Say `{ exact: false }` or use a `RegExp` when you mean part of a text. (R9)
+- **Text matches whole, in the same case.** `getByText('Saved')` does not match "Not saved", and `{ name: 'Pay' }` does not match "Pay now". Playwright's `exact: false` matches any part in any case. In Retest, `{ exact: false }` matches a part in the same case, and `{ ignoreCase: true }` any case. Pass both for Playwright's match, or use a `RegExp`. (R9)
 - **No `force`.** A click on a covered, hidden or disabled element is refused, and there is no option to push it through. Clear the way as a person would. A key goes only to an element a person can reach. (R7)
 - **A wait wraps its action, or is set up before it.** `const dialog = await page.dialog(() => button.click())`, and the same for `page.popup`, `page.fileChooser` and `page.download`. `page.waitForEvent('dialog')`, `'popup'`, `'filechooser'` and `'download'` work as in Playwright: start the wait, then act. It takes no predicate. For a dialog, start the click without awaiting it, answer the dialog, then await the click. There is no `page.on('dialog')`. A dialog nobody waited for fails the action, where Playwright dismisses it and passes. (R8)
 - **Secrets go by name.** `fill(secret('password'))`. The test's process never holds the value: there is no `process.env.PASSWORD` to read, and every log, report and trace shows `{{password}}`. (R1)
