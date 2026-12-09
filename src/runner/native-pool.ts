@@ -33,6 +33,7 @@ import { ensureExecutorBuild, refused } from '../native/executors.ts'
 import { IosSimulatorRuntime } from '../native/ios-simulator.ts'
 import { commandCapabilities, declares, notSupported } from '../driver/capabilities.ts'
 import { nativeCapabilities } from '../native/capabilities.ts'
+import { nativeAriaSnapshot } from '../native/aria-tree.ts'
 import { NativeInteractionSession } from '../native/interaction-session.ts'
 import { launchLoggedNativeApp } from '../native/logs.ts'
 import { MacosDesktop } from '../native/macos-app.ts'
@@ -418,8 +419,12 @@ export class NativePageAdapter implements OwnedPage {
     if (command.kind === 'observe') {
       const looked = await this.native.observe(command.locator, timeoutMs, signal)
       if (!looked.ok) return looked
-      this.#looks.set(looked.look.observation, looked.look)
-      return { ok: true, kind: 'observe', observation: looked.look.observation }
+      // `toMatchAriaSnapshot` asks for the tree of the one element the look found.
+      const [only, ...others] = looked.look.matches
+      const aria = command.facts?.aria === true && only !== undefined && others.length === 0 ? nativeAriaSnapshot(only, looked.look.tree.platform) : undefined
+      const look = aria === undefined ? looked.look : { ...looked.look, observation: { ...looked.look.observation, facts: { aria } } }
+      this.#looks.set(look.observation, look)
+      return { ok: true, kind: 'observe', observation: look.observation }
     }
     if (command.kind === 'swipe') {
       const dispatched = await this.native.gesture(command, timeoutMs, signal)

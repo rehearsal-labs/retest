@@ -466,6 +466,59 @@ describe('agent-device snapshot trees and locators', () => {
     running.close()
   })
 
+  // toMatchAriaSnapshot through the parent's own check on the benchmark app's recorded Android tree, the saved task's
+  // title a secret's value. Android refuses typing a secret, but a value the app shows is redacted. Not yet checked
+  // against a real emulator or device.
+  test('toMatchAriaSnapshot reads an Android screen, shows a secret the app shows as its name, and fails with the tree it read', async (t) => {
+    const typed = 'Release checklist 7'
+    let saved: string | undefined
+    const port: AgentDevicePort = {
+      call: (method) => Promise.resolve({ status: 'answered', value: method === 'capture.snapshot' ? benchmarkScreen(saved) : method === 'apps.open' ? { appBundleId: 'dev.retest.bench.tasks' } : {}, durationMs: 1 }),
+    }
+    const interaction = new AgentDeviceInteraction({
+      port,
+      session: 'retest-1-session',
+      sessionId: 'attempt:tasks',
+      platform: 'android',
+      device: { platform: 'android', serial: 'emulator-5554' },
+      bundleId: 'dev.retest.bench.tasks',
+      launch: { arguments: [], environment: {} },
+      redact: (text) => text.replaceAll(typed, '{{task}}'),
+      install: () => Promise.resolve({ result: { ok: true }, input: 'sent' }),
+      processes: () => Promise.resolve({ ok: false, problem: 'not read' }),
+      screen: () => Promise.resolve({ ok: false, failure: { class: 'not_actionable', message: 'no screen' } }),
+    })
+    t.after(() => interaction.dispose(5000))
+    assert.ok((await interaction.launch(5000)).result.ok)
+    const answers = new Map<number, (answer: unknown) => void>()
+    const scripted = new ScriptedProcess((message) => (message.type === 'check-result' ? answers.get(message.id)?.(message.answer) : undefined))
+    const events: EventBody[] = []
+    const budgets = { collection: 2000, setup: 2000, action: 2000, assertion: 2000, navigation: 2000, cleanup: 2000, test: 5000 }
+    const running = new RunningTest({ process: scripted, pages: new Map([['tasks', new NativePageAdapter(interaction)]]), testId: 'test', attemptId: 'attempt', timeouts: budgets, emit: (body) => events.push(body) })
+    const report = running.run()
+    let id = 0
+    const check = async (text: string, timeoutMs: number): Promise<{ readonly expected?: string; readonly actual?: string; readonly failure?: Failure }> => {
+      id += 1
+      const answered = new Promise((resolve) => answers.set(id, resolve))
+      scripted.deliver({ type: 'check', ...scripted.scope, id, app: 'tasks', check: { matcher: 'toMatchAriaSnapshot', text }, locator: { by: 'testId', value: 'android:id/content' }, timeoutMs })
+      await answered
+      const judged = events.findLast((body) => body.type === 'assertion.passed' || body.type === 'assertion.failed')
+      if (judged?.type !== 'assertion.passed' && judged?.type !== 'assertion.failed') throw new Error('no assertion')
+      return { ...(judged.expected === null ? {} : { expected: judged.expected.text }), ...(judged.actual === null ? {} : { actual: judged.actual.text }), ...(judged.type === 'assertion.failed' ? { failure: judged.failure } : {}) }
+    }
+    const empty = ['- textbox "Task title"', '- button "Save"', '- text: saved_task'].join('\n')
+    assert.deepEqual(await check(empty, 1000), { expected: empty, actual: empty })
+    saved = typed
+    const filled = ['- textbox "{{task}}"', '- button "Save"', '- text: {{task}}'].join('\n')
+    assert.deepEqual(await check(`\n    - textbox /\\{\\{task\\}\\}/\n    - button "Save"\n    - text: {{task}}\n  `, 1000), { expected: ['- textbox /\\{\\{task\\}\\}/', '- button "Save"', '- text: {{task}}'].join('\n'), actual: ['- textbox /\\{\\{task\\}\\}/', '- button "Save"', '- text: {{task}}'].join('\n') })
+    const failed = await check(empty, 300)
+    assert.deepEqual([failed.failure?.class, failed.expected, failed.actual], ['check_failed', empty, filled])
+    assert.equal(failed.failure?.message, `The ARIA tree of a look at getByTestId('android:id/content') does not match the snapshot. Element: the Other "android:id/content".`)
+    scripted.deliver({ type: 'test-finished', testId: 'test', attemptId: 'attempt', status: 'failed', failure: { class: 'check_failed', message: 'The process says it failed.' }, assertionCount: 3, durationMs: 0 })
+    await report
+    running.close()
+  })
+
   test('several top nodes get a root of their own, and every text the app wrote is redacted before it is kept', () => {
     const nodes: SnapshotNode[] = [
       { index: 0, type: 'android.widget.TextView', label: 'Code 8271', rect: { x: 0, y: 0, width: 10, height: 10 }, visibleToUser: true, ref: 'e1' },

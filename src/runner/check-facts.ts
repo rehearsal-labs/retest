@@ -9,8 +9,9 @@ import { describeLocator } from '../protocol/locator.ts'
 // A check such as `toBeFocused()`, `toHaveAttribute()` or `toBeLoaded()` rests on a fact only the
 // Playwright driver's look reads, and `toBeMisaligned()` on a layout look of every match, which only it measures. A
 // native app's page refuses it by name before any look, since its elements have no such state, so such a check never
-// half works. A look is what every driver must do, so the list of capabilities has no name for these
-// facts, and this refusal is not the one error of a capability a driver did not declare.
+// half works. The ARIA tree of `toMatchAriaSnapshot()` is the one such fact every driver reads: a native look builds it
+// from its own tree. A look is what every driver must do, so the list of capabilities has no name for these facts, and
+// this refusal is not the one error of a capability a driver did not declare.
 
 /**
  * The refusal of a check whose look needs a fact the page's driver does not read, or undefined when it reads it or the
@@ -19,7 +20,7 @@ import { describeLocator } from '../protocol/locator.ts'
  * @example lookFactsRefusal({ matcher: 'toBeFocused' }, { by: 'testId', value: 'title' }, nativeCapabilities('android', true))?.class // 'unsupported'
  */
 export function lookFactsRefusal(check: CheckRecord, locator: LocatorRecipe | undefined, driver: Pick<DriverDeclaration, 'driver' | 'who'> | undefined): Failure | undefined {
-  const needs = lookFactsFor(check) !== undefined || check.matcher === misaligned
+  const needs = (lookFactsFor(check) !== undefined && check.matcher !== 'toMatchAriaSnapshot') || check.matcher === misaligned
   if (!needs || driver === undefined || driver.driver === 'playwright') return undefined
   const call = `expect(${locator === undefined ? 'page' : describeLocator(locator)}).${check.matcher}()`
   return { class: 'unsupported', message: `${call} reads a state of a web page's element, and ${driver.who} reads no such state of a native app's elements.`, details: { matcher: check.matcher, target: 'native' } }

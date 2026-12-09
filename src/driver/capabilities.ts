@@ -141,7 +141,8 @@ export function locatorFormUndeclared(declaration: DriverDeclaration, locators: 
  * The capabilities a page command needs from the driver, the commands every driver must take needing none: a look, and
  * a picture of the whole screen. A command whose locator is inside a frame also needs `frames`, and a fill of a secret or
  * an inbox's code `secretFill`. A navigation that waits for a load state other than `load` needs `loadStates`, one that
- * sends a `Referer` needs `referer`, and a look that reads facts for a read of the test's needs `elementReads`.
+ * sends a `Referer` needs `referer`, and a look that reads facts for a read of the test's needs `elementReads`; a
+ * check's facts are refused by name before its look (`lookFactsRefusal`).
  *
  * @example commandCapabilities({ kind: 'dragTo', locator: card, target: column }) // ['dragTo']
  */
@@ -223,7 +224,7 @@ function ownCapabilities(command: PageCommand): readonly Capability[] {
     case 'close':
       return ['windows']
     case 'observe':
-      return command.facts === undefined ? [] : ['elementReads']
+      return command.facts === undefined || command.check === true ? [] : ['elementReads']
     case 'observePage':
       return ['address', 'title']
     case 'observeLayout':
