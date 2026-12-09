@@ -79,9 +79,21 @@ Retest never uses or changes a simulator you made.
 | The app and its data | Removes them; the next test installs the app again |
 | The app's privacy grants | Resets them |
 | Keychain, pasteboard, status bar overrides | Resets them |
-| Photos, contacts, settings, logs, other apps | Keeps them |
 
-Set `fresh: true` on the target to get a new simulator for each test, deleted after it:
+Retest does not reset these, so a test may find them as an earlier test left them:
+
+- A web sign-in made through Safari or a web sheet
+- The app's notification permission
+- The keyboard's first-run card, shown only once, and the words the keyboard learned
+- A location a test set
+- Appearance, such as dark mode, and text size
+- A system app or a system alert left in front
+- Other apps, such as one another project installed
+- The orientation
+- Photos, contacts, settings and logs
+
+Use `fresh: true` when a test needs a simulator no earlier test touched, such as for a first sign-in.
+Retest then makes a new simulator for each test and deletes it after:
 
 ```ts
 phone: { platform: 'ios-simulator', appPath: './TaskPhone.app', device: 'iPhone 17', runtime: '26.5', fresh: true },
@@ -94,7 +106,8 @@ When a test's clean-up fails, Retest deletes its simulator, so the next test doe
 Each worker keeps a simulator of its own, so tests on one device type and runtime run side by side, such as on `retest-kept-2 iPhone 17 (26.5)`.
 A target with `diagnostics.network` takes turns on one simulator instead, since its file's records cannot tell two tests apart.
 A second Retest process running at the same time keeps its own too.
-Delete the kept simulators with `npx retest doctor --remove-simulators`. One that a run is using stays.
+Kept simulators stay booted after a run, until `npx retest doctor --remove-simulators` deletes them.
+One that a run is using stays.
 
 On one Mac with 14 cores and 36 GB, a small test took 11 to 12 s on a kept simulator and 45 to 59 s on a new one.
 On the same Mac, 12 small tests on six device types took 208 s with 1 worker, 122 s with 2, 98 s with 4 and 66 s with 6, and all passed.
