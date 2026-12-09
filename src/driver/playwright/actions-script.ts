@@ -20,7 +20,7 @@ import { afterInputAnswered, awaitReady, deliverUnguarded, thrownFailure } from 
 /** The input types whose value Playwright sets by script: those R7's named exception allows (real-input.ts). */
 export const scriptedTypes: typeof scriptedFields = scriptedFields
 
-export type ScriptedType = (typeof scriptedTypes)[number]
+type ScriptedType = (typeof scriptedTypes)[number]
 
 // A value each type takes, for the failure of one it did not.
 const examples: Readonly<Record<ScriptedType, string>> = {

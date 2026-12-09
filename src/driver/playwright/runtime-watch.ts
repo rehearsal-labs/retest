@@ -23,7 +23,7 @@ process.stdin.resume()
 `
 
 /** A watcher of a browser's process group, standing while Retest runs. */
-export type GroupWatcher = { stop(): void }
+type GroupWatcher = { stop(): void }
 
 /**
  * Starts the watcher of the process group `group` leads, on macOS and Linux; on Windows, where the runner's job ends the

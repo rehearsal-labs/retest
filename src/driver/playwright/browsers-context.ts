@@ -96,7 +96,7 @@ function screenOf(device: object): { readonly width: number; readonly height: nu
 }
 
 /** One of Playwright's devices as a page emulates it: its screen, and the size `window.screen` reads, when it gives one. */
-export type PlaywrightDevice = { readonly emulation: Emulation; readonly screen?: { readonly width: number; readonly height: number } }
+type PlaywrightDevice = { readonly emulation: Emulation; readonly screen?: { readonly width: number; readonly height: number } }
 
 /**
  * The name of Playwright's device closest to `name`, when it is close enough to be a typo, for a refusal that suggests it.

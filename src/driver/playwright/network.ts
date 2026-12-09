@@ -142,7 +142,7 @@ const redirectStatuses: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
  *
  * @example routeRefusal(webKitSession, { status: 302, headers: { location: '/next' } })?.class // 'unsupported'
  */
-export function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord, scope: RouteScope = 'page'): Failure | undefined {
+function routeRefusal(session: Pick<PageSession, 'engine'>, answer: RouteAnswerRecord, scope: RouteScope = 'page'): Failure | undefined {
   if (session.engine !== 'webkit' || 'abort' in answer || !redirectStatuses.has(answer.status ?? 200)) return undefined
   if (!Object.keys(answer.headers ?? {}).some((name) => name.toLowerCase() === 'location')) return undefined
   return notSupported(playwrightCapabilities('webkit'), {
@@ -269,7 +269,7 @@ export function throughProxy(session: PageSession, result: CommandResult): Comma
  *
  * @example goesAround('http://localhost:4173/', { server: 'http://127.0.0.1:8080', bypass: ['<-loopback>', 'localhost'] }) // true
  */
-export function goesAround(url: string, proxy: ProxyOptions): boolean {
+function goesAround(url: string, proxy: ProxyOptions): boolean {
   const host = URL.parse(url)?.hostname.toLowerCase()
   if (host === undefined) return false
   return proxy.bypass.some((rule) => {

@@ -53,7 +53,7 @@ const cancelledWords = /^(?:net::ERR_ABORTED|NS_BINDING_ABORTED|cancelled|Load r
 // A value Chromium or WebKit shortened in its preview, keeping its start and its end around this mark.
 const shortened = '…'
 /** What stands in for an object whose preview the engine shortened, of which nothing is kept. */
-export const cutObject = '(cut)'
+const cutObject = '(cut)'
 
 /** One request hop the collector follows: its key, its chain of redirects and its place in it. */
 type Hop = { readonly key: string; readonly chain: string; readonly number: number }
@@ -85,7 +85,7 @@ const resourceTypes: Readonly<Record<string, string>> = {
 // stops, the next one hears them from then on.
 const contextCollectors = new WeakMap<BrowserContext, PlaywrightRecords[]>()
 
-export type PlaywrightRecordsOptions = {
+type PlaywrightRecordsOptions = {
   readonly session: PageSession
   readonly sink: DiagnosticSink
   /** What one of the page's routes did to a request, for the hop it answered. */
@@ -386,7 +386,7 @@ export class PlaywrightRecords implements DiagnosticCollection {
  *
  * @example argumentText(handle) // '{saved: true, title: Release checklist}'
  */
-export function argumentText(handle: JSHandle): string {
+function argumentText(handle: JSHandle): string {
   if (handle.asElement() !== null) return 'JSHandle@node'
   const preview = handle.toString()
   return isShortenedObject(preview) ? cutObject : preview
@@ -398,7 +398,7 @@ export function argumentText(handle: JSHandle): string {
  *
  * @example isShortenedObject('{token: abc…xyz}') // true
  */
-export function isShortenedObject(preview: string): boolean {
+function isShortenedObject(preview: string): boolean {
   const wrapped = (preview.startsWith('{') && preview.endsWith('}')) || (preview.startsWith('[') && preview.endsWith(']'))
   return wrapped && preview.includes(shortened)
 }
@@ -408,7 +408,7 @@ export function isShortenedObject(preview: string): boolean {
  *
  * @example errorText(Object.assign(new Error('boom'), { name: 'TypeError' })) // 'TypeError: boom'
  */
-export function errorText(error: Error): string {
+function errorText(error: Error): string {
   if (error.name === '') return error.message
   if (error.message === '') return error.name
   return `${error.name}: ${error.message}`
@@ -423,7 +423,7 @@ const stackLine = /^\s*at (?:(.*?) \()?(.*):(\d+):(\d+)\)?$/
  *
  * @example stackFrames('Error: boom\n    at run (http://127.0.0.1:4173/app.js:4:9)') // [{ function: 'run', url: 'http://127.0.0.1:4173/app.js', line: 4, column: 9 }]
  */
-export function stackFrames(stack: string): ObservedFrame[] {
+function stackFrames(stack: string): ObservedFrame[] {
   return stack.split('\n').flatMap((line): ObservedFrame[] => {
     const read = stackLine.exec(line)
     if (read === null) return []
@@ -449,7 +449,7 @@ function frameNamed(page: Page, url: string): FrameRole | undefined {
  *
  * @example resourceTypeOf('xhr') // 'XHR'
  */
-export function resourceTypeOf(type: string): string {
+function resourceTypeOf(type: string): string {
   return resourceTypes[type] ?? `${type.slice(0, 1).toUpperCase()}${type.slice(1)}`
 }
 

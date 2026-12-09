@@ -46,7 +46,7 @@ export function sendsGesture(kind: BrowserCommand['kind']): boolean {
 type Gesture = { readonly beganAt: number; readonly sent: () => boolean; endedAt: number | undefined; used: boolean }
 
 /** How Retest judged a window the page opened: kept, with when the command whose input let it through began, or blocked. */
-export type WindowVerdict = { readonly verdict: 'kept'; readonly gestureAt: number } | { readonly verdict: 'blocked' }
+type WindowVerdict = { readonly verdict: 'kept'; readonly gestureAt: number } | { readonly verdict: 'blocked' }
 
 /**
  * The windows one page may open, judged from the gestures Retest sent to it. A gesture counts from the moment its

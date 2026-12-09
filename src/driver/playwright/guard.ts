@@ -139,7 +139,7 @@ export function keepGuardRecord(result: CommandResult, record: GuardRecord | und
 export type Guarded<T> = ({ readonly ok: true; readonly value: T; readonly guard: GuardRecord; readonly page: PageFacts | undefined } & HeardInput) | { readonly ok: false; readonly failure: Failure }
 
 /** How a fill of a secret arms the guard on top of what any input does. */
-export type SecretArming = {
+type SecretArming = {
   /** Focus the field and select what it holds inside the arming, since the text then goes in with no call that focuses. */
   readonly focus: boolean
   /** The origins the text is bound to: the arming refuses any other, and holds the document until the text is in. */
@@ -218,7 +218,7 @@ async function install(context: BrowserContext, shareable: boolean): Promise<voi
  * How many documents of a context let typing nothing armed go on after `letStraysPass`, and the address of each that did
  * not answer so, as its origin and path.
  */
-export type StraysPassing = { readonly passing: number; readonly unanswered: readonly string[] }
+type StraysPassing = { readonly passing: number; readonly unanswered: readonly string[] }
 
 /**
  * From now on, in every document of `context` and every one it opens later, a key or text no arming of
@@ -304,7 +304,7 @@ export function runGuarded<T>(session: PageSession, call: Call, arming: Arming, 
 }
 
 /** Typing a document stopped while nothing there was armed for it. */
-export type Stray = { event: string; by: string; origin: string }
+type Stray = { event: string; by: string; origin: string }
 
 /** A document's stray typing since Retest last asked, and how many events of it there were. */
 export type Strays = { stray: Stray | null; strayCount: number }
@@ -1009,7 +1009,7 @@ export function pressTaken(arming: Pick<Arming, 'recipe' | 'action'>, again: Ext
  *
  * @example coverStayed({ recipe, action: 'click' }, { kind: 'again', landedOn: '<div id="cover">', event: 'pointerdown' }, 3, 10000).details // { check: 'hit-target', covering: '<div id="cover">', waitedMs: 10000, rule: 'R7', interceptedBy: '<div id="cover">', event: 'pointerdown', stoppedEvents: 3 }
  */
-export function coverStayed(arming: Pick<Arming, 'recipe' | 'action'>, taken: Extract<Judged, { kind: 'again' }>, stoppedEvents: number, waitedMs: number): Failure {
+function coverStayed(arming: Pick<Arming, 'recipe' | 'action'>, taken: Extract<Judged, { kind: 'again' }>, stoppedEvents: number, waitedMs: number): Failure {
   const target = arming.recipe === undefined ? 'the page' : describeLocator(arming.recipe)
   const failure = notReady(`${arming.action} ${target}`, 'hit-target', taken.landedOn, waitedMs, { stopped: true })
   return { ...failure, details: { ...failure.details, interceptedBy: taken.landedOn, event: taken.event, stoppedEvents } }

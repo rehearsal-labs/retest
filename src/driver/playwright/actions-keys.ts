@@ -46,7 +46,7 @@ type Keyboard = Page['keyboard']
  * @example playwrightKey({ kind: 'character', character: 'k', shift: false, held: ['Control', 'Shift'] }) // 'Control+Shift+KeyK'
  * @example playwrightKey({ kind: 'character', character: 'é', shift: false, held: [] }) // undefined
  */
-export function playwrightKey(key: Key): string | undefined {
+function playwrightKey(key: Key): string | undefined {
   if (key.kind === 'named') return [...key.held, key.name].join('+')
   if (!usLayout.test(key.character)) return undefined
   const pressed = key.held.length > 0 && /^[a-z]$/.test(key.character) ? `Key${key.character.toUpperCase()}` : key.character

@@ -226,7 +226,7 @@ export type BrowserCommand =
  * target emulates a touch screen (R7). A driver that leaves the look to the runner (`runnerLooks`) taps or
  * clicks as told.
  */
-export type ResolvedTick = Extract<PageCommand, { kind: 'check' | 'uncheck' }> & { readonly tap?: true }
+type ResolvedTick = Extract<PageCommand, { kind: 'check' | 'uncheck' }> & { readonly tap?: true }
 
 /**
  * How long `close` waits for a browser's process group to go once it has been killed. A killed process takes a
@@ -541,7 +541,7 @@ export type DownloadEnd =
   | { readonly state: 'canceled'; readonly receivedBytes?: number; readonly totalBytes?: number; readonly reason?: string }
 
 /** Where a download began, when not in the page itself or a frame inside it: a page it opened, or another page. */
-export type DownloadStart = 'popup' | 'other'
+type DownloadStart = 'popup' | 'other'
 
 /**
  * A download a page began, as the browser told it: its id, the address it comes from, the name the browser suggests
@@ -639,7 +639,7 @@ export function webRuntimeIdentity(browser: Pick<OwnedBrowser, 'product' | 'vers
 /** A native app build to install or launch: the absolute path of its app bundle. */
 export type LaunchSpec = { readonly arguments: readonly string[]; readonly environment: Readonly<Record<string, string>> }
 
-export type SessionUnknownOutcome = UnknownOutcome | NativeUnknownOutcome
+type SessionUnknownOutcome = UnknownOutcome | NativeUnknownOutcome
 
 export type AppBuild = { readonly appPath: string }
 
@@ -687,7 +687,7 @@ export interface AppLifecycleCapability {
 }
 
 /** Gestures, a native capability: each sent once as real input, as `Session.dispatch` sends a command. */
-export interface GestureCapability {
+interface GestureCapability {
   gesture(gesture: Gesture, timeoutMs: number, signal?: AbortSignal): Promise<DispatchedRequest>
 }
 

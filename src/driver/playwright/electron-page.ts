@@ -42,14 +42,14 @@ export type ElectronApp = {
  * What the app's first window adds: how the app quits, which disposing the window does; the dialogs Retest answered
  * before the window became the test's page; and why a test cannot wait for its downloads, when it cannot.
  */
-export type FirstWindow = {
+type FirstWindow = {
   readonly quit: (timeoutMs: number) => Promise<void>
   readonly answered: readonly UnwaitedDialog[]
   readonly downloadsRefused: Failure | undefined
 }
 
 /** What makes a window: the context events it shares when it is not the first, its app, and, for the first, `first`. */
-export type WindowParts = { readonly popupIn?: ContextEvents | undefined; readonly app: ElectronApp; readonly first?: FirstWindow | undefined }
+type WindowParts = { readonly popupIn?: ContextEvents | undefined; readonly app: ElectronApp; readonly first?: FirstWindow | undefined }
 
 // The sentence a command's loss gains once the app closed its first window and runs on.
 const firstClosedNote = "The Electron app closed its first window, which was the test's page; only a window page.popup() gave the test is still within its reach."
@@ -244,7 +244,7 @@ export function electronScope(scope: DiagnosticScope): DiagnosticScope {
  * window usually shows a file of the app's, and its document is there by then. Such a document is the window's first
  * navigation, with its title once read; a window still on its first empty document tells the next one it commits.
  */
-export function withCommittedFirst(popup: OpenedPopup): OpenedPopup {
+function withCommittedFirst(popup: OpenedPopup): OpenedPopup {
   const { page } = popup
   if (!(page instanceof ElectronWindowPage)) return popup
   return { ...popup, first: (timeoutMs) => committedFirst(page, () => popup.first(timeoutMs)) }

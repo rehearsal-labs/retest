@@ -7,7 +7,7 @@ type Point = { readonly x: number; readonly y: number }
  * the viewport's own pixels, so a page zoomed out to fit, as a phone shows a page laid out wider than itself, scrolls
  * the delta divided by its visual viewport's scale.
  */
-export type WheelUnits = 'css' | 'viewport'
+type WheelUnits = 'css' | 'viewport'
 
 // Chromium's main@{#1721550}, "DevTools: Preserve CSS wheel deltas across zoomed frames" (18 October 2026), made the
 // DevTools input handler scale a wheel's delta by the browser zoom, CSS zoom and pinch scale it already applied to the

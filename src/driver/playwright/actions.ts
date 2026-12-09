@@ -312,7 +312,7 @@ async function countAfter(locator: Locator): Promise<number | undefined> {
 }
 
 /** One element the locator found, its Playwright locator, and the page the look read. */
-export type FoundOne = { readonly ok: true; readonly locator: Locator; readonly page: PageFacts }
+type FoundOne = { readonly ok: true; readonly locator: Locator; readonly page: PageFacts }
 
 /**
  * Builds the locator of the element the runner's look found, and checks once that it is still the one element:
@@ -330,7 +330,7 @@ export async function findOne(session: PageSession, recipe: LocatorRecipe, call:
  * `findOne`, with one read of the element the action needs at once, sent beside the look rather than after it, which
  * saves a round trip to the page on every check and fill. A read that came before the element did is sent again.
  */
-export async function findOneAndRead<T>(session: PageSession, recipe: LocatorRecipe, call: Call, request: ActionRead, schema: Schema<T>): Promise<(FoundOne & { readonly read: T }) | { readonly ok: false; readonly failure: Failure }> {
+async function findOneAndRead<T>(session: PageSession, recipe: LocatorRecipe, call: Call, request: ActionRead, schema: Schema<T>): Promise<(FoundOne & { readonly read: T }) | { readonly ok: false; readonly failure: Failure }> {
   const located = locate(session.page, recipe)
   if (!located.ok) return located
   const [target, early] = await Promise.all([stillOneMatch(session, located, recipe, call), readOrNothing(located.locator, request, schema, call)])
@@ -473,7 +473,7 @@ type PointerInput = {
  * Sends one click, tap or hover through the guard to Playwright, and gives the failure, or undefined when it went. The
  * guard tries a press another element took again itself, inside the call's time, so nothing here does.
  */
-export async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described, pointer }: PointerInput): Promise<Failure | undefined> {
+async function pointerInput(session: PageSession, call: Call, { action, locator, recipe, described, pointer }: PointerInput): Promise<Failure | undefined> {
   const own = `${action} ${describeLocator(recipe)}`
   const named = described ?? own
   if (action === 'tap' && session.engine === 'webkit') {
@@ -593,7 +593,7 @@ function mayStillHold(failure: Failure, modifiers: readonly ModifierName[]): Fai
 }
 
 /** How one input went: done, refused by the guard with the command's failure, or thrown by Playwright. */
-export type Delivered<T> = ({ readonly ok: true; readonly value: T; readonly guard?: GuardRecord } & HeardInput) | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
+type Delivered<T> = ({ readonly ok: true; readonly value: T; readonly guard?: GuardRecord } & HeardInput) | { readonly ok: false; readonly failure: Failure } | { readonly ok: false; readonly error: unknown }
 
 /**
  * Hands one input to Playwright through the guard on input (`guardedInput`): within the time left, with a
@@ -762,7 +762,7 @@ export async function readCentre(locator: Locator, at?: ElementPoint): Promise<C
 }
 
 /** A read of the one element `locator` finds, within the call's time, which fails as the read fails. */
-export function readOnce<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T> {
+function readOnce<T>(locator: Locator, request: ActionRead, schema: Schema<T>, call: Call): Promise<T> {
   return call.within(readInPlaywrightWorld({ locator }, request, schema, call.deadline.commandTimeoutMs))
 }
 
@@ -803,7 +803,7 @@ function isGoneOrMany(error: unknown): boolean {
 }
 
 /** What a watch answers. */
-export const watchedSchema: Schema<{ known: boolean; dragStarted: boolean; changes: { name: string; size: number; type?: string }[][]; selections: string[][]; changed: number }> = s.object({
+const watchedSchema: Schema<{ known: boolean; dragStarted: boolean; changes: { name: string; size: number; type?: string }[][]; selections: string[][]; changed: number }> = s.object({
   known: s.boolean(),
   dragStarted: s.boolean(),
   changes: s.array(s.array(s.object({ name: s.string(), size: s.number({ integer: true, min: 0 }), type: s.optional(s.string()) }))),
@@ -815,7 +815,7 @@ export const watchedSchema: Schema<{ known: boolean; dragStarted: boolean; chang
  * What a watch heard: whether an HTML drag began, the files its input held at each of its own changes, and for a
  * select the options it held at each of its own inputs and changes, and how many changes.
  */
-export type Watched = {
+type Watched = {
   readonly known: boolean
   readonly dragStarted: boolean
   readonly changes: readonly (readonly { readonly name: string; readonly size: number; readonly type?: string }[])[]
@@ -862,7 +862,7 @@ const pageViewSchema = s.object({
 })
 
 /** The page as the actions read it, apart from its scripts: the visual viewport's centre and scale, and touch. */
-export type PageView = { readonly centre: { readonly x: number; readonly y: number }; readonly scale: number; readonly touch: boolean }
+type PageView = { readonly centre: { readonly x: number; readonly y: number }; readonly scale: number; readonly touch: boolean }
 
 /**
  * The page's address and title as the page has them now, for input that goes to no element; the address alone while
@@ -900,7 +900,7 @@ export async function touchScreen(session: PageSession, call: Call): Promise<boo
  * was given them (`_options`, as Playwright 1.65.1 keeps them; `tests/integration/driver-playwright-actions-touch` pins
  * it on every engine). Undefined when Playwright keeps no such options.
  */
-export function openedWithTouch(context: BrowserContext): boolean | undefined {
+function openedWithTouch(context: BrowserContext): boolean | undefined {
   const options: unknown = Reflect.get(context, '_options')
   if (typeof options !== 'object' || options === null) return undefined
   const touch: unknown = Reflect.get(options, 'hasTouch')

@@ -35,10 +35,10 @@ type FieldRead = { readonly kind: 'held'; readonly held: Held } | { readonly kin
  * placeholder where it has one. Neither is ever written out; the length of what the field holds is given for plain text
  * in a field that is no password field.
  */
-export type FilledKind = { readonly bound: false } | { readonly bound: true; readonly secret: string | undefined }
+type FilledKind = { readonly bound: false } | { readonly bound: true; readonly secret: string | undefined }
 
 /** A fill as its read after input judges it. */
-export type FilledText = {
+type FilledText = {
   readonly recipe: LocatorRecipe
   /** The element the text went to. */
   readonly located: Locator

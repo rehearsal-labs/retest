@@ -56,7 +56,7 @@ const retryPauseMs = 20
  *
  * @example stepFinder(page, { by: 'text', text: 'Saved' }, undefined) // page.getByText('Saved', { exact: true })
  */
-export function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
+function stepFinder<L extends Matches<L>>(scope: FinderScope<L>, step: FinderStep, dialect: LocatorDialect | undefined): L {
   switch (step.by) {
     case 'testId':
       return testIdFinder(scope, step)
@@ -154,7 +154,7 @@ function heldLocator<L extends Matches<L>>(steps: readonly InnerStep[], context:
  *
  * @example filterOptions({ by: 'filter', hasText: 'Buy milk' }, { dialect: undefined, root: page }) // { hasText: /^\s*Buy\s+milk\s*$/ }
  */
-export function filterOptions<L extends Matches<L>>(step: Extract<LocatorStep, { by: 'filter' }>, context: StepContext<L>): FilterOptions<L> {
+function filterOptions<L extends Matches<L>>(step: Extract<LocatorStep, { by: 'filter' }>, context: StepContext<L>): FilterOptions<L> {
   const text = (match: TextMatch): string | RegExp => {
     const read = textOf(match)
     return typeof read === 'string' && context.dialect !== 'playwright' ? spacedPattern(read, true) : read
@@ -196,7 +196,7 @@ function roleOptions(step: Extract<FinderStep, { by: 'role' }>, dialect: Locator
  *
  * @example selectorOf({ by: 'xpath', selector: '//li' }) // 'xpath=//li'
  */
-export function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string {
+function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string {
   const problem = step.by === 'css' ? cssSelectorProblem(step.selector) : xpathProblem(step.selector)
   if (problem !== undefined) throw new Refusal('A selector Playwright would read as more than CSS or XPath', ({ command }): Failure => ({ class: 'usage', message: `Could not ${command}: ${problem}` }))
   return step.by === 'css' ? step.selector : `xpath=${step.selector}`

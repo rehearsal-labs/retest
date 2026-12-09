@@ -29,13 +29,13 @@ export const capabilityGroups = {
 } as const
 
 /** A group of capabilities, such as `actions` or `pageOpens`. */
-export type CapabilityGroup = keyof typeof capabilityGroups
+type CapabilityGroup = keyof typeof capabilityGroups
 
 /** A capability the contract names. */
 export type NamedCapability = (typeof capabilityGroups)[CapabilityGroup][number]
 
 /** Something only one platform has, added as a named step that shows in the record: `extra.<name>`. */
-export type ExtraCapability = `extra.${string}`
+type ExtraCapability = `extra.${string}`
 
 /** A capability a driver may declare. */
 export type Capability = NamedCapability | ExtraCapability
@@ -44,10 +44,10 @@ export type Capability = NamedCapability | ExtraCapability
 export const capabilityNames: readonly NamedCapability[] = Object.values(capabilityGroups).flat()
 
 /** The drivers that declare capabilities: the Playwright driver, and the native drivers. */
-export type DriverId = 'playwright' | 'webdriveragent' | 'mac2' | 'agent-device'
+type DriverId = 'playwright' | 'webdriveragent' | 'mac2' | 'agent-device'
 
 /** What a driver drives: a web engine, an Electron app, or a kind of native app. */
-export type Driven = WebEngine | 'electron' | NativeKind
+type Driven = WebEngine | 'electron' | NativeKind
 
 /** What a driver says of a capability it lacks, in place of the list's own words: why it cannot, and what to do instead. */
 export type CapabilityAdvice = { readonly cannot?: string; readonly instead?: string }
@@ -82,7 +82,7 @@ export function declares(declaration: DriverDeclaration, capability: Capability)
 }
 
 /** What a call cannot have from a driver, for the one error. */
-export type NotSupported = {
+type NotSupported = {
   /** The capability the call needs. */
   readonly capability: Capability
   /** What the driver cannot do, when it is narrower than the capability, such as "fill a date field with keys". */
@@ -261,7 +261,7 @@ function pictureCapabilities(command: Extract<PageCommand, { kind: 'observeScree
  *
  * @example pointerCapabilities({ clickCount: 2, position: { x: 4, y: 2 } }) // ['doubleClick', 'clickAt']
  */
-export function pointerCapabilities(options: PointerOptions): readonly Capability[] {
+function pointerCapabilities(options: PointerOptions): readonly Capability[] {
   const { clickCount, position, button, modifiers, delay } = options
   const needs: readonly (readonly [boolean, Capability])[] = [
     [clickCount !== undefined && clickCount > 1, 'doubleClick'],
@@ -304,7 +304,7 @@ export function openingCapabilities(options: NewPageOptions): readonly Capabilit
 }
 
 /** A part of R7 or R8 and the capability it stands on, as an execution record names it. */
-export type RulePart = NotEnforced & { readonly capability: NamedCapability }
+type RulePart = NotEnforced & { readonly capability: NamedCapability }
 
 // The capabilities the parts of R7 and R8 stand on (SURFACE.md part 5). A web page's dialogs, file pickers, windows and
 // keys stand on four; a native app has none of them, and R8's dialog part stands on its alerts, while its drivers keep

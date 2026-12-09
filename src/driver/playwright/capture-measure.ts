@@ -118,7 +118,7 @@ export function registerMeasureEngine(): Promise<void> {
 export type MeasuredTarget = { readonly locator: Locator; readonly steps: readonly LocatedStep[] }
 
 /** The viewport a read saw: the device scale factor, and how far the visual viewport is scrolled into the document. */
-export type ReadViewport = { readonly scale: number; readonly left: number; readonly top: number }
+type ReadViewport = { readonly scale: number; readonly left: number; readonly top: number }
 
 /**
  * What one read answered: the layout reading as Retest's layout function reads it, the page it read, the viewport, and

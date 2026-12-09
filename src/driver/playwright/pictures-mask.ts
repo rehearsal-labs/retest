@@ -145,10 +145,10 @@ export function registerMaskFinder(): Promise<void> {
 const boxesSchema = s.array(s.object({ left: s.number(), top: s.number(), right: s.number(), bottom: s.number() }))
 
 /** The boxes a picture's masks cover, in CSS pixels from the viewport's top left corner, or why there are none. */
-export type MaskBoxes = { readonly ok: true; readonly boxes: readonly LayoutBox[] } | { readonly ok: false; readonly failure: Failure }
+type MaskBoxes = { readonly ok: true; readonly boxes: readonly LayoutBox[] } | { readonly ok: false; readonly failure: Failure }
 
 /** A picture with the boxes of its masks, read on the page the picture shows, or why there is none. */
-export type MaskedPicture = { readonly ok: true; readonly png: Uint8Array; readonly boxes: readonly LayoutBox[] } | { readonly ok: false; readonly failure: Failure }
+type MaskedPicture = { readonly ok: true; readonly png: Uint8Array; readonly boxes: readonly LayoutBox[] } | { readonly ok: false; readonly failure: Failure }
 
 /**
  * Runs `work` with the page's animations stopped, when `still`: stopped first as Playwright's `animations: 'disabled'`
@@ -196,7 +196,7 @@ export function maskPart(request: Record<string, unknown>): string {
  * Reads the box of every element each of `masks` finds, in one query of Playwright's utility world. Sends no input and
  * waits for no element: a locator that finds nothing masks nothing, as in Playwright. A mask inside a frame is refused.
  */
-export async function maskBoxes(session: PageSession, masks: readonly LocatorRecipe[] | undefined, call: Call): Promise<MaskBoxes> {
+async function maskBoxes(session: PageSession, masks: readonly LocatorRecipe[] | undefined, call: Call): Promise<MaskBoxes> {
   if (masks === undefined || masks.length === 0) return { ok: true, boxes: [] }
   const inFrames = masks.filter((mask) => mask.frame !== undefined && mask.frame.length > 0)
   const ofPage = masks.filter((mask) => !inFrames.includes(mask))

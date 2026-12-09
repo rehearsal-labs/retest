@@ -620,7 +620,7 @@ export function endGroup(pid: number): void {
 }
 
 /** Waits up to `waitMs` for a browser's process group to go, and says whether it went. */
-export async function groupEnded(pid: number, waitMs: number): Promise<boolean> {
+async function groupEnded(pid: number, waitMs: number): Promise<boolean> {
   const end = performance.now() + waitMs
   while (groupAlive(pid)) {
     if (performance.now() >= end) return false

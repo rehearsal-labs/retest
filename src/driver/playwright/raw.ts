@@ -55,7 +55,7 @@ export const rawDialogGraceMs = 1000
 export type SharedEndpoint = { readonly endpoint: string; readonly engine: WebEngine }
 
 /** Who answered a dialog left to a raw test: Retest, the test itself, or nobody since the page went. */
-export type LeftDialog = 'retest' | 'test' | 'gone'
+type LeftDialog = 'retest' | 'test' | 'gone'
 
 /**
  * Leaves a dialog to a raw test's own listener for the grace, then answers it as Retest answers a dialog nothing waited
@@ -90,7 +90,7 @@ function answeredAlready(error: unknown): boolean {
 }
 
 /** What sharing a browser needs: Retest's connection to it, its type and engine, and its log. */
-export type RawShareParts = {
+type RawShareParts = {
   readonly browser: Browser
   readonly type: BrowserType
   readonly engine: WebEngine
@@ -188,7 +188,7 @@ const socketPathMax = 103
 const shortestSocketName = 20
 
 /** The folder a bind will put its socket in, made and checked, or why Retest does not bind. */
-export type SocketFolder = { readonly ok: true; readonly folder: string | undefined } | { readonly ok: false; readonly problem: string }
+type SocketFolder = { readonly ok: true; readonly folder: string | undefined } | { readonly ok: false; readonly problem: string }
 
 /**
  * Makes the folder Playwright will put the socket in, as Playwright would, from the first of `folders` it can, each

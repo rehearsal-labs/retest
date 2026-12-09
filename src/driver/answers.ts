@@ -26,13 +26,13 @@ export const driverAnswers = ['done', 'stale', 'not_actionable', 'page_opened', 
 export const lookAnswers = ['not_found', 'ambiguous', 'usage'] as const
 
 /** One answer of the closed list. */
-export type AnswerKind = (typeof driverAnswers)[number] | (typeof lookAnswers)[number]
+type AnswerKind = (typeof driverAnswers)[number] | (typeof lookAnswers)[number]
 
 /** A driver's answer to one action, read as one of the closed list, and how far its input got. */
-export type ActionAnswer = { readonly answer: AnswerKind; readonly input: InputDispatch }
+type ActionAnswer = { readonly answer: AnswerKind; readonly input: InputDispatch }
 
 /** An answer outside the closed list, and the class it came in. */
-export type DriverFault = { readonly answer: 'fault'; readonly answered: FailureClass | 'another_command' }
+type DriverFault = { readonly answer: 'fault'; readonly answered: FailureClass | 'another_command' }
 
 /** What the runner knows as an answer arrives: whether it stopped the command itself, and how far the driver said input got. */
 export type AnswerContext = {

@@ -157,7 +157,7 @@ export function stillOpening(action: string, verb: string, opening: string, wait
 }
 
 /** What a fit read refuses before any input, as the engine names it. */
-export type Unfit = { readonly reason: 'field' | 'checkable' | 'radio' | 'select' | 'multiple' | 'unreachable' | 'split'; readonly element: string }
+type Unfit = { readonly reason: 'field' | 'checkable' | 'radio' | 'select' | 'multiple' | 'unreachable' | 'split'; readonly element: string }
 
 const fieldKinds = 'a textarea, an element the page lets a person type into (contenteditable), or an input of type text, search, email, url, tel, password or number'
 const checkableKinds = 'a checkbox, a radio button, or an element whose role is checkbox, radio, switch, menuitemcheckbox or menuitemradio'

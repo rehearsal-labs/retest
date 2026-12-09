@@ -17,10 +17,10 @@ export type InputAction = 'click' | 'dblclick' | 'hover' | 'tap' | 'check' | 'dr
  * line it logs before input, `done scrolling`, and before `performing <name> action`, so a call log that stops there
  * may have sent them.
  */
-export type KeysHeldThrough = { readonly action: 'click' | 'dblclick' | 'hover' | 'tap'; readonly holding: readonly string[] }
+type KeysHeldThrough = { readonly action: 'click' | 'dblclick' | 'hover' | 'tap'; readonly holding: readonly string[] }
 
 /** How far input got, and why the rule says so, in words for a test or a log. */
-export type InputReading = { readonly state: InputDispatch; readonly reason: string }
+type InputReading = { readonly state: InputDispatch; readonly reason: string }
 
 // The line each pointer action logs just before it sends its first input, and its last line once all of it went.
 const performingLine = /^performing (.+) action$/
@@ -174,7 +174,7 @@ export function callLog(error: unknown): string[] {
  *
  * @example plainLine('    2 × waiting for element to be visible, enabled and stable') // 'waiting for element to be visible, enabled and stable'
  */
-export function plainLine(line: string): string {
+function plainLine(line: string): string {
   return line
     .trim()
     .replace(/^\d+ × /, '')

@@ -227,13 +227,13 @@ export const lookEngineSource: string = String.raw`(() => {
  * it is shown; and, for a check of what the viewport shows, where the frame's document starts and the part of the frame
  * its parent shows.
  */
-export type FrameFacts = { isFrame: boolean; element: string; visible: boolean; view?: FrameView }
+type FrameFacts = { isFrame: boolean; element: string; visible: boolean; view?: FrameView }
 
 /**
  * The one match's state, as a look reads it, and the facts a check or a read asked for of it; for `toBeInViewport`, its
  * box and the part of it its own document shows, which Retest cuts by the frames on the way (finders-viewport.ts).
  */
-export type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts; inView?: InView }
+type SingleFacts = { visible: boolean; text: string; value: string | null; checked: boolean | null; enabled: boolean; facts?: ObservedFacts; inView?: InView }
 
 /**
  * One group's matches as the engine read them: how many, the first of them listed, the one match's state, each listed
@@ -252,7 +252,7 @@ export type EngineRead = {
 }
 
 /** The document an answer ran in, as it stood: its address and title, each cut at Retest's limit, their whole lengths, and its change count. */
-export type AnswerPage = { href: string; hrefLength: number; title: string; titleLength: number; document: string; changes: number }
+type AnswerPage = { href: string; hrefLength: number; title: string; titleLength: number; document: string; changes: number }
 
 /** What one call of the engine answered: a read per group, and the document it ran in. */
 export type EngineAnswer = { reads: EngineRead[]; page: AnswerPage }

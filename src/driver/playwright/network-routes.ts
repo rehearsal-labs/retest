@@ -35,7 +35,7 @@ export type RouteMark = { readonly route: string; readonly status?: number; read
 type HeldRoute = { readonly pattern: RoutePattern; readonly answer: RouteAnswerRecord; readonly described: string }
 
 /** Where a table's one route is handed to Playwright: the page, or its browser context. */
-export type Interceptor = {
+type Interceptor = {
   route(url: (url: URL) => boolean, handler: (route: Route, request: Request) => Promise<void>): Promise<unknown>
   unroute(url: (url: URL) => boolean, handler: (route: Route, request: Request) => Promise<void>): Promise<unknown>
 }
@@ -44,7 +44,7 @@ export type Interceptor = {
  * What a table of routes needs: where its route is handed to Playwright, whose routes they are, the base address a
  * relative glob is read against, where a listener's error goes, and who hears of each request a route answered.
  */
-export type RouteTableOptions = {
+type RouteTableOptions = {
   readonly interceptor: Interceptor
   readonly scope: RouteScope
   readonly baseUrl: string | undefined
@@ -168,7 +168,7 @@ export class RouteTable {
  *
  * @example fulfilment({ status: 404, body: 'Not found' }) // { status: 404, headers: {}, body: 'Not found' }
  */
-export function fulfilment(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): { status: number; headers: Record<string, string>; contentType?: string; body: string | Buffer } {
+function fulfilment(answer: Exclude<RouteAnswerRecord, { abort: AbortReason }>): { status: number; headers: Record<string, string>; contentType?: string; body: string | Buffer } {
   const body = answer.base64 === undefined ? (answer.body ?? '') : Buffer.from(answer.base64, 'base64')
   return { status: answer.status ?? 200, headers: { ...(answer.headers ?? {}) }, ...(answer.contentType === undefined ? {} : { contentType: answer.contentType }), body }
 }

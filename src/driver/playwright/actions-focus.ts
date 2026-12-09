@@ -21,7 +21,7 @@ import { awaitReady, findOne, thrownFailure } from './actions.ts'
 // browser, inside the time the runner gives.
 
 /** The commands of this file, as `executeAdded` hands them over. */
-export type FocusCommand = Extract<AddedCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' }>
+type FocusCommand = Extract<AddedCommand, { kind: 'focus' | 'blur' | 'scrollIntoView' }>
 
 /** Runs `focus`, `blur` or `scrollIntoView` on the one element the command's locator finds, within the call's time. */
 export async function focusCommand(session: PageSession, command: FocusCommand, call: Call): Promise<CommandResult> {

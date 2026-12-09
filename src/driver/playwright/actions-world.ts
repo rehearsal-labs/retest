@@ -549,7 +549,7 @@ export type ActionRead =
 export type ReadinessAsk = { readonly enabled: boolean; readonly editable: boolean; readonly hit: boolean; readonly focus: boolean; readonly at?: { readonly x: number; readonly y: number } }
 
 /** Where a read runs: on the one element a locator finds, or on the page's document. */
-export type ReadScope = { readonly locator: Locator } | { readonly page: Page }
+type ReadScope = { readonly locator: Locator } | { readonly page: Page }
 
 /**
  * Asks the engine one read on `scope` and checks its answer against `schema`. Playwright's `textContent()` waits until

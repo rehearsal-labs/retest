@@ -59,7 +59,7 @@ async function boundedRead(reading: Promise<unknown>, timeoutMs: number): Promis
  *
  * @example withDialogElsewhere(timedOut, 'alert').details?.['dialogElsewhere'] // 'alert'
  */
-export function withDialogElsewhere(failure: Failure, type: DialogType): Failure {
+function withDialogElsewhere(failure: Failure, type: DialogType): Failure {
   const message = `${failure.message} Another page of this test shows ${type === 'alert' ? 'an' : 'a'} ${type} dialog it was given, which holds this page too while it is open. Answer that dialog first.`
   return { ...failure, message, details: { ...failure.details, dialogElsewhere: type } }
 }
@@ -75,7 +75,7 @@ export function eventContextOptions(options: NewPageOptions): { readonly acceptD
  * its own; where the browser's log is; and how the browser's loss is heard. `context` is what a page and its popups
  * share.
  */
-export type PageEventsOptions = {
+type PageEventsOptions = {
   readonly kind: 'page' | 'popup'
   readonly downloads: string | undefined
   readonly openPopup: (popup: Page) => WebSession
@@ -101,7 +101,7 @@ export function contextEvents(): ContextEvents {
 }
 
 /** One command as this lane wraps it: the command, as failures name it, and its call. */
-export type Wrapped = { readonly command: BrowserCommand; readonly described: string; readonly call: Call }
+type Wrapped = { readonly command: BrowserCommand; readonly described: string; readonly call: Call }
 
 /** The dialogs, file pickers, downloads, popups and windows of one page. */
 export class PageEvents {

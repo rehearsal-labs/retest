@@ -118,13 +118,13 @@ export class AppWindows {
 }
 
 /** A wait for the next window the app's main process makes: the window, once one is given, and how to stop waiting. */
-export type MainWindowWait<Window> = { readonly window: Promise<Window>; readonly cancel: () => void }
+type MainWindowWait<Window> = { readonly window: Promise<Window>; readonly cancel: () => void }
 
 /**
  * How the windows of an app are told apart in time: the number of the newest window the app has now, and the number of
  * a window. Electron numbers its windows in the order it makes them.
  */
-export type WindowNumbers<Window> = { readonly newest: () => Promise<number>; readonly idOf: (window: Window) => Promise<number | undefined> }
+type WindowNumbers<Window> = { readonly newest: () => Promise<number>; readonly idOf: (window: Window) => Promise<number | undefined> }
 
 // A wait for a main-process window, and the number of the newest window the app had when the first action after the
 // wait began, once one has: only a window made after it is the wait's.

@@ -72,7 +72,7 @@ export type StepContext<L> = { readonly dialect: LocatorDialect | undefined; rea
 export type LocatedStep<L = Locator> = { readonly kept: L; readonly matched: L; readonly pick: LocatorPick | undefined }
 
 /** A recipe as locators of one type: the whole recipe's locator, and each of its steps in order; or why there is none. */
-export type LocatedIn<L> = { readonly ok: true; readonly locator: L; readonly steps: readonly LocatedStep<L>[] } | { readonly ok: false; readonly failure: Failure }
+type LocatedIn<L> = { readonly ok: true; readonly locator: L; readonly steps: readonly LocatedStep<L>[] } | { readonly ok: false; readonly failure: Failure }
 
 /** A recipe as Playwright locators. */
 export type Located = LocatedIn<Locator>
@@ -145,7 +145,7 @@ function isFinder(step: LocatorStep): boolean {
  *
  * @example stepEngines({ by: 'filter', hasText: 'Milk', visible: true }, undefined) // ['internal:has-text', 'retest-look-…']
  */
-export function stepEngines(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
+function stepEngines(step: LocatorStep, dialect: LocatorDialect | undefined): string[] {
   switch (step.by) {
     case 'testId':
       return ['internal:testid']

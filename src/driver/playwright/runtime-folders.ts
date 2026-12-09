@@ -80,7 +80,7 @@ export function ownedHere(record: unknown, pid: number): boolean {
 }
 
 /** Whether process `pid` of this namespace is gone. Signal 0 only asks; any answer but "no such process" keeps it alive. */
-export function processGone(pid: number): boolean {
+function processGone(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return false

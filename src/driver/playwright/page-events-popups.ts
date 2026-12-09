@@ -32,7 +32,7 @@ import { pageTitle } from './page-title.ts'
 // answered and told as its opener's, and closed with it.
 
 /** What a page's popups need: the page, its windows, how a popup becomes a page of its own, and where to tell things. */
-export type PagePopupsOptions = {
+type PagePopupsOptions = {
   readonly page: Page
   readonly windows: WindowAllowance
   /** Sets a popup up as a page of its own, at once, before anything else of it is heard. */

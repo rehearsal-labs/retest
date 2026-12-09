@@ -44,7 +44,7 @@ export function electronEnvironment(
  * What an Electron app is started with besides its binary: its folder or entry file, its own arguments, its data folder,
  * and the hold Retest loads into its main process first (`electronHold`).
  */
-export type ElectronStart = { readonly appPath: string; readonly args: readonly string[]; readonly userDataDir: string; readonly hold: string }
+type ElectronStart = { readonly appPath: string; readonly args: readonly string[]; readonly userDataDir: string; readonly hold: string }
 
 /**
  * The arguments Retest gives Playwright's Electron launch, which puts its own two, `--inspect=0` and
@@ -165,7 +165,7 @@ const readChunkBytes = 8 * 1024 * 1024
  * Whether a binary lets Node's inspector arguments through: `on`; `off`, when its EnableNodeCliInspectArguments fuse is
  * off or removed; or `absent`, when it holds no fuse wire Retest can read, as a binary that is not Electron holds none.
  */
-export type InspectFuse = 'on' | 'off' | 'absent'
+type InspectFuse = 'on' | 'off' | 'absent'
 
 /**
  * The file an Electron binary keeps its fuses in: the Electron framework inside the app on macOS, the binary itself

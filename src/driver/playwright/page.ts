@@ -468,7 +468,7 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
  *
  * @example describeAdded({ kind: 'blur', locator: { by: 'testId', value: 'title' } }) // "blur getByTestId('title')"
  */
-export function describeAdded(command: AddedCommand): string {
+function describeAdded(command: AddedCommand): string {
   switch (command.kind) {
     case 'focus':
     case 'blur':

@@ -11,7 +11,7 @@ import { DeadlineReached } from './call.ts'
 // only when its box lies inside every frame it is in, and inside the top viewport.
 
 /** Where an element inside frames is: its box, and the box of each frame it lies in, innermost first, in the top page's coordinates. */
-export type FramedPlace = { readonly box: LayoutBox; readonly frames: readonly LayoutBox[] }
+type FramedPlace = { readonly box: LayoutBox; readonly frames: readonly LayoutBox[] }
 
 /**
  * The place of the element `locator` finds now, or `gone` when it left meanwhile, or `hidden` when it, or a frame it is

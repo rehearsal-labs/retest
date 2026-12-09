@@ -8,7 +8,7 @@ import { secretPlaceholder } from '../../protocol/secret.ts'
 export type Refusal = { origin: string; leaving: boolean }
 
 /** What a fill carries that decides where its text may go: the secret it types, and the origins it is bound to. */
-export type FillBinding = { readonly secret?: string | undefined; readonly allowedOrigins?: readonly string[] | undefined }
+type FillBinding = { readonly secret?: string | undefined; readonly allowedOrigins?: readonly string[] | undefined }
 
 /**
  * The failure for a fill whose text would have reached an origin it is not bound to. The text was never typed.
