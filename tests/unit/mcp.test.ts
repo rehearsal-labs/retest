@@ -795,7 +795,7 @@ describe('the tools', () => {
     await callTool(served, 3, 'score', { files: ['tests/notes.retest.ts', '-odd.retest.ts'] })
     assert.deepEqual(ran, [
       { command: 'verify', args: ['tests/notes.retest.ts:12', './-odd.retest.ts', '--playwright', '--mutations=skip-action'] },
-      { command: 'score', args: ['http://localhost:3000/notes'] },
+      { command: 'score', args: ['http://localhost:3000/notes'], noConfig: true },
       { command: 'score', args: ['tests/notes.retest.ts', './-odd.retest.ts'] },
     ])
     assert.deepEqual([verified.text, verified.isError], ['{"exitCode":1}', false])

@@ -9,8 +9,8 @@ import { parse, s, toJsonSchema } from '../protocol/schema.ts'
 /** A tool's name. */
 export type ToolName = 'run' | 'open' | 'look' | 'try' | 'close' | 'verify' | 'score'
 
-/** A command the server runs itself, as `retest <command> <args>` runs it. */
-export type CommandCall = { readonly command: 'verify' | 'score'; readonly args: readonly string[] }
+/** A command the server runs itself, as `retest <command> <args>` runs it. `noConfig`: these arguments take no `--config`. */
+export type CommandCall = { readonly command: 'verify' | 'score'; readonly args: readonly string[]; readonly noConfig?: true }
 
 /** One property of a tool's input, as JSON Schema, with what it is for. */
 export type PropertySchema = JsonSchema & { readonly description: string }
@@ -128,7 +128,7 @@ export const tools: readonly Tool[] = [
       url: 'The address of the page, such as http://localhost:3000/notes. Give url or files, not both.',
       files: 'The test files to grade, as paths from the folder the server started in, such as tests/notes.retest.ts. An empty list grades every test file.',
     },
-    call: ({ url, files = [] }) => ({ command: 'score', args: [...(url === undefined ? [] : [url]), ...fileArgs(files)] }),
+    call: ({ url, files = [] }) => ({ command: 'score', args: [...(url === undefined ? [] : [url]), ...fileArgs(files)], ...(url === undefined ? {} : { noConfig: true as const }) }),
   }),
 ]
 

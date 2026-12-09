@@ -101,11 +101,11 @@ const commands: Readonly<Record<CommandCall['command'], Command>> = { verify: ve
 // verify and score run here, as `retest verify --json` and `retest score --json` run in this folder, with the config
 // the server was given when the command reads one. The answer is what they print: the JSON, then any line they wrote
 // to standard error, such as the run's own failure. A command line they refuse answers the sentence they refuse it with.
-async function runHere({ command, args }: CommandCall, dependencies: CliDependencies, config: string | undefined): Promise<AnswerText> {
+async function runHere({ command, args, noConfig }: CommandCall, dependencies: CliDependencies, config: string | undefined): Promise<AnswerText> {
   const run = commands[command]
   const printed = { stdout: '', stderr: '' }
   const into = (stream: keyof typeof printed): Terminal => ({ isTTY: false, write: (text: string) => (printed[stream] += text) })
-  const named = config !== undefined && Object.hasOwn(run.options, 'config') ? ['--config', config] : []
+  const named = config !== undefined && noConfig !== true && Object.hasOwn(run.options, 'config') ? ['--config', config] : []
   try {
     await run.run(['--json', ...named, ...args], { ...dependencies, stdout: into('stdout'), stderr: into('stderr') })
   } catch (error) {
