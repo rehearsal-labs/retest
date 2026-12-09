@@ -29,7 +29,8 @@ test('pays for a cart', async ({ page }) => {
 - Finders: `getByRole(role, { name })`, `getByLabel`, `getByText`, `getByPlaceholder`, `getByTestId`, and `locator(css)` with CSS only.
 - Actions: `click`, `fill`, `press`, `select`, `check`, `uncheck`, `hover`, `scroll`, `goBack`.
 - Checks on a locator: `toBeVisible`, `toBeHidden`, `toHaveText`, `toContainText`, `toHaveValue`,
-  `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`.
+  `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`,
+  and `toHaveSent({ method: 'POST', url: '/api/cart', body: { id: 'lamp' }, status: 201 })` for a request it sent.
 - `secret('password')` names a secret the config defines. The test never holds its value.
 - A wait wraps the action that causes it: `page.dialog(() => …)`, `page.popup`, `page.fileChooser`, `page.download`.
 - `inbox(name)` reads an inbox the config declares, and hands on a code or link the test never holds:

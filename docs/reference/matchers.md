@@ -29,8 +29,16 @@ All locator and page matchers run in Retest's own process, retry until they pass
 | `toHaveId(id \| RegExp, { timeout? })` | Element `id` matches (web only) |
 | `expect(page).toHaveURL(url \| RegExp \| URLPattern, { ignoreCase?, timeout? })` | Whole redacted page URL matches (predicate functions refused under R6) |
 | `expect(page).toHaveTitle(title \| RegExp, { timeout? })` | Page title matches |
+| `expect(page).toHaveSent({ method?, url, query?, headers?, body?, status?, times? }, { timeout? })` | The page sent a request since the test began that matches every part named; `expect(page.context())` reads every page of the context (web only) |
 
 A test reads a secret its run typed as the secret's name, so it checks a field that holds the secret `password` with `toHaveValue('{{password}}')`, never with the value.
+
+`toHaveSent` reads each request's method, address, headers, its body up to 65,536 characters, and its answer's status:
+
+- A `url` path is compared with the request's path. Another string is a `page.route()` glob, and a `RegExp` searches the whole address.
+- `query` and `headers` match the names given, header names in any case. An object `body` matches its parts in a JSON body, a string the whole body.
+- With `status`, the check waits for the answer. With `times`, the count must be exact. `.not` does not wait.
+- A secret matches by its value and shows as `{{name}}`. A miss lists up to three requests closest to the one asked for.
 
 ### Negation and never-matched checks
 

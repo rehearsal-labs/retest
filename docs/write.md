@@ -229,7 +229,7 @@ Locator and page matchers retry in Retest's own process until they pass or time 
 
 - Visibility and state: `toBeVisible()`, `toBeHidden()`, `toBeAttached()`, `toBeEnabled()`, `toBeDisabled()`, `toBeEditable()`, `toBeChecked()`, `toBeEmpty()`, `toBeFocused()`, `toBeInViewport()`, `toBeLoaded()`.
 - Content and attributes: `toHaveText()`, `toContainText()`, `toHaveValue()`, `toHaveCount()`, `toHaveAttribute()`, `toHaveClass()`, `toHaveCSS()`, `toHaveId()`.
-- Page: `expect(page).toHaveURL(url | RegExp | URLPattern)`, `expect(page).toHaveTitle(title | RegExp)`.
+- Page: `expect(page).toHaveURL(url | RegExp | URLPattern)`, `expect(page).toHaveTitle(title | RegExp)`, `expect(page).toHaveSent(request)` ([Requests the page sent](#requests-the-page-sent)).
 - Layout (checked on Chromium; Firefox and WebKit not yet checked): `not.toOverlap(other)`, `not.toOverflowViewport()`, `not.toHaveClippedText()`, `not.toScrollHorizontally()`, `not.toBeMisaligned(edge, { with? })`.
 - Screenshots: `expect(page).toHaveScreenshot('name')` and `expect(locator).toHaveScreenshot('name', { mask?, maxDiffPixels?, maxDiffPixelRatio?, threshold?, animations?, caret?, scale? })`. Update baselines with `retest run --update-screenshots`.
 - ARIA trees: `expect(locator).toMatchAriaSnapshot(tree | 'name')` and `expect(page).toMatchAriaSnapshot(tree | 'name')`. The whole tree must match. Write baselines with `retest run --update-snapshots`.
@@ -245,6 +245,31 @@ test('checks layout properties', async ({ page }) => {
   await expect(page).not.toScrollHorizontally()
 })
 ```
+
+### Requests the page sent
+
+`expect(page).toHaveSent(request)` checks the requests a page sent since the test began. `expect(page.context()).toHaveSent(request)` checks every page of the context, popups included.
+
+- `url` is required. A path such as `/api/cart` is compared with the request's path. Any other string is a glob, as `page.route()` reads it. A `RegExp` is searched for in the whole address.
+- `method`: one method or a list, in any case.
+- `query` and `headers`: each one you name must match. Header names match in any case.
+- `body`: an object matches the parts it names in a JSON body. A string must equal the whole body. A `RegExp` is searched for in it.
+- `status`: a number or a list. The check then waits for the answer.
+- `times`: the exact count. Without it, one request or more passes.
+
+The check waits and looks again, as other checks do. `.not` judges the requests sent so far and does not wait. A secret matches by its value, and every message shows it as `{{name}}`. On a miss, the message lists up to three requests closest to the one asked for. On a phone or a Mac app, the check fails as `unsupported`.
+
+```ts runnable
+import { expect, test } from 'retest'
+
+test('loads the tasks once', async ({ page }) => {
+  await page.goto('/api-view')
+  await expect(page).toHaveSent({ method: 'GET', url: '/api/tasks', status: 200, times: 1 })
+  await expect(page).not.toHaveSent({ method: 'POST', url: '/api/tasks' })
+})
+```
+
+`retest verify` counts it as a check. `network-fail` fails it only when it names a `status`.
 
 ## Secrets and inboxes
 
