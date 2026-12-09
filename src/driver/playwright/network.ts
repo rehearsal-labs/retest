@@ -8,6 +8,7 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page, Request } fr
 import type { RouteMark } from './network-routes.ts'
 import type { PageSession } from './session.ts'
 import { BrowserError } from '../browser-error.ts'
+import { isTokenSegment } from '../../diagnostics/sanitize.ts'
 import { withoutCredentials } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright } from './errors.ts'
@@ -161,13 +162,13 @@ export function removeRoutesIn(session: PageSession, scope: RouteScope, pattern:
 
 /**
  * For verify: tells of each POST, PUT, PATCH or DELETE fetch or XHR the page sends to the origin its main frame shows,
- * by its method and pathname. A redirect's later hops are the same request, and are not told again.
+ * and, once it was routed, whether a route of the test answered it. A redirect's later hops are the same request, and
+ * are not told again.
  */
-export function onWriteRequest(session: PageSession, listener: (sent: WriteRequest) => void): () => void {
+export function onWriteRequest(session: PageSession, listener: (sent: WriteRequest, routed: () => boolean) => void): () => void {
   const heard = (request: Request): void => {
-    const address = URL.parse(request.url())
-    const written = ['fetch', 'xhr'].includes(request.resourceType()) && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())
-    if (written && request.redirectedFrom() === null && address !== null && address.origin === URL.parse(session.page.url())?.origin) listener({ method: request.method(), path: address.pathname })
+    const sent = writeOf(request)
+    if (sent !== undefined && request.redirectedFrom() === null && sent.origin === URL.parse(session.page.url())?.origin) listener(sent, () => markOf(session.page, session.context, request) !== undefined)
   }
   session.page.on('request', heard)
   return () => void session.page.off('request', heard)
@@ -175,15 +176,23 @@ export function onWriteRequest(session: PageSession, listener: (sent: WriteReque
 
 /**
  * For verify's network-fail mutant: a route of the page's browser context, under every route of the test, answers each
- * request with `method` to `path` on the origin the page shows, whatever its query, with status 500 and the mutant's
- * JSON. The request never reaches the app; any other goes on as it would.
+ * fetch or XHR of this page like `failed`, whatever its query, with status 500 and the mutant's JSON while `fails()` says
+ * so. The request never reaches the app; any other goes on as it would.
  */
-export function failRequests(session: PageSession, { method, path }: WriteRequest, timeoutMs: number): Promise<RequestResult> {
-  const matches = (url: URL): boolean => url.pathname === path && url.origin === URL.parse(session.page.url())?.origin
+export function failRequests(session: PageSession, failed: WriteRequest, fails: () => boolean, timeoutMs: number): Promise<RequestResult> {
+  const like = (sent: WriteRequest | undefined): boolean => sent?.method === failed.method && sent.origin === failed.origin && sent.path === failed.path
   return changeRoutes(session, timeoutMs, async (bound) => {
-    await bound(session.context.route(matches, (route, request) => (request.method() === method ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"retest-mutant"}' }) : route.fallback())))
+    await bound(session.context.route((url) => url.origin === failed.origin, (route, request) => (like(writeOf(request)) && frameOf(request)?.page() === session.page && fails() ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"retest-mutant"}' }) : route.fallback())))
     return { ok: true as const }
   })
+}
+
+// A request that may write, by its method, origin and path, each id in the path written `:id` so the record the first
+// run made matches the one a later run makes (`isTokenSegment`).
+function writeOf(request: Request): WriteRequest | undefined {
+  const address = URL.parse(request.url())
+  if (address === null || !['fetch', 'xhr'].includes(request.resourceType()) || !['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) return undefined
+  return { method: request.method(), origin: address.origin, path: address.pathname.split('/').map((segment) => (/^\d+$/.test(segment) || isTokenSegment(segment) ? ':id' : segment)).join('/') }
 }
 
 /**

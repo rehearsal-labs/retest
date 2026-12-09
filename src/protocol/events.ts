@@ -225,6 +225,8 @@ type ActionFields = StepScope & {
   guardErased?: true
   /** A `check` or `uncheck` that clicked the control's own label, because the control is hidden. */
   via?: 'label'
+  /** A step `retest verify`'s skip-action mutant skipped: it sent nothing to the page. */
+  skipped?: true
   /** A `check` or `uncheck` that tapped, on a page that emulates a touch screen. */
   touch?: true
   /** The way a native `swipe` went. */
@@ -955,6 +957,7 @@ const actionFields = {
   unguarded: s.optional(s.literal(true)),
   guardErased: s.optional(s.literal(true)),
   via: s.optional(s.literal('label')),
+  skipped: s.optional(s.literal(true)),
   touch: s.optional(s.literal(true)),
   direction: s.optional(s.enum(['up', 'down', 'left', 'right'])),
   operation: s.optional(s.enum(['wait', 'dismiss', 'dismissFirstRunCard', 'accept'])),

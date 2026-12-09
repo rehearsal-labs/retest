@@ -64,23 +64,13 @@ export function runFilesWith(options: RunOptions | KeepingRunOptions, reporters:
   return runWith(options, reporters, launch)
 }
 
-/**
- * Runs as `runFiles` does, with verify's part in it: each attempt's facts recorded, or each test's mutant run (verify.ts).
- * `/runner` does not export it.
- */
-export async function runMutated(options: RunOptions, reporters: readonly Reporter[], mutation: Mutation): Promise<RunResult> {
+/** Runs as `runFiles` does, with `launch` when given, and with verify's part in the run when given (verify.ts). */
+export function runWith(options: RunOptions, reporters: readonly Reporter[], launch: undefined, mutation: Mutation): Promise<RunResult>
+export function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined): Promise<RunResult | KeptRun>
+export async function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined, mutation?: Mutation): Promise<RunResult | KeptRun> {
   const store = RunStore.create(options.outputDir)
   try {
-    return await asOneRun(() => new RunSession({ options, reporters, store, mutation }).run())
-  } finally {
-    store.close()
-  }
-}
-
-async function runWith(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], launch: LaunchBrowser | undefined): Promise<RunResult | KeptRun> {
-  const store = RunStore.create(options.outputDir)
-  try {
-    const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), store, ...(keeps(options) ? { keep: options.keep } : {}) })
+    const session = new RunSession({ options, reporters, ...(launch === undefined ? {} : { launch }), store, ...(keeps(options) ? { keep: options.keep } : {}), ...(mutation === undefined ? {} : { mutation }) })
     const result = await asOneRun(() => session.run())
     if (!keeps(options)) return result
     const handed = await session.handOver()

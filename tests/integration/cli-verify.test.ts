@@ -12,7 +12,7 @@ import { engineUnderTest } from './engines.ts'
 // fails. Each hollow test passes with the app broken one way; its honest twin fails with the app broken either way.
 
 const header = `import { randomUUID } from 'node:crypto'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 // Each attempt writes a note of its own, so a note an earlier run saved never stands in for this one's.
 const newNote = (): string => \`Milk \${randomUUID().slice(0, 8)}\`
@@ -89,7 +89,7 @@ test('checks nothing on the page', async ({ page }) => {
 
 const secretValue = 'notes-secret-4821'
 
-const secretTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const secretTests = `import { expect, secret, test } from 'retest'
 
 test('adds a note to a secret list', async ({ page }) => {
   await page.goto('/notes')
@@ -119,6 +119,86 @@ test('shows the saved note', async ({ page }) => {
 })
 `
 
+// Each test here once got a wrong verdict, or none where it needed one.
+const verdictTests = `import { existsSync, writeFileSync } from 'node:fs'
+${header}
+// A later visit names the list before Add, as a banner the first run's data brings would be dismissed, so Add is not
+// where it was.
+test('saves a note, naming the list again on a later visit', async ({ page }) => {
+  const note = newNote()
+  await page.goto('/notes')
+  await page.getByLabel('Note', { exact: true }).fill(note)
+  if (existsSync('visited')) await page.getByLabel('List').fill('inbox')
+  writeFileSync('visited', '')
+  await page.getByRole('button', { name: 'Add to inbox' }).click()
+  await expect(page.getByRole('status')).toHaveText(\`Saved \${note}\`)
+})
+
+test('reads the heading, then polls for a while', async ({ page }) => {
+  await add(page, newNote())
+  await expect(page.getByRole('heading', { name: 'Notes' })).toBeVisible()
+  const started = Date.now()
+  await expect.poll(() => Date.now() - started > 2500).toBe(true)
+})
+
+test('saves to a list of its own', async ({ page }) => {
+  const note = newNote()
+  await page.goto('/notes')
+  await page.getByLabel('List').fill(randomUUID())
+  await page.getByLabel('Note', { exact: true }).fill(note)
+  await page.getByRole('button', { name: /^Add to / }).click()
+  await expect(page.getByRole('status')).toHaveText(\`Saved \${note}\`)
+})
+
+test('saves through a route of its own', async ({ page }) => {
+  const note = newNote()
+  await page.route('**/notes/api/routed', { status: 201, contentType: 'application/json', body: '{"saved":true}' })
+  await page.goto('/notes')
+  await page.getByLabel('List').fill('routed')
+  await page.getByLabel('Note', { exact: true }).fill(note)
+  await page.getByRole('button', { name: 'Add to routed' }).click()
+  await expect(page.getByRole('status')).toHaveText(\`Saved \${note}\`)
+})
+
+test('throws when the save did not arrive', async ({ page }) => {
+  const note = newNote()
+  await add(page, note)
+  await expect(page.getByRole('listitem').filter({ hasText: note })).toBeVisible()
+  await expect(page.getByRole('status')).not.toHaveText('Saving')
+  if ((await page.getByRole('status').textContent()) !== \`Saved \${note}\`) throw new Error('The save did not arrive.')
+})
+
+test.describe('after a note a hook saved', () => {
+  test.beforeEach(async ({ page }) => {
+    await add(page, newNote())
+    await expect(page.getByRole('status')).toHaveText(/^Saved/)
+  })
+
+  test('adds a second note and checks only the list', async ({ page }) => {
+    const note = newNote()
+    await page.getByLabel('Note', { exact: true }).fill(note)
+    await page.getByRole('button', { name: 'Add to inbox' }).click()
+    await expect(page.getByRole('listitem').filter({ hasText: note })).toBeVisible()
+  })
+})
+`
+
+// Fails its first try and passes its second; and a test on a phone, which verify never runs.
+const retryTests = `import { existsSync, writeFileSync } from 'node:fs'
+import { expect, test } from 'retest'
+
+test('passes on its second try', async ({ page }) => {
+  await page.goto('/notes')
+  const first = !existsSync('tried')
+  writeFileSync('tried', '')
+  await expect(page.getByRole('heading', { name: first ? 'Tasks' : 'Notes' })).toBeVisible({ timeout: 500 })
+})
+
+test('reads the phone app', { apps: ['phone'] }, async ({ phone }) => {
+  await expect(phone.getByText('Notes')).toBeVisible()
+})
+`
+
 type Project = { root: string; env: Readonly<Record<string, string>> }
 
 async function notesProject(t: TestContext): Promise<Project> {
@@ -130,6 +210,7 @@ async function notesProject(t: TestContext): Promise<Project> {
     'tests/honest.retest.ts': honestTests,
     'tests/baseline.retest.ts': baselineTests,
     'tests/secret.retest.ts': secretTests,
+    'tests/verdicts.retest.ts': verdictTests,
   })
   return { root, env: { ...engine.environment, RETEST_E2E_TOKEN: secretValue } }
 }
@@ -146,7 +227,7 @@ function readVerify(run: CommandRun): VerifyResult {
   const typed = result as VerifyResult
   for (const each of typed.tests) {
     assert.deepEqual(Object.keys(each).filter((key) => !['testId', 'name', 'location', 'describePath', 'variant', 'baseline', 'warning', 'raw', 'mutants'].includes(key)), [])
-    for (const mutant of each.mutants) assert.deepEqual(Object.keys(mutant).filter((key) => !['name', 'outcome', 'subject', 'durationMs'].includes(key)), [])
+    for (const mutant of each.mutants) assert.deepEqual(Object.keys(mutant).filter((key) => !['name', 'outcome', 'subject', 'durationMs', 'message'].includes(key)), [])
   }
   return typed
 }
@@ -174,7 +255,7 @@ test('a hollow test survives the mutant that breaks what it never checked, its h
     // The hook's save and its inputs are not the test's own.
     'with a note a hook saved > reads the heading': ['network-fail: not_applicable', 'skip-action: not_applicable'],
   })
-  assert.deepEqual(result.totals, { tests: 7, killed: 8, survived: 4, notApplicable: 2 })
+  assert.deepEqual(result.totals, { tests: 7, killed: 8, survived: 4, notApplicable: 2, error: 0, leftOut: 0 })
   const [first] = result.tests
   assert.deepEqual(first?.mutants.map((mutant) => mutant.subject), ['POST /notes/api/inbox', "getByRole('button', { name: 'Add to inbox' }).click()"])
   // Each test is named as the run names it, and no mutant attempt is a result of the run: all seven passed there.
@@ -182,6 +263,61 @@ test('a hollow test survives the mutant that breaks what it never checked, its h
   const identity = ({ testId, name, location, variant }: Pick<VerifyTest, 'testId' | 'name' | 'location' | 'variant'>): unknown => ({ testId, name, location, variant })
   assert.deepEqual(result.tests.map(identity), ran.map(identity))
   assert.deepEqual(ran.map((each) => each.status), Array(7).fill('passed'))
+  // The mutants' kills are not failures a later `--last-failed` would take: the last run holds no failed test.
+  const lastRun: unknown = JSON.parse(readFileSync(join(project.root, '.retest', 'last-run.json'), 'utf8'))
+  assert.ok(typeof lastRun === 'object' && lastRun !== null && 'tests' in lastRun)
+  assert.deepEqual(lastRun.tests, [])
+})
+
+test('a mutant gets a verdict only when it acted, and only from a failure a broken app can cause', async (t) => {
+  const project = await notesProject(t)
+  const run = await verify(t, project, ['tests/verdicts.retest.ts', '--json'])
+  const erred = await verify(t, project, ['tests/verdicts.retest.ts', '--grep', 'throws when'])
+
+  assert.equal(run.exit.code, 1, run.stderr)
+  const result = readVerify(run)
+  assert.deepEqual(outcomes(result), {
+    // The later visit's own step takes the place of Add, which is not skipped then: no verdict.
+    'saves a note, naming the list again on a later visit': ['network-fail: killed', 'skip-action: error'],
+    // A slow honest poll is not killed by a wait shortened past it.
+    'reads the heading, then polls for a while': ['network-fail: survived', 'skip-action: survived'],
+    // A list of its own each run: the write is matched by its path with the id written :id.
+    'saves to a list of its own': ['network-fail: killed', 'skip-action: killed'],
+    // The test's own route answered the write, which never reached a server.
+    'saves through a route of its own': ['network-fail: not_applicable', 'skip-action: killed'],
+    // A thrown error is no failure a broken app causes.
+    'throws when the save did not arrive': ['network-fail: error', 'skip-action: killed'],
+    // The hook's save goes through: only the body's write fails.
+    'after a note a hook saved > adds a second note and checks only the list': ['network-fail: survived', 'skip-action: killed'],
+  })
+  assert.deepEqual(result.totals, { tests: 6, killed: 6, survived: 3, notApplicable: 1, error: 2, leftOut: 0 })
+  const mutant = (name: string, mutation: string): VerifyResult['tests'][number]['mutants'][number] | undefined => result.tests.find((each) => each.name === name)?.mutants.find((each) => each.name === mutation)
+  assert.equal(mutant('saves to a list of its own', 'network-fail')?.subject, 'POST /notes/api/:id')
+  assert.equal(mutant('saves a note, naming the list again on a later visit', 'skip-action')?.message, 'the test did not reach the step at its place')
+  assert.match(mutant('throws when the save did not arrive', 'network-fail')?.message ?? '', /^the test failed in a way a broken app cannot cause: test_error, /)
+
+  assert.equal(erred.exit.code, 2, erred.stderr)
+  assert.match(
+    erred.stdout,
+    /^retest verify: 0 survived, 1 killed, 1 error \(1 test\) in [\d.]+(s| ms), exit 2\nerror tests\/verdicts\.retest\.ts:\d+ throws when the save did not arrive\n {2}mutant: network-fail \(POST \/notes\/api\/inbox\)\n {2}no verdict: the test failed in a way a broken app cannot cause: test_error, .+\n {2}next: npx retest inspect .+\/mutants\/network-fail, then verify again\n$/,
+  )
+})
+
+test('the first run takes no retry, and a test on a target that is not a browser is left out without running', async (t) => {
+  const app = await openApp(t)
+  const engine = engineUnderTest()
+  const phone = "{ platform: 'ios-simulator', driver: 'agent-device', appPath: '/nowhere/Notes.app', device: 'iPhone 17', runtime: '26.5' }"
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engine.target(`baseUrl: ${JSON.stringify(app.url)}`)}, phone: ${phone} }, defaultApp: 'web', retries: 1 }`),
+    'tests/retry.retest.ts': retryTests,
+  })
+  const run = await runCli(t, ['verify'], { cwd: root, env: engine.environment })
+
+  assert.equal(run.exit.code, 1, run.stderr)
+  assert.match(
+    run.stdout,
+    /^retest verify: 0 survived, 0 killed \(1 test\) in [\d.]+(s| ms), exit 1\nfailed tests\/retry\.retest\.ts:4 passes on its second try\n {2}baseline: .+\n {2}next: npx retest run tests\/retry\.retest\.ts:4, then verify again\nleft out 1 test on phone, Mac or Electron targets: verify runs on browser targets only\n$/,
+  )
 })
 
 test('honest tests alone exit 0, and the report counts each mutant', async (t) => {
@@ -203,7 +339,7 @@ test('a baseline that failed, or passed with a warning, is reported as it is wit
 })
 
 test('--mutations runs the mutants it names, and each survivor gets one next line', async (t) => {
-  const run = await verify(t, await notesProject(t), ['tests/hollow.retest.ts', '--mutations', 'skip-action', '--agent'])
+  const run = await verify(t, await notesProject(t), ['tests/hollow.retest.ts', '--mutations', 'skip-action,skip-action', '--agent'])
 
   assert.equal(run.exit.code, 1, run.stderr)
   assert.equal(
@@ -234,6 +370,7 @@ test('a Playwright test file gets the same mutants, and a bad --mutations is a u
   const root = await writeProject(t, { 'tests/notes.spec.ts': playwrightTests })
   const run = await runCli(t, ['verify', '--playwright', '--browser', browserPath(), '--base-url', app.url, 'tests/notes.spec.ts', '--json'], { cwd: root })
   const refused = await runCli(t, ['verify', '--browser', browserPath(), '--mutations', 'skip-action,network-down'], { cwd: root })
+  const empty = await runCli(t, ['verify', '--browser', browserPath(), '--mutations', ' ,skip-action'], { cwd: root })
 
   assert.equal(run.exit.code, 1, run.stderr)
   assert.deepEqual(outcomes(readVerify(run)), {
@@ -242,4 +379,6 @@ test('a Playwright test file gets the same mutants, and a bad --mutations is a u
   })
   assert.equal(refused.exit.code, 2)
   assert.match(refused.stderr, /--mutations takes network-fail and skip-action, not network-down\./)
+  assert.equal(empty.exit.code, 2)
+  assert.match(empty.stderr, /--mutations takes network-fail and skip-action, not an empty name\./)
 })
