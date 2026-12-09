@@ -239,7 +239,7 @@ describe('help, version and commands', () => {
       assert.ok(init.includes(option), option)
     }
     assert.match(init, /It adds retest, typescript and @types\/node to devDependencies when package\.json does not list them,\ncreating package\.json when there is none, and then runs the package manager's install, such as npm install\./)
-    assert.deepEqual(listedOptions((await call(['help', 'doctor'])).stdout), ['config', 'help'])
+    assert.deepEqual(listedOptions((await call(['help', 'doctor'])).stdout), ['config', 'remove-simulators', 'help'])
     assert.match((await call(['help', 'inspect'])).stdout, /--target <app=name> {7}With --test, the target it ran on/)
   })
 
