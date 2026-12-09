@@ -193,6 +193,9 @@ describe('retest score grading of a suite', () => {
       'The test still passes when getByRole(\'button\', { name: \'Add\' }).click() sends nothing. Check what this step changes, not what was on screen before it.',
       'The test still passes when POST /api/tasks answers 500. Check what the server kept, such as the record after a reload.',
     ])
+    // A survivor whose test checked only toHaveSent gets the advice retest verify prints for it.
+    const sentOnly = { ...verified(3, ['survived']), mutants: [{ name: 'network-fail', outcome: 'survived', subject: 'POST /api/tasks', message: "add status to toHaveSent(), so the check waits for the server's answer" } as const] }
+    assert.equal(scoreSuite([sentOnly], []).fixes[0]?.what, "The test still passes when POST /api/tasks answers 500. Add status to toHaveSent(), so the check waits for the server's answer.")
     assert.equal(result.fixes[2]?.what, 'The test passed with the warning stale_check. Run it with retest run to read why, and fix it.')
     assert.equal(result.fixes[3]?.what, 'The test uses { raw: true }, so no rule checks its steps. Write them with the test API.')
     assert.equal(scoreSuite(tests, [clean, unnamed], 71).exitCode, 1)
