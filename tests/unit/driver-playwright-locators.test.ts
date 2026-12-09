@@ -154,19 +154,23 @@ describe('one step of a recipe as a Playwright finder', () => {
 
   test("a label is also a select's or a text area's own name, since Playwright's label finder reads the options inside the label", () => {
     assert.equal(written({ by: 'label', text: { pattern: '^Size$', flags: '' } }), wrappedLabel('/^Size$/', '', ''))
-    assert.equal(written({ by: 'label', text: 'size', exact: false }), "page.getByLabel('size', { exact: false })")
+    assert.equal(written({ by: 'label', text: 'size', exact: false, ignoreCase: true }), "page.getByLabel('size', { exact: false })")
+    assert.equal(written({ by: 'label', text: 'Size', exact: false }), 'page.getByLabel(/Size/)')
     assert.equal(written({ by: 'label', text: 'Size', dialect: 'playwright' }), "page.getByLabel('Size', { exact: false })")
   })
 
   test("a placeholder goes as a pattern that reads its spaces as Retest reads text, since Playwright's compares the attribute as written", () => {
     assert.equal(written({ by: 'placeholder', text: '  Search  tasks ' }), 'page.getByPlaceholder(/^\\s*Search\\s+tasks\\s*$/)')
-    assert.equal(written({ by: 'placeholder', text: 'search', exact: false }), 'page.getByPlaceholder(/search/i)')
+    assert.equal(written({ by: 'placeholder', text: 'search', exact: false }), 'page.getByPlaceholder(/search/)')
     assert.equal(written({ by: 'placeholder', text: 'Search', dialect: 'playwright' }), "page.getByPlaceholder('Search', { exact: false })")
   })
 
-  test('exact: false is a case-insensitive match on any part, as Playwright matches by default', () => {
-    assert.equal(written({ by: 'role', role: 'button', name: 'save', exact: false }), "page.getByRole('button', { name: 'save', exact: false })")
-    assert.equal(written({ by: 'text', text: 'saved', exact: false }), "page.getByText('saved', { exact: false })")
+  test('exact: false matches a part and ignoreCase: true any case; together they are Playwright\'s exact: false (R9)', () => {
+    assert.equal(written({ by: 'role', role: 'button', name: 'save', exact: false, ignoreCase: true }), "page.getByRole('button', { name: 'save', exact: false })")
+    assert.equal(written({ by: 'text', text: 'saved', exact: false, ignoreCase: true }), "page.getByText('saved', { exact: false })")
+    assert.equal(written({ by: 'text', text: 'Save', exact: false }), 'page.getByText(/Save/)')
+    assert.equal(written({ by: 'text', text: 'saved', ignoreCase: true }), 'page.getByText(/^\\s*saved\\s*$/i)')
+    assert.equal(written({ by: 'role', role: 'button', name: 'save', ignoreCase: true }), "page.getByRole('button', { name: /^\\s*save\\s*$/i })")
   })
 
   test("under Playwright's own dialect the default is Playwright's", () => {
@@ -226,7 +230,7 @@ describe('the Playwright finders', () => {
 
   test('a description is matched whole and case-sensitive unless the recipe says otherwise (R9), as a name is', () => {
     assert.equal(written({ by: 'role', role: 'button', description: 'Charges your card' }), "page.getByRole('button', { description: 'Charges your card', exact: true })")
-    assert.equal(written({ by: 'role', role: 'button', description: 'charges', exact: false }), "page.getByRole('button', { description: 'charges', exact: false })")
+    assert.equal(written({ by: 'role', role: 'button', description: 'charges', exact: false }), "page.getByRole('button', { description: /charges/ })")
     assert.equal(written({ by: 'role', role: 'button', name: { pattern: 'pay', flags: 'i' }, description: 'Charges your card' }), "page.getByRole('button', { name: /pay/i, description: 'Charges your card', exact: true })")
     assert.equal(written({ by: 'role', role: 'button', description: { pattern: 'card$', flags: '' } }), "page.getByRole('button', { description: /card$/ })")
     assert.equal(written({ by: 'role', role: 'button', description: 'charges', dialect: 'playwright' }), "page.getByRole('button', { description: 'charges', exact: false })")
@@ -234,7 +238,7 @@ describe('the Playwright finders', () => {
 
   test('alt text and a title go as a pattern that reads the attribute whole, as a placeholder does, since Playwright compares it as written (R9)', () => {
     assert.equal(written({ by: 'altText', text: ' Company  logo ' }), 'page.getByAltText(/^\\s*Company\\s+logo\\s*$/)')
-    assert.equal(written({ by: 'altText', text: 'logo', exact: false }), 'page.getByAltText(/logo/i)')
+    assert.equal(written({ by: 'altText', text: 'logo', exact: false, ignoreCase: true }), 'page.getByAltText(/logo/i)')
     assert.equal(written({ by: 'altText', text: { pattern: 'mark$', flags: '' } }), 'page.getByAltText(/mark$/)')
     assert.equal(written({ by: 'title', text: 'Close panel' }), 'page.getByTitle(/^\\s*Close\\s+panel\\s*$/)')
     assert.equal(written({ by: 'title', text: 'Close', dialect: 'playwright' }), "page.getByTitle('Close', { exact: false })")
@@ -248,6 +252,7 @@ describe('the Playwright finders', () => {
   test("a filter's text goes as a pattern that reads the whole text, case and all, since Playwright's filter has no exact (R9)", () => {
     const items = { by: 'role', role: 'listitem' } as const
     assert.equal(written({ by: 'filter', hasText: 'Buy milk', within: [items] }), "page.getByRole('listitem').filter({ hasText: /^\\s*Buy\\s+milk\\s*$/ })")
+    assert.equal(written({ by: 'filter', hasText: 'buy MILK', ignoreCase: true, within: [items] }), "page.getByRole('listitem').filter({ hasText: /^\\s*buy\\s+MILK\\s*$/i })")
     assert.equal(written({ by: 'filter', hasNotText: 'Milk', within: [items] }), "page.getByRole('listitem').filter({ hasNotText: /^\\s*Milk\\s*$/ })")
     assert.equal(written({ by: 'filter', hasText: { pattern: 'milk', flags: 'i' }, within: [items] }), "page.getByRole('listitem').filter({ hasText: /milk/i })")
     assert.equal(written({ by: 'filter', hasText: 'milk', within: [items], dialect: 'playwright' }), "page.getByRole('listitem').filter({ hasText: 'milk' })")
@@ -988,15 +993,18 @@ describe("the engine's answer", () => {
 
 describe("a placeholder by Retest's rule on spaces", () => {
   test('matches whole and case-sensitive with its ends trimmed and each run of whitespace read as one space', () => {
-    const pattern = spacedPattern('Search everything', true)
+    const pattern = spacedPattern('Search everything', {})
     for (const sample of ['Search everything', '  Search   everything ', 'Search\teverything']) assert.ok(pattern.test(sample), sample)
     for (const sample of ['search everything', 'Search everything now', 'Search']) assert.ok(!pattern.test(sample), sample)
   })
 
-  test('matches any part in any case with exact: false, and reads every character of the text as itself', () => {
-    assert.ok(spacedPattern('SEARCH', false).test('Search  tasks'))
-    assert.ok(spacedPattern('a.b (c)', true).test('a.b (c)'))
-    assert.ok(!spacedPattern('a.b', true).test('axb'))
+  test('matches a part with exact: false, any case with ignoreCase: true, and reads every character of the text as itself', () => {
+    assert.ok(spacedPattern('Search', { exact: false }).test('Search  tasks'))
+    assert.ok(!spacedPattern('SEARCH', { exact: false }).test('Search  tasks'))
+    assert.ok(spacedPattern('SEARCH', { exact: false, ignoreCase: true }).test('Search  tasks'))
+    assert.ok(spacedPattern('search  EVERYTHING', { ignoreCase: true }).test(' Search everything'))
+    assert.ok(spacedPattern('a.b (c)', {}).test('a.b (c)'))
+    assert.ok(!spacedPattern('a.b', {}).test('axb'))
   })
 })
 

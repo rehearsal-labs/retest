@@ -1,7 +1,7 @@
 import type { NativeKind } from '../driver/contract.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 import type { Failure } from '../protocol/failures.ts'
-import type { EmptyStep, LocatorPick, LocatorRecipe, LocatorStep, TextMatch } from '../protocol/locator.ts'
+import type { EmptyStep, LocatorPick, LocatorRecipe, LocatorStep, Matching, TextMatch } from '../protocol/locator.ts'
 import type { Rect } from './webdriver-client.ts'
 import { matchesText } from '../shared/text-match.ts'
 import { describeLocator, describeStep, locatorProblem, locatorSteps, newerFinder } from '../protocol/locator.ts'
@@ -538,16 +538,16 @@ function findStep(candidates: readonly NativeElement[], step: LocatorStep, platf
     case 'role': {
       const types = nativeRoleTypes[platform][step.role] ?? []
       const name = step.name
-      return { matches: candidates.filter((element) => types.includes(element.type) && (name === undefined || matchesName(nameOf(element, platform), name, step.exact))), unverified: 0 }
+      return { matches: candidates.filter((element) => types.includes(element.type) && (name === undefined || matchesName(nameOf(element, platform), name, step))), unverified: 0 }
     }
     case 'label': {
       const types = labelledRoles.flatMap((role) => nativeRoleTypes[platform][role] ?? [])
-      return { matches: candidates.filter((element) => types.includes(element.type) && matchesName(attribute(element, 'label'), step.text, step.exact)), unverified: 0 }
+      return { matches: candidates.filter((element) => types.includes(element.type) && matchesName(attribute(element, 'label'), step.text, step)), unverified: 0 }
     }
     case 'text': {
       const matching = new Set(candidates.filter((element) => {
         const text = textOf(element, platform)
-        return text !== undefined && matchesName(text, step.text, step.exact)
+        return text !== undefined && matchesName(text, step.text, step)
       }))
       // The innermost element whose text matches, as on the web: one inside another that matches is the match.
       return { matches: [...matching].filter((element) => !element.children.some((child) => hasMatchingDescendant(child, matching))), unverified: 0 }
@@ -557,8 +557,8 @@ function findStep(candidates: readonly NativeElement[], step: LocatorStep, platf
   }
 }
 
-function matchesName(actual: string, wanted: TextMatch, exact: boolean | undefined): boolean {
-  return matchesText(actual, wanted, exact ?? true)
+function matchesName(actual: string, wanted: TextMatch, { exact, ignoreCase }: Matching): boolean {
+  return matchesText(actual, wanted, { exact: exact ?? true, ignoreCase: ignoreCase === true })
 }
 
 function hasMatchingDescendant(element: NativeElement, matching: ReadonlySet<NativeElement>): boolean {

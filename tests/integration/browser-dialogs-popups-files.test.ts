@@ -1030,7 +1030,7 @@ test("a label finds a file input only through a label the page wrote, never thro
   assert.equal((await observe(page, byLabel('Attachment'))).count, 1)
   assert.equal((await observe(page, byLabel('Choose File'))).count, 0)
   assert.equal((await observe(page, byLabel('No file chosen'))).count, 0)
-  assert.equal((await observe(page, byLabel('Upload', false))).count, 0)
+  assert.equal((await observe(page, { by: 'label', text: 'Upload', exact: false, ignoreCase: true })).count, 0)
   assertOk(await goto(page, '/files/sign-in'))
   assert.equal((await observe(page, byLabel('Email'))).count, 1)
   assert.equal((await observe(page, byLabel('Avatar'))).count, 1)

@@ -80,9 +80,12 @@ test('a name matches exactly by default: case counts, and the whole name must ma
   assert.deepEqual(await texts(page, byRole('button', 'Save dra')), [])
 })
 
-test('exact: false matches any case and any part of the name, in document order', async (t) => {
+test('exact: false matches a part of the name and ignoreCase: true any case, each alone or together, in document order', async (t) => {
   const page = await locatorsPage(t)
-  assert.deepEqual(await texts(page, byRole('button', 'SAVE', false)), ['Save', 'save', '  Save\n    draft  '])
+  assert.deepEqual(await texts(page, { by: 'role', role: 'button', name: 'SAVE', ignoreCase: true }), ['Save', 'save'])
+  assert.deepEqual(await texts(page, byRole('button', 'Save', false)), ['Save', '  Save\n    draft  '])
+  assert.deepEqual(await texts(page, byRole('button', 'SAVE', false)), [])
+  assert.deepEqual(await texts(page, { by: 'role', role: 'button', name: 'SAVE', exact: false, ignoreCase: true }), ['Save', 'save', '  Save\n    draft  '])
   assert.deepEqual(await texts(page, byRole('button', 'dialog', false)), ['×'])
 })
 
@@ -125,7 +128,7 @@ test('role finds through an open shadow root, in the order the page shows, and s
     if (!looked.ok) return { class: looked.failure.class, message: looked.failure.message }
     return looked.kind === 'observe' ? looked.observation.items.map((item) => item.text) : looked.kind
   }
-  const observed = { trees: await lookup(byRole('button', 'tree', false)), inRoot: await lookup(byRole('button', 'Tree two')) }
+  const observed = { trees: await lookup(byRole('button', 'Tree', false)), inRoot: await lookup(byRole('button', 'Tree two')) }
   locatorsCase.assertOutcome(t, observed, { trees: ['one', 'three', 'two'], inRoot: ['two'] })
   assert.equal((await observe(page, byRole('button', 'Tree framed'))).count, 0)
 })
@@ -172,16 +175,16 @@ test("label finds form controls; Retest's own drivers skip a button with the sam
   assert.equal((await observe(page, byLabel('Hidden field'))).count, 1)
 })
 
-test('label follows the same exact rule: case and whole name, or any part in any case', async (t) => {
+test('label follows the same rule: the whole name in its case, unless exact is false or ignoreCase is true', async (t) => {
   const page = await locatorsPage(t)
   assert.equal((await observe(page, byLabel('email'))).value, 'email in lower case')
-  const both = await observe(page, byLabel('EMAIL', false))
+  const both = await observe(page, { by: 'label', text: 'EMAIL', exact: false, ignoreCase: true })
   const emails = 3
   assert.equal(both.count, emails)
-  const { value: result, ms } = await timed(fill(page, byLabel('EMAIL', false), 'new@example.test', 5000))
+  const { value: result, ms } = await timed(fill(page, { by: 'label', text: 'EMAIL', exact: false, ignoreCase: true }, 'new@example.test', 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'ambiguous')
-  assert.equal(failure.message, `Could not fill getByLabel('EMAIL', { exact: false }): it matches ${emails} elements, and a locator must match exactly one. Their texts are "", "" and "email button". Retest did not fill any of them.`)
+  assert.equal(failure.message, `Could not fill getByLabel('EMAIL', { exact: false, ignoreCase: true }): it matches ${emails} elements, and a locator must match exactly one. Their texts are "", "" and "email button". Retest did not fill any of them.`)
   assert.ok(ms < 1000, `ambiguity should fail at once, took ${ms} ms`)
   const field = { ...byLabel('Email'), pick: 'first' as const }
   assert.equal((await observe(page, field)).value, 'email by label for')
@@ -203,10 +206,13 @@ test('text skips script, style, template and noscript content', async (t) => {
   assert.equal((await observe(page, byText('/* Welcome back */'))).count, 0)
 })
 
-test('text with exact: false matches any part in any case, and keeps only the innermost match', async (t) => {
+test('text with exact: false matches a part in its case, with ignoreCase: true in any case, and keeps only the innermost match', async (t) => {
   const page = await locatorsPage(t)
-  assert.deepEqual(await texts(page, byText('PLAN', false)), ['Plan'])
-  assert.deepEqual(await texts(page, byText('welcome', false)), ['Welcome back'])
+  assert.deepEqual(await texts(page, { by: 'text', text: 'PLAN', exact: false, ignoreCase: true }), ['Plan'])
+  assert.deepEqual(await texts(page, byText('PLAN', false)), [])
+  assert.deepEqual(await texts(page, { by: 'text', text: 'welcome', exact: false, ignoreCase: true }), ['Welcome back'])
+  assert.deepEqual(await texts(page, byText('Welcome', false)), ['Welcome back'])
+  assert.deepEqual(await texts(page, { by: 'text', text: 'WELCOME BACK', ignoreCase: true }), ['Welcome back'])
   assert.deepEqual(await texts(page, byText('Welcome', true)), [])
 })
 
@@ -231,11 +237,11 @@ test('a locator resolves afresh for every command, so a changed name is found by
 
 test('a role that matches more than one element fails an action at once', async (t) => {
   const page = await locatorsPage(t)
-  const { value: result, ms } = await timed(click(page, byRole('button', 'save', false), 5000))
+  const { value: result, ms } = await timed(click(page, { by: 'role', role: 'button', name: 'save', exact: false, ignoreCase: true }, 5000))
   const failure = failureOf(result)
   assert.equal(failure.class, 'ambiguous')
   assert.deepEqual(failure.details, { count: 3 })
-  assert.match(failure.message, /^Could not click getByRole\('button', \{ name: 'save', exact: false \}\): it matches 3 elements/)
+  assert.match(failure.message, /^Could not click getByRole\('button', \{ name: 'save', exact: false, ignoreCase: true \}\): it matches 3 elements/)
   assert.ok(ms < 1000, `took ${ms} ms`)
 })
 
@@ -285,7 +291,7 @@ test('two or three looks at once, started together or a few milliseconds apart, 
   assertOk(await goto(page, '/'))
   const all = byRole('button')
   const last = byRole('button', `Item ${manyButtons - 1}`)
-  const named = byRole('button', 'item', false)
+  const named = byRole('button', 'Item', false)
   for (const pauseMs of [0, 0, 0, 1, 2, 5, 8, 12, 16, 20, 30, 50]) {
     assert.deepEqual(await counts(page, [all, last], pauseMs), [manyButtons, 1], `two looks ${pauseMs} ms apart`)
     assert.deepEqual(await counts(page, [all, last, named], pauseMs), [manyButtons, 1, manyButtons], `three looks ${pauseMs} ms apart`)
@@ -302,7 +308,7 @@ test("a label by Playwright's rules also finds what aria-label or aria-labelledb
   assertOk(await goto(page, '/'))
   const unread: LocatorRecipe = { by: 'label', text: 'unread', exact: false }
   assert.deepEqual([(await observe(page, playwrightDialect(unread))).count, (await observe(page, playwrightDialect(unread))).text], [1, '3'])
-  assert.equal((await observe(page, unread)).count, 1)
+  assert.equal((await observe(page, { ...unread, ignoreCase: true })).count, 1)
   const summary: LocatorRecipe = { by: 'label', text: 'Order summary' }
   assert.equal((await observe(page, playwrightDialect(summary))).text, '2 tasks')
   assert.equal((await observe(page, summary)).count, 1)
@@ -483,25 +489,45 @@ const findingCases: readonly FindingCase[] = [
   await expect(page.getByRole('button', { name: 'Hidden action', includeHidden: true })).toHaveCount(1)`,
   },
   {
-    name: 'getByRole matches a description whole and case-sensitive unless exact is false (R9)',
+    name: 'getByRole matches a description whole and case-sensitive unless exact is false or ignoreCase is true (R9)',
     body: `  await expect(page.getByRole('button', { description: 'Charges your card' })).toHaveText('Pay')
   await expect(page.getByRole('button', { description: 'Charges' })).toHaveCount(0)
   await expect(page.getByRole('button', { description: 'charges your card' })).toHaveCount(0)
-  await expect(page.getByRole('button', { description: 'charges your card', exact: false })).toHaveText(['Pay', 'Refund'])
+  await expect(page.getByRole('button', { description: 'Charges your card', exact: false })).toHaveText(['Pay', 'Refund'])
+  await expect(page.getByRole('button', { description: 'charges your card', exact: false })).toHaveCount(0)
+  await expect(page.getByRole('button', { description: 'charges YOUR card', ignoreCase: true })).toHaveText('Pay')
   await expect(page.getByRole('button', { description: /again$/ })).toHaveText('Refund')
   await expect(page.getByRole('button', { name: /^pay$/i, description: 'Charges your card' })).toHaveCount(1)`,
   },
   {
-    name: 'getByAltText and getByTitle read the attribute whole, case and all, unless exact is false (R9)',
+    name: 'getByAltText and getByTitle read the attribute whole, case and all, unless exact is false or ignoreCase is true (R9)',
     body: `  await expect(page.getByAltText('Company logo')).toHaveCount(2)
   await expect(page.getByAltText('Company')).toHaveCount(0)
-  await expect(page.getByAltText('company LOGO', { exact: false })).toHaveCount(4)
+  await expect(page.getByAltText('company LOGO', { exact: false, ignoreCase: true })).toHaveCount(4)
+  await expect(page.getByAltText('Company logo', { exact: false })).toHaveCount(3)
+  await expect(page.getByAltText('company LOGO', { ignoreCase: true })).toHaveCount(3)
   await expect(page.getByAltText(/mark$/)).toHaveCount(1)
   await expect(page.getByAltText('Company logo').first()).toBeVisible()
   await expect(page.getByTitle('Close panel')).toHaveText('×')
   await expect(page.getByTitle('Close')).toHaveCount(0)
-  await expect(page.getByTitle('close PANEL', { exact: false })).toHaveCount(3)
+  await expect(page.getByTitle('close PANEL', { exact: false, ignoreCase: true })).toHaveCount(3)
   await expect(page.getByTitle(/now$/)).toHaveText('⨯')`,
+  },
+  {
+    name: 'getByText, a role name, filter() and the text checks take exact and ignoreCase apart (R9)',
+    body: `  const groceries = page.getByRole('list', { name: 'Groceries' })
+  await expect(groceries.getByText('Milk')).toHaveText('Milk')
+  await expect(groceries.getByText('MILK', { ignoreCase: true })).toHaveText(['Milk', 'milk'])
+  await expect(groceries.getByText('milk', { exact: false })).toHaveText(['Not milk', 'milk', 'Oat milk'])
+  await expect(groceries.getByText('MILK', { exact: false, ignoreCase: true })).toHaveCount(4)
+  await expect(page.getByRole('button', { name: 'subscribe' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'SUBSCRIBE', ignoreCase: true })).toHaveText('Subscribe')
+  await expect(page.getByRole('button', { name: 'Sub', exact: false })).toHaveText('Subscribe')
+  await expect(page.getByRole('button', { name: 'sub', exact: false })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'sub', exact: false, ignoreCase: true })).toHaveText('Subscribe')
+  await expect(groceries.getByRole('listitem').filter({ hasText: 'MILK', ignoreCase: true })).toHaveText(['Milk', 'milk'])
+  await expect(groceries.getByRole('listitem').first()).toHaveText('MILK', { ignoreCase: true })
+  await expect(groceries.getByRole('listitem').nth(3)).toContainText('MILK', { ignoreCase: true })`,
   },
   {
     name: 'XPath finds from the page, and from each element a locator keeps',

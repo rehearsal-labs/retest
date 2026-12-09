@@ -10,7 +10,7 @@ import { ruleMessage, usageFailure } from './rules.ts'
 /** A regular expression as a recipe carries it: its source and its flags, as a `RegExp` gives them. */
 export type TextPattern = { pattern: string; flags: string }
 
-/** What a locator's name or text is compared with: a string, read as `exact` says, or a pattern searched for in it. */
+/** What a locator's name or text is compared with: a string, read as `exact` and `ignoreCase` say, or a pattern searched for in it. */
 export type TextMatch = string | TextPattern
 
 /** Which of a step's matches it keeps: the first, the last, or the one at an index from 0, counted from the end when negative. */
@@ -36,10 +36,10 @@ export const roleStateKeys: readonly (keyof RoleStates)[] = ['checked', 'disable
 
 /**
  * A step that finds elements: by test id, role, label, text, placeholder, alt text or title, or by a CSS or XPath
- * selector; and which of them it keeps. `name`, `description` and `text` match with whitespace normalised: `exact`,
- * the default, is a case-sensitive match on the whole string, and `exact: false` a case-insensitive substring match. A
- * pattern is searched for in the text with its own flags, and takes no `exact`. `css` is a CSS selector, matched as
- * `querySelectorAll` matches it; `xpath` an XPath expression, read from the elements the step before kept, as
+ * selector; and which of them it keeps. `name`, `description` and `text` match with whitespace normalised (R9): whole
+ * and in the same case, or a part with `exact: false`, and in any case with `ignoreCase: true`. A pattern is searched
+ * for in the text with its own flags, and takes neither. `css` is a CSS selector, matched as `querySelectorAll`
+ * matches it; `xpath` an XPath expression, read from the elements the step before kept, as
  * Playwright reads it. A test id matches the whole value of its attribute, case and all, or a pattern is searched for
  * in it; `attribute` names the attribute when the config's `testIdAttribute` names one other than `data-testid`, as
  * the runner writes it in.
@@ -52,6 +52,7 @@ export type FinderStep =
       name?: TextMatch
       description?: TextMatch
       exact?: boolean
+      ignoreCase?: boolean
       checked?: boolean
       disabled?: boolean
       expanded?: boolean
@@ -61,11 +62,11 @@ export type FinderStep =
       selected?: boolean
       pick?: LocatorPick
     }
-  | { by: 'label'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
-  | { by: 'text'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
-  | { by: 'placeholder'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
-  | { by: 'altText'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
-  | { by: 'title'; text: TextMatch; exact?: boolean; pick?: LocatorPick }
+  | { by: 'label'; text: TextMatch; exact?: boolean; ignoreCase?: boolean; pick?: LocatorPick }
+  | { by: 'text'; text: TextMatch; exact?: boolean; ignoreCase?: boolean; pick?: LocatorPick }
+  | { by: 'placeholder'; text: TextMatch; exact?: boolean; ignoreCase?: boolean; pick?: LocatorPick }
+  | { by: 'altText'; text: TextMatch; exact?: boolean; ignoreCase?: boolean; pick?: LocatorPick }
+  | { by: 'title'; text: TextMatch; exact?: boolean; ignoreCase?: boolean; pick?: LocatorPick }
   | { by: 'css'; selector: string; pick?: LocatorPick }
   | { by: 'xpath'; selector: string; pick?: LocatorPick }
 
@@ -75,9 +76,9 @@ type PickStep = { by: 'pick'; pick: LocatorPick }
 /**
  * A filter on the matches of the step before that holds no locator: `hasText` keeps those whose text matches,
  * `hasNotText` those whose text does not, and `visible` those shown, or with `false` those hidden, as a look reads it
- * for `toBeVisible`. A string matches the whole text, case and all (R9); a pattern is searched for.
+ * for `toBeVisible`. A string matches the whole text, case and all unless `ignoreCase` (R9); a pattern is searched for.
  */
-type TextFilterStep = { by: 'filter'; hasText?: TextMatch; hasNotText?: TextMatch; visible?: boolean; pick?: LocatorPick }
+type TextFilterStep = { by: 'filter'; hasText?: TextMatch; hasNotText?: TextMatch; ignoreCase?: boolean; visible?: boolean; pick?: LocatorPick }
 
 /**
  * A step of a locator given to another, inside `has`, `hasNot`, `and()` or `or()`: any step but one that holds a locator
@@ -97,7 +98,7 @@ export type InnerStep = FinderStep | PickStep | TextFilterStep
 export type LocatorStep =
   | FinderStep
   | PickStep
-  | { by: 'filter'; has?: InnerStep[]; hasNot?: InnerStep[]; hasText?: TextMatch; hasNotText?: TextMatch; visible?: boolean; pick?: LocatorPick }
+  | { by: 'filter'; has?: InnerStep[]; hasNot?: InnerStep[]; hasText?: TextMatch; hasNotText?: TextMatch; ignoreCase?: boolean; visible?: boolean; pick?: LocatorPick }
   | { by: 'and'; locator: InnerStep[]; pick?: LocatorPick }
   | { by: 'or'; locator: InnerStep[]; pick?: LocatorPick }
 
@@ -135,6 +136,7 @@ const roleStep = {
   name: s.optional(textMatch),
   description: s.optional(textMatch),
   exact,
+  ignoreCase: flag,
   checked: flag,
   disabled: flag,
   expanded: flag,
@@ -144,15 +146,15 @@ const roleStep = {
   selected: flag,
   pick,
 }
-const labelStep = { by: s.literal('label'), text: textMatch, exact, pick }
-const textStep = { by: s.literal('text'), text: textMatch, exact, pick }
-const placeholderStep = { by: s.literal('placeholder'), text: textMatch, exact, pick }
-const altTextStep = { by: s.literal('altText'), text: textMatch, exact, pick }
-const titleStep = { by: s.literal('title'), text: textMatch, exact, pick }
+const labelStep = { by: s.literal('label'), text: textMatch, exact, ignoreCase: flag, pick }
+const textStep = { by: s.literal('text'), text: textMatch, exact, ignoreCase: flag, pick }
+const placeholderStep = { by: s.literal('placeholder'), text: textMatch, exact, ignoreCase: flag, pick }
+const altTextStep = { by: s.literal('altText'), text: textMatch, exact, ignoreCase: flag, pick }
+const titleStep = { by: s.literal('title'), text: textMatch, exact, ignoreCase: flag, pick }
 const cssStep = { by: s.literal('css'), selector: s.string(), pick }
 const xpathStep = { by: s.literal('xpath'), selector: s.string(), pick }
 const pickStep = { by: s.literal('pick'), pick: pickValue }
-const textFilterStep = { by: s.literal('filter'), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), visible: flag, pick }
+const textFilterStep = { by: s.literal('filter'), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), ignoreCase: flag, visible: flag, pick }
 
 const innerStepSchema: Schema<InnerStep> = s.discriminatedUnion('by', [
   s.object(testIdStep),
@@ -169,7 +171,7 @@ const innerStepSchema: Schema<InnerStep> = s.discriminatedUnion('by', [
 ])
 
 const inner = s.array(innerStepSchema)
-const filterStep = { by: s.literal('filter'), has: s.optional(inner), hasNot: s.optional(inner), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), visible: flag, pick }
+const filterStep = { by: s.literal('filter'), has: s.optional(inner), hasNot: s.optional(inner), hasText: s.optional(textMatch), hasNotText: s.optional(textMatch), ignoreCase: flag, visible: flag, pick }
 const andStep = { by: s.literal('and'), locator: inner, pick }
 const orStep = { by: s.literal('or'), locator: inner, pick }
 
@@ -317,7 +319,7 @@ export function sameFramePath(first: readonly FrameRecipe[] | undefined, second:
 
 /**
  * Writes a recipe as the calls that make it. `exact` is written only when it is false, since true is the default; by
- * Playwright's rules, where false is the default, only when it is true.
+ * Playwright's rules, where false is the default, only when it is true. `ignoreCase` is written only when it is true.
  *
  * @example describeLocator({ by: 'role', role: 'button', name: 'Save' }) // "getByRole('button', { name: 'Save' })"
  * @example describeLocator({ by: 'role', role: 'listitem', pick: 'last', within: [{ by: 'testId', value: 'tasks' }] }) // "getByTestId('tasks').getByRole('listitem').last()"
@@ -369,7 +371,7 @@ function describeFinder(step: Exclude<LocatorStep, PickStep>, dialect: LocatorDi
     case 'or':
       return `${step.by}(${describeSteps(step.locator, dialect)})`
     default:
-      return `${finderName(step.by)}(${describeTextMatch(step.text)}${describeOptions([], step.exact, dialect)})`
+      return `${finderName(step.by)}(${describeTextMatch(step.text)}${describeOptions([], step, dialect)})`
   }
 }
 
@@ -378,19 +380,19 @@ function describePick(choice: LocatorPick | undefined): string {
   return typeof choice === 'number' ? `.nth(${choice})` : `.${choice}()`
 }
 
-// A role's options in the order a test writes them: the name and description, `exact`, then each state it asks for.
+// A role's options in the order a test writes them: the name and description, `exact`, `ignoreCase`, then each state.
 function describeRoleOptions(step: Extract<LocatorStep, { by: 'role' }>, dialect: LocatorDialect | undefined): string {
   const texts = [
     ...(step.name === undefined ? [] : [`name: ${describeTextMatch(step.name)}`]),
     ...(step.description === undefined ? [] : [`description: ${describeTextMatch(step.description)}`]),
   ]
   const states = roleStateKeys.flatMap((key) => (step[key] === undefined ? [] : [`${key}: ${String(step[key])}`]))
-  return describeOptions(texts, step.exact, dialect, states)
+  return describeOptions(texts, step, dialect, states)
 }
 
-function describeOptions(texts: readonly string[], exact: boolean | undefined, dialect: LocatorDialect | undefined, after: readonly string[] = []): string {
+function describeOptions(texts: readonly string[], { exact, ignoreCase }: Matching, dialect: LocatorDialect | undefined, after: readonly string[] = []): string {
   const written = dialect === 'playwright' ? exact === true : exact === false
-  const options = [...texts, ...(written ? [`exact: ${String(exact)}`] : []), ...after]
+  const options = [...texts, ...(written ? [`exact: ${String(exact)}`] : []), ...(ignoreCase === true ? ['ignoreCase: true'] : []), ...after]
   return options.length === 0 ? '' : `, { ${options.join(', ')} }`
 }
 
@@ -400,6 +402,7 @@ function describeFilter(step: Extract<LocatorStep, { by: 'filter' }>, dialect: L
     ...(step.hasNot === undefined ? [] : [`hasNot: ${describeSteps(step.hasNot, dialect)}`]),
     ...(step.hasText === undefined ? [] : [`hasText: ${describeTextMatch(step.hasText)}`]),
     ...(step.hasNotText === undefined ? [] : [`hasNotText: ${describeTextMatch(step.hasNotText)}`]),
+    ...(step.ignoreCase === true ? ['ignoreCase: true'] : []),
     ...(step.visible === undefined ? [] : [`visible: ${String(step.visible)}`]),
   ]
   return options.length === 0 ? '' : `{ ${options.join(', ')} }`
@@ -562,8 +565,8 @@ function newerMember(step: LocatorStep): string | undefined {
 /**
  * What the test process and the parent both refuse, as `usage`, in a recipe before it reaches the page, in its own
  * steps, in those of its frames and in the locators they hold: a recipe or held locator that does not start with a
- * finder, a held locator with no steps, a pattern that is not a regular expression, `exact` beside nothing but
- * patterns, a selector that is empty or written in a syntax Retest does not take, and an index that is not a safe
+ * finder, a held locator with no steps, a pattern that is not a regular expression, `exact` or `ignoreCase` beside
+ * nothing but patterns, a selector that is empty or in a syntax Retest does not take, and an index that is not a safe
  * integer. Whether CSS or XPath is valid is for the page to tell.
  *
  * @example locatorProblem({ by: 'css', selector: 'text=Save' })?.class // 'usage'
@@ -595,7 +598,7 @@ function stepProblem(step: LocatorStep): string | undefined {
   }
   switch (step.by) {
     case 'testId':
-      return (step.attribute === undefined ? undefined : testIdAttributeProblem(step.attribute)) ?? textMatchProblem('getByTestId', step.value, undefined)
+      return (step.attribute === undefined ? undefined : testIdAttributeProblem(step.attribute)) ?? textMatchProblem('getByTestId', step.value)
     case 'pick':
     case 'and':
     case 'or':
@@ -606,32 +609,34 @@ function stepProblem(step: LocatorStep): string | undefined {
       return xpathProblem(step.selector)
     case 'role':
       return roleProblem(step)
-    case 'filter':
-      return [step.hasText, step.hasNotText].flatMap((text) => (text === undefined ? [] : [textMatchProblem('filter', text, undefined)])).find((problem) => problem !== undefined)
+    case 'filter': {
+      const texts = [step.hasText, step.hasNotText].flatMap((text) => (text === undefined ? [] : [text]))
+      return texts.map((text) => textMatchProblem('filter', text)).find((problem) => problem !== undefined) ?? matchingProblem('filter', step, texts)
+    }
     default:
-      return textMatchProblem(finderName(step.by), step.text, step.exact)
+      return textMatchProblem(finderName(step.by), step.text) ?? matchingProblem(finderName(step.by), step, [step.text])
   }
 }
 
-// `exact` reads a role's name and description, and is refused only beside patterns alone.
+// `exact` and `ignoreCase` read a role's name and description.
 function roleProblem(step: Extract<LocatorStep, { by: 'role' }>): string | undefined {
   const texts = [step.name, step.description].flatMap((text) => (text === undefined ? [] : [text]))
-  for (const text of texts) {
-    if (typeof text === 'string') continue
-    const problem = patternProblem(text)
-    if (problem !== undefined) return `getByRole() received a RegExp the page cannot read: ${problem}.`
-  }
-  const patternsAlone = texts.length > 0 && texts.every((text) => typeof text !== 'string')
-  if (step.exact !== undefined && patternsAlone) return 'getByRole() takes exact only with text. A RegExp says itself how it matches, so leave exact out.'
-  return undefined
+  return texts.map((text) => textMatchProblem('getByRole', text)).find((problem) => problem !== undefined) ?? matchingProblem('getByRole', step, texts)
 }
 
-function textMatchProblem(call: string, text: TextMatch, exactness: boolean | undefined): string | undefined {
-  if (typeof text === 'string') return undefined
-  const problem = patternProblem(text)
-  if (problem !== undefined) return `${call}() received a RegExp the page cannot read: ${problem}.`
-  if (exactness !== undefined) return `${call}() takes exact only with text. A RegExp says itself how it matches, so leave exact out.`
-  return undefined
+function textMatchProblem(call: string, text: TextMatch): string | undefined {
+  const problem = typeof text === 'string' ? undefined : patternProblem(text)
+  return problem === undefined ? undefined : `${call}() received a RegExp the page cannot read: ${problem}.`
+}
+
+/** How a step matches the strings it holds (R9): whole unless `exact` is false, and in the same case unless `ignoreCase`. */
+export type Matching = { readonly exact?: boolean; readonly ignoreCase?: boolean }
+
+/** Why `exact` or `ignoreCase` is refused beside `texts`: they read strings, and a pattern says itself how it matches. */
+export function matchingProblem(call: string, matching: Matching, texts: readonly TextMatch[]): string | undefined {
+  const option = matching.exact !== undefined ? 'exact' : matching.ignoreCase !== undefined ? 'ignoreCase' : undefined
+  if (option === undefined || texts.length === 0 || texts.some((text) => typeof text === 'string')) return undefined
+  return `${call}() takes ${option} only with text. A RegExp says itself how it matches, so leave ${option} out.`
 }
 
 // The block from here to `cssPartProblem` ports Playwright 1.65.1's selector parser: `parseSelectorString` from

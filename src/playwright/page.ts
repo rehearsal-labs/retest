@@ -1,6 +1,6 @@
 import type { CallOptions } from '../api/call-options.ts'
 import type { KeyArgument } from '../api/key-argument.ts'
-import type { ApiRequest, ClickOptions, Clock, DblclickOptions, Locator as RetestLocator, Mouse, Page as RetestPage, PointOptions, PositionOptions, PressOptions, RoleOptions, TextOptions } from '../api/page.ts'
+import type { ApiRequest, ClickOptions, Clock, DblclickOptions, Locator as RetestLocator, Mouse, Page as RetestPage, PointOptions, PositionOptions, PressOptions, RoleOptions, TextOptions as RetestTextOptions } from '../api/page.ts'
 import type { AriaRole } from '../protocol/aria-role.ts'
 
 /**
@@ -16,7 +16,10 @@ export type SelectOptionChoice = { readonly label: string } | { readonly value: 
  * The options `getByRole` takes for `Role`: the same for every role. A table row takes a name, found by its cells' text
  * as Playwright finds it.
  */
-export type RoleOptionsFor<Role extends AriaRole> = Role extends AriaRole ? RoleOptions : never
+export type RoleOptionsFor<Role extends AriaRole> = Role extends AriaRole ? Omit<RoleOptions, 'ignoreCase'> : never
+
+/** Playwright's text options: `exact` alone, since a Playwright test file keeps Playwright's matching. */
+type TextOptions = Omit<RetestTextOptions, 'ignoreCase'>
 
 /**
  * The finders a Playwright test file uses, on a page and on a locator. On a locator, each finds elements inside those

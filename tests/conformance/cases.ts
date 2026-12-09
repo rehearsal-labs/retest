@@ -401,7 +401,7 @@ const locators: TestCase[] = inFile('Locators', 'web', 'locators.retest.ts', 'L'
   { test: 'each kind of locator finds its element: test id, role and name, label, text, placeholder and CSS', outcome: passes },
   { test: 'scoped lookups find inside an element, and first, last and nth pick among the matches', outcome: passes },
   { test: 'a name, a label, a text and a placeholder match exactly by default: case and the whole text count, spaces aside', outcome: passes },
-  { test: 'exact: false matches any case and any part, and keeps only the innermost text', outcome: passes },
+  { test: 'exact: false with ignoreCase: true matches any case and any part, and keeps only the innermost text', outcome: passes },
   { test: 'a regular expression matches a name, a label, a text and a placeholder with its own flags', outcome: passes },
   {
     test: 'an action on a locator that matches several elements fails at once as ambiguous, and clicks none of them',
