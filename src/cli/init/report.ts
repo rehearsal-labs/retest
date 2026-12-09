@@ -5,7 +5,7 @@ import type { InitAnswers } from './templates.ts'
 import { defaultConfigFile } from '../../reporters/commands.ts'
 import { visibleLength } from '../../reporters/style.ts'
 import { listWords } from '../../shared/list-words.ts'
-import { browserInstallCommand, exampleTestFile } from './templates.ts'
+import { browserInstallCommand } from './templates.ts'
 
 /**
  * Where the install stands once `init` is done: run and finished; to do, because packages were added and the
@@ -25,6 +25,8 @@ export type InitReport = {
   manager: PackageManager
   install: { state: InstallState; command: InstallCommand }
   style: Style
+  /** Every test file in the folder once `init` is done, as `retest run` finds them. */
+  testFiles: readonly string[]
 }
 
 const nextColumn = 25
@@ -42,7 +44,7 @@ export function renderChanges(changes: readonly FileChange[], style: Style): str
  * What follows the files: whether the packages are installed, what the person must do first, then the next commands:
  * the install when it is still to do, `doctor` and `run`.
  *
- * @example stdout.write(renderInitReport({ changes, unused: [], answers, packageJson, manager, install, style }))
+ * @example stdout.write(renderInitReport({ changes, unused: [], answers, packageJson, manager, install, style, testFiles }))
  */
 export function renderInitReport(report: InitReport): string {
   const { style } = report
@@ -89,10 +91,9 @@ function reportNotes(report: InitReport): string[] {
 }
 
 function nextSteps(report: InitReport): [string, string][] {
-  const { manager, install } = report
-  const example = report.changes.some((change) => change.path === exampleTestFile && change.change === 'created')
+  const { manager, install, testFiles } = report
   const steps: [string, string][] = install.state === 'to do' ? [[install.command.text, 'install the packages in package.json']] : []
   steps.push([`${manager.exec} retest doctor`, 'check the browser and the app'])
-  steps.push([`${manager.exec} retest run`, example ? `run ${exampleTestFile}` : 'run the tests'])
+  steps.push([`${manager.exec} retest run`, testFiles.length === 1 ? `run ${testFiles[0]}` : 'run every test file'])
   return steps
 }

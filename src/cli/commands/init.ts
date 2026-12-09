@@ -13,6 +13,7 @@ import { browserNames } from '../../config/types.ts'
 import { createStyle } from '../../reporters/style.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
 import { listWords } from '../../shared/list-words.ts'
+import { findTestFiles } from '../../shared/test-files.ts'
 import { isCodingAgent } from '../agent-detection.ts'
 import { flag, parseArguments, value, type ParsedArguments } from '../arguments.ts'
 import { defaultConfigFile } from '../config-file.ts'
@@ -88,7 +89,7 @@ export const initCommand: Command = {
       ...skillChanges(cwd, skill),
     ]
     stdout.write(renderChanges(changes, style))
-    const report: Omit<InitReport, 'install'> = { changes, unused: configExists ? unusedFlags(flags) : [], answers, packageJson, manager, style }
+    const report: Omit<InitReport, 'install'> = { changes, unused: configExists ? unusedFlags(flags) : [], answers, packageJson, manager, style, testFiles: findTestFiles(cwd) }
     if (installing) return install({ report, command, dependencies })
     stdout.write(renderInitReport({ ...report, install: { state: added.length === 0 ? 'not needed' : 'to do', command } }))
     return 0
