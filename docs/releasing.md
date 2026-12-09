@@ -234,6 +234,7 @@ npm ci --ignore-scripts && npm run generate && npx --no-install wrangler dev --e
 
 npm publishes the root `package.json` of the promoted commit, with the version written in.
 
+- `prepack` stops `npm pack` and `npm publish` when `dist/cli/main.js` is missing, so an unbuilt checkout cannot pack a package with no code. Every packing step above runs `npm run build` first.
 - `files` ships `dist`, the shipped user pages under `docs/`, `skill/`, the `crates/supervisor` Rust crate sources, lock file and `crates/supervisor/NOTICES`, `LICENSE` and `NOTICE`. npm also adds `package.json` and `README.md`.
 - `bin` is `dist/cli/main.js`, with no leading `./`. npm 11 removes a bin path written with `./` when it publishes, and the package then installs no `retest` command.
 - `repository` names `rehearsal-labs/retest`. npm rejects a provenance statement whose repository differs from the manifest's.
