@@ -17,6 +17,7 @@ import { leavingRoutes } from './leaving-page.ts'
 import { LOCATORS_PAGE } from './locators-page.ts'
 import { lookupRoutes } from './lookup-routes.ts'
 import { MODES, type Mode, type TaskAppMode } from './modes.ts'
+import { notesRoutes } from './notes-page.ts'
 import { renderPage } from './page.ts'
 import { popupRoutes } from './popups-page.ts'
 import { PROXY_CHECK_FRAME, PROXY_CHECK_PAGE, PROXY_CHECK_PATH, PROXY_CHECK_WORKER } from './proxy-page.ts'
@@ -289,6 +290,7 @@ export async function startTaskApp(options: TaskAppOptions = {}): Promise<TaskAp
     ...shadowRoutes(),
     ...leavingRoutes(),
     ...readsRoutes(),
+    ...notesRoutes(),
   ])
 
   const server = createServer((request, response) => {
@@ -300,7 +302,8 @@ export async function startTaskApp(options: TaskAppOptions = {}): Promise<TaskAp
       return
     }
     const { pathname } = new URL(request.url ?? '/', 'http://127.0.0.1')
-    const route = routes.get(`${request.method} ${pathname}`)
+    // A route written with a last part of * takes any last part, such as a notes list's name.
+    const route = routes.get(`${request.method} ${pathname}`) ?? routes.get(`${request.method} ${pathname.replace(/\/[^/]*$/, '/*')}`)
     if (route === undefined) respond(response, 404, 'text/plain; charset=utf-8', 'Not found')
     else route(request, response)
   })

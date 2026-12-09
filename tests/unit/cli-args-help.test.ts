@@ -276,7 +276,7 @@ describe('help, version and commands', () => {
     const far = await call(['deploy'])
     assert.equal(
       far.stderr,
-      'error: Unknown command deploy. The commands are init, doctor, install, licences, list, run, inspect, report, guide, session or mcp.\nSee retest --help.\n',
+      'error: Unknown command deploy. The commands are init, doctor, install, licences, list, run, verify, inspect, report, guide, session or mcp.\nSee retest --help.\n',
     )
   })
 
@@ -285,7 +285,7 @@ describe('help, version and commands', () => {
     assert.equal(typo.code, 2)
     assert.match(typo.stderr, /Unknown option --hepl\. Did you mean --help\?/)
     const other = await call(['--browser', '/bin/chrome'])
-    assert.match(other.stderr, /Unknown option --browser\. Name a command first: init, doctor, install, licences, list, run, inspect, report, guide, session or mcp\./)
+    assert.match(other.stderr, /Unknown option --browser\. Name a command first: init, doctor, install, licences, list, run, verify, inspect, report, guide, session or mcp\./)
     assert.equal(other.stdout, '')
   })
 

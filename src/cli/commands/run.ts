@@ -25,7 +25,7 @@ import { listWords } from '../../shared/list-words.ts'
 import { relativePosixPath } from '../../shared/posix-path.ts'
 import { isCodingAgent } from '../agent-detection.ts'
 import { readTargetPairs } from '../app-pairs.ts'
-import { flag, list, parseArguments, value, type ParsedArguments } from '../arguments.ts'
+import { flag, list, parseArguments, value, type FlagOption, type ListOption, type ParsedArguments, type ValueOption } from '../arguments.ts'
 import { configBaseUrls, singleBaseUrl } from '../base-urls.ts'
 import { defaultConfigFile, findConfig, missingConfig } from '../config-file.ts'
 import { gitHubStepSummary, gitHubWorkspace, isContinuousIntegration, isGitHubActions, onlyInContinuousIntegration } from '../continuous-integration.ts'
@@ -93,6 +93,23 @@ const options = {
     choices: recordModes,
   }),
   watch: flag('Run the chosen tests, then watch for changes and run again.\nPress q or Ctrl+C to stop'),
+}
+
+/** The options `verify` takes as `run` takes them. */
+export const runPlanOptions: { config: ValueOption; browser: ValueOption; 'base-url': ListOption; timeouts: ValueOption; output: ValueOption; playwright: FlagOption; agent: FlagOption; 'no-agent': FlagOption } = {
+  config: options.config,
+  browser: options.browser,
+  'base-url': options['base-url'],
+  timeouts: options.timeouts,
+  output: options.output,
+  playwright: options.playwright,
+  agent: options.agent,
+  'no-agent': options['no-agent'],
+}
+
+/** Plans a run as `run` plans it from its command line, for `verify`: `args` hold only `run`'s own options. */
+export function planFromArguments(args: readonly string[], dependencies: CliDependencies): Promise<RunPlan> {
+  return planRun(parseArguments(options, args), dependencies)
 }
 
 export const runCommand: Command = {
@@ -338,7 +355,7 @@ async function createReporters(plan: RunPlan, dependencies: CliDependencies): Pr
 
 // A plain run never reuses an app server a session holds: the project's session holder, when one runs, ends first, and
 // the client says so to a later call naming one of its sessions. The client loads only for a run of a config.
-async function endProjectHolder(config: string, dependencies: CliDependencies): Promise<void> {
+export async function endProjectHolder(config: string, dependencies: CliDependencies): Promise<void> {
   const { SessionClient } = await import('../../session/client.ts')
   const ended = await new SessionClient({ config, env: dependencies.env, signal: dependencies.signal }).endForRun()
   if (!ended.ok) throw new CliError(ended.failure.message)
