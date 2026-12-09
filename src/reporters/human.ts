@@ -121,6 +121,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       switch (event.type) {
         case 'native.started':
           write(`  ${style.dim(`${event.product} on ${nativePlatformWords(event.identity)}`)}\n`)
+          if (event.identity.device?.replaced !== undefined) write(`  ${style.yellow(`Retest deleted its kept simulator and made a new one: ${event.identity.device.replaced}`)}\n`)
           break
         case 'browser.started': {
           // A target's further browsers are in the events; its first line says how many there are.

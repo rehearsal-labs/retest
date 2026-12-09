@@ -20,7 +20,8 @@ import { sha256Hex } from '../../shared/sha256.ts'
 import { nativePins } from '../executors.ts'
 import { readAppBundle, runtimeIdentity } from '../identity.ts'
 import { worst } from '../input.ts'
-import { bootSimulator, createSimulator, deleteSimulator, installOnSimulator, resolveSimulatorTarget, shutdownSimulator, simulatorAppProcesses, simulatorScreenshot, sweepOrphanedSimulators } from '../ios-simulator.ts'
+import type { KeptSimulator } from '../ios-simulator.ts'
+import { bootSimulator, cleanSimulator, createSimulator, deleteSimulator, installOnSimulator, resolveSimulatorTarget, shutdownSimulator, simulatorAppProcesses, simulatorScreenshot, sweepOrphanedSimulators, takeKeptSimulator } from '../ios-simulator.ts'
 import { childEnvironment, describeCommand, listProcesses, runCommand } from '../processes.ts'
 import { NativeError } from '../session.ts'
 import { makeOwnedFolder, sweepOwnedFolders } from '../temporary-folders.ts'
@@ -28,9 +29,9 @@ import { AgentDeviceInteraction } from './interaction.ts'
 import { agentDeviceVersion, loadAgentDevice } from './package.ts'
 
 // The runtime of a target agent-device drives. Retest owns the device's lifecycle where it can: for an iOS target it
-// creates a simulator of its own from the target's device type and runtime, named for this process as its own driver
-// names its simulators, boots it, installs the app with simctl and, at the end, shuts it down and deletes it, then
-// checks that no process of that simulator is left. An Android emulator or device is not Retest's: agent-device finds
+// takes the simulator it keeps for the target's device type and runtime, installs the app with simctl and, at the end,
+// cleans it and leaves it on. A `fresh` target's simulator is created for it, then shut down and deleted at the end, and
+// Retest checks that no process of it is left. An Android emulator or device is not Retest's: agent-device finds
 // it by its name or serial, boots an emulator that is not running, which Retest then shuts down at the end, and installs
 // the APK afresh. Either way agent-device's daemon runs inside this process, in a state folder of the runtime's own that
 // is deleted at the end, with the environment Retest's tools get, so it never sees a secret's variable.
@@ -58,7 +59,7 @@ export type AgentDeviceRuntimeOptions = {
 type StartFailure = { readonly ok: false; readonly failure: Failure; readonly idle?: true; readonly cleaned?: true }
 
 type Platform =
-  | { readonly kind: 'ios'; readonly udid: string; readonly folder: string; readonly exitHook: () => void }
+  | { readonly kind: 'ios'; readonly udid: string; readonly folder: string; readonly exitHook: () => void; readonly kept: KeptSimulator | undefined }
   | { readonly kind: 'android'; readonly serial: string; readonly folder: string; readonly bootedHere: boolean }
 
 /** The runtime of one agent-device target: its device, agent-device's daemon in this process, and the app it runs. */
@@ -199,7 +200,7 @@ export class AgentDeviceRuntime {
   async #close(timeoutMs: number): Promise<void> {
     const deadline = new Deadline(Math.max(1, Math.min(maxTimeout, Math.floor(timeoutMs))))
     const problems: string[] = []
-    const shutdown = this.#platform.kind === 'ios' || this.#platform.bootedHere
+    const shutdown = this.#platform.kind === 'ios' ? this.#platform.kept === undefined : this.#platform.bootedHere
     const selection = this.#platform.kind === 'ios' ? { platform: 'ios', udid: this.#platform.udid } : { platform: 'android', serial: this.#platform.serial }
     // The last test's Android app is still open: its interaction left it for a next test. A runtime agent-device lost
     // cannot close it.
@@ -213,7 +214,11 @@ export class AgentDeviceRuntime {
     const host = await this.#host.close(deadline.commandTimeoutMs)
     if (!host.ok) problems.push(this.#options.redact(host.problem))
     else problems.push(...host.leftovers.map((line) => this.#options.redact(line)))
-    if (this.#platform.kind === 'ios') problems.push(...(await this.#removeSimulator(this.#platform.udid, deadline)))
+    const kept = this.#platform.kind === 'ios' ? this.#platform.kept : undefined
+    if (this.#platform.kind === 'ios' && kept === undefined) problems.push(...(await this.#removeSimulator(this.#platform.udid, deadline)))
+    // A kept simulator that does not clean is left to the next start, which cleans it or makes it again.
+    if (kept !== undefined) await cleanSimulator(this.#options.tools, kept.udid, this.#bundle.bundleId, { timeoutMs: Math.min(deadline.commandTimeoutMs, 60_000) })
+    await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
     await rm(this.#platform.folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(`Retest could not remove agent-device's state folder ${this.#platform.folder}: ${errorMessage(error)}`))
     if (this.#platform.kind === 'ios') process.removeListener('exit', this.#platform.exitHook)
     if (problems.length > 0) throw new NativeError({ class: 'cleanup_failed', message: problems.join(' ') })
@@ -342,14 +347,16 @@ async function startIos(options: AgentDeviceRuntimeOptions, target: Extract<Agen
     return idle(`Retest could not make agent-device's state folder: ${errorMessage(error)}`)
   }
   const name = `retest-native-${process.pid}-${randomBytes(4).toString('hex')}`
-  const created = await createSimulator(tools, { name, deviceType: resolved.deviceType.identifier, runtime: resolved.runtime.identifier }, bounds())
+  const created = target.fresh === true ? await createSimulator(tools, { name, deviceType: resolved.deviceType.identifier, runtime: resolved.runtime.identifier }, bounds()) : await takeKeptSimulator(tools, { ...resolved, bundleId: bundle.bundle.bundleId }, bounds())
   if (!created.ok) {
     await rm(folder, { recursive: true, force: true }).catch(() => undefined)
-    // An unanswered create may have made a device; its name lets a later start report it.
-    return created.started ? { ok: false, failure: created.failure } : { ok: false, failure: created.failure, idle: true }
+    // An unanswered create may have made a device; its name lets a later start report it. A kept one is let go again.
+    return 'started' in created && created.started ? { ok: false, failure: created.failure } : { ok: false, failure: created.failure, idle: true }
   }
-  const { udid } = created
+  const kept = 'kept' in created ? created.kept : undefined
+  const udid = 'kept' in created ? created.kept.udid : created.udid
   const exitHook = (): void => {
+    if (kept !== undefined) return
     try {
       const env = childEnvironment(undefined, tools.hiddenVariables)
       spawnSync(tools.xcrun, ['simctl', 'shutdown', udid], { stdio: 'ignore', timeout: 30_000, env })
@@ -366,16 +373,17 @@ async function startIos(options: AgentDeviceRuntimeOptions, target: Extract<Agen
       if (!closed.ok) problems.push(closed.problem)
       else problems.push(...closed.leftovers)
     }
-    const down = await shutdownSimulator(tools, udid, { timeoutMs: 60_000 })
+    const down = kept === undefined ? await shutdownSimulator(tools, udid, { timeoutMs: 60_000 }) : undefined
     if (down !== undefined) problems.push(down.message)
-    const gone = await deleteSimulator(tools, udid, { timeoutMs: 60_000 })
+    const gone = kept === undefined ? await deleteSimulator(tools, udid, { timeoutMs: 60_000 }) : undefined
     if (gone !== undefined) problems.push(gone.message)
+    await kept?.release().catch((error: unknown) => problems.push(errorMessage(error)))
     await rm(folder, { recursive: true, force: true }).catch((error: unknown) => problems.push(errorMessage(error)))
     process.removeListener('exit', exitHook)
     if (problems.length > 0) return { ok: false, failure: { ...failure, details: { ...failure.details, also: options.redact(problems.join(' ')) } } }
     return { ok: false, failure, cleaned: true }
   }
-  const booted = await bootSimulator(tools, udid, bounds())
+  const booted = kept === undefined ? await bootSimulator(tools, udid, bounds()) : undefined
   if (booted !== undefined) return undo(booted)
   let host: AgentDeviceHost
   try {
@@ -387,12 +395,12 @@ async function startIos(options: AgentDeviceRuntimeOptions, target: Extract<Agen
     platform: 'ios-simulator',
     app: { bundleId: bundle.bundle.bundleId, ...(bundle.bundle.version === undefined ? {} : { version: bundle.bundle.version }), ...(bundle.bundle.build === undefined ? {} : { build: bundle.bundle.build }), path: bundle.bundle.appPath, sha256: bundle.bundle.sha256 },
     os: { name: 'iOS', version: resolved.runtime.version, build: resolved.runtime.build },
-    device: { name, type: resolved.deviceType.name, udid },
+    device: { name: kept?.name ?? name, type: resolved.deviceType.name, udid, ...(kept?.replaced === undefined ? {} : { replaced: kept.replaced }) },
     executor,
     xcode,
   }
   const session = `retest-${process.pid}-${randomBytes(4).toString('hex')}`
-  return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'ios', udid, folder, exitHook }, session, bundle: bundle.bundle, execution }) }
+  return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'ios', udid, folder, exitHook, kept }, session, bundle: bundle.bundle, execution }) }
 }
 
 async function startAndroid(options: AgentDeviceRuntimeOptions, target: Extract<AgentDeviceTargetConfig, { readonly platform: 'android' }>, starter: AgentDeviceStarter, deadline: Deadline): Promise<{ readonly ok: true; readonly runtime: AgentDeviceRuntime } | StartFailure> {
