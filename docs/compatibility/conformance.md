@@ -8,13 +8,13 @@ The cases cover the first release's browser scope: navigation, locators, actions
 
 An engine that refuses an operation by name, or whose browser does something Chrome's does not, ends a case otherwise only where `tests/integration/engine-differences.ts` declares it, with the outcome it gives, why, and the item of the engine's page in `docs/compatibility/` that records it. Such a case is held to that outcome exactly, and is marked **declared** in its cell; the declarations are listed under the tables. Chrome declares nothing.
 
-Generated 2026-12-01T20:56:46.982Z on linux x64, Node 24.22.3, Retest 0.0.0 at commit 306d06a2.
+Generated 2026-12-09T19:27:16.571Z on linux x64, Node 24.22.3, Retest 0.0.0 at commit ab2c5dab.
 
 ## Engines
 
 | Engine | Available | Browsers the runs launched | Cases as declared |
 | --- | --- | --- | --- |
-| Chrome | yes | Chrome 158.0.8127.88 (`/opt/google/chrome/chrome`) | 148 of 148 cases; 15 of 15 runs |
+| Chrome | yes | Chrome 159.0.8154.58 (`/opt/google/chrome/chrome`) | 148 of 148 cases; 15 of 15 runs |
 | Firefox | yes. Retest ran Playwright's own Firefox build. | Firefox 159.0 (`/home/node/.cache/ms-playwright/firefox-1572/firefox/firefox`) | 148 of 148 cases; 15 of 15 runs |
 | WebKit | yes. Retest ran Playwright's own WebKit build. | WebKit 27.2 (`/home/node/.cache/ms-playwright/webkit-2388/pw_run.sh`) | 148 of 148 cases; 15 of 15 runs |
 
@@ -32,7 +32,7 @@ Generated 2026-12-01T20:56:46.982Z on linux x64, Node 24.22.3, Retest 0.0.0 at c
 | L1 | Locators | `web/locators.retest.ts` › each kind of locator finds its element: test id, role and name, label, text, placeholder and CSS | passed | passed | passed | passed |
 | L2 | Locators | `web/locators.retest.ts` › scoped lookups find inside an element, and first, last and nth pick among the matches | passed | passed | passed | passed |
 | L3 | Locators | `web/locators.retest.ts` › a name, a label, a text and a placeholder match exactly by default: case and the whole text count, spaces aside | passed | passed | passed | passed |
-| L4 | Locators | `web/locators.retest.ts` › exact: false matches any case and any part, and keeps only the innermost text | passed | passed | passed | passed |
+| L4 | Locators | `web/locators.retest.ts` › exact: false with ignoreCase: true matches any case and any part, and keeps only the innermost text | passed | passed | passed | passed |
 | L5 | Locators | `web/locators.retest.ts` › a regular expression matches a name, a label, a text and a placeholder with its own flags | passed | passed | passed | passed |
 | L6 | Locators | `web/locators.retest.ts` › an action on a locator that matches several elements fails at once as ambiguous, and clicks none of them | failed ambiguous at click | failed ambiguous at click | failed ambiguous at click | failed ambiguous at click |
 | L7 | Locators | `web/locators.retest.ts` › a check that needs one element fails as ambiguous on several matches | failed ambiguous at toBeChecked | failed ambiguous at toBeChecked | failed ambiguous at toBeChecked | failed ambiguous at toBeChecked |
@@ -175,21 +175,21 @@ Generated 2026-12-01T20:56:46.982Z on linux x64, Node 24.22.3, Retest 0.0.0 at c
 
 | Run | Folder | Declared exit | Chrome | Firefox | WebKit |
 | --- | --- | --- | --- | --- | --- |
-| web | `web` | 1 | exit code 1, 34.9 s | exit code 1, 57.0 s | exit code 1, 38.7 s |
-| workflow | `workflow` | 1 | exit code 1, 20.1 s | exit code 1, 24.5 s | exit code 1, 20.4 s |
-| projects | `projects` | 0 | exit code 0, 1.9 s | exit code 0, 5.1 s | exit code 0, 2.0 s |
-| projects-narrow | `projects` | 0 | exit code 0, 1.6 s | exit code 0, 4.6 s | exit code 0, 1.7 s |
-| server | `server` | 0 | exit code 0, 1.8 s | exit code 0, 4.7 s | exit code 0, 1.7 s |
-| server-fails | `server-fails` | 2 | exit code 2, 2.7 s | exit code 2, 4.4 s | exit code 2, 2.6 s |
-| participants | `participants` | 0 | exit code 0, 3.9 s | exit code 0, 11.1 s | exit code 0, 4.8 s |
-| limits | `limits` | 0 | exit code 0, 3.0 s | exit code 0, 6.3 s | exit code 0, 3.1 s |
-| locks | `locks` | 0 | exit code 0, 3.6 s | exit code 0, 6.8 s | exit code 0, 4.2 s |
-| only | `only` | 0 | exit code 0, 1.6 s | exit code 0, 4.8 s | exit code 0, 1.8 s |
-| only-ci | `only` | 2 | exit code 2, 0.7 s | exit code 2, 0.7 s | exit code 2, 0.8 s |
-| filter | `filter` | 0 | exit code 0, 1.6 s | exit code 0, 4.8 s | exit code 0, 1.8 s |
-| cancel-after-input | `lifecycle` | 130 | exit code 130, 1.6 s | exit code 130, 4.5 s | exit code 130, 11.8 s |
-| lost-after-input | `lifecycle` | 2 | exit code 2, 1.5 s | exit code 2, 4.5 s | exit code 2, 12.7 s |
-| lost-while-looking | `lifecycle` | 2 | exit code 2, 1.5 s | exit code 2, 4.5 s | exit code 2, 1.8 s |
+| web | `web` | 1 | exit code 1, 35.2 s | exit code 1, 57.0 s | exit code 1, 38.8 s |
+| workflow | `workflow` | 1 | exit code 1, 21.0 s | exit code 1, 25.0 s | exit code 1, 20.9 s |
+| projects | `projects` | 0 | exit code 0, 1.8 s | exit code 0, 5.1 s | exit code 0, 1.9 s |
+| projects-narrow | `projects` | 0 | exit code 0, 1.6 s | exit code 0, 5.3 s | exit code 0, 1.7 s |
+| server | `server` | 0 | exit code 0, 1.8 s | exit code 0, 4.9 s | exit code 0, 1.8 s |
+| server-fails | `server-fails` | 2 | exit code 2, 2.7 s | exit code 2, 5.0 s | exit code 2, 2.8 s |
+| participants | `participants` | 0 | exit code 0, 3.3 s | exit code 0, 11.2 s | exit code 0, 3.5 s |
+| limits | `limits` | 0 | exit code 0, 3.2 s | exit code 0, 6.5 s | exit code 0, 3.1 s |
+| locks | `locks` | 0 | exit code 0, 3.8 s | exit code 0, 8.4 s | exit code 0, 4.0 s |
+| only | `only` | 0 | exit code 0, 1.9 s | exit code 0, 4.9 s | exit code 0, 1.9 s |
+| only-ci | `only` | 2 | exit code 2, 0.8 s | exit code 2, 0.8 s | exit code 2, 0.8 s |
+| filter | `filter` | 0 | exit code 0, 1.7 s | exit code 0, 4.9 s | exit code 0, 1.9 s |
+| cancel-after-input | `lifecycle` | 130 | exit code 130, 1.7 s | exit code 130, 4.9 s | exit code 130, 11.9 s |
+| lost-after-input | `lifecycle` | 2 | exit code 2, 1.6 s | exit code 2, 4.7 s | exit code 2, 2.7 s |
+| lost-while-looking | `lifecycle` | 2 | exit code 2, 1.8 s | exit code 2, 4.7 s | exit code 2, 1.8 s |
 
 ## Declared differences
 
