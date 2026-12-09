@@ -234,7 +234,7 @@ function warnedLine(result: RunResult): string[] {
   return [`warning: ${warned === 1 ? '1 test passed with a warning.' : `${warned} tests passed with a warning.`}${note === undefined ? '' : ` ${note}`}`]
 }
 
-// D151: how many tests passed with raw access and no warning, said once near the top beside the warned ones.
+// How many tests passed with raw access and no warning, said once near the top beside the warned ones.
 // It is no rule's warning, and says nothing of proof.
 function rawPassedLine(result: RunResult): string[] {
   const raw = countRawPassed(result.files.flatMap((file) => file.tests))
@@ -254,7 +254,7 @@ function notRunLines(test: TestResult, reason: Failure | undefined, targets: Run
   return reason === undefined ? [heading] : [heading, ...indent(failureText(reason))]
 }
 
-// Each action of the test's last attempt that went unguarded, whatever the test's status (D28), so an
+// Each action of the test's last attempt that went unguarded, whatever the test's status, so an
 // agent never reads a pass whose input R7's guard on input did not hold as a plain one.
 function unguardedLines(test: TestResult, unguarded: readonly ActionEvent[]): string[] {
   const actions = unguarded.filter((action) => action.testId === test.testId && action.attemptId === test.attemptId)

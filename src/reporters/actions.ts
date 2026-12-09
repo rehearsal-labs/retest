@@ -106,7 +106,7 @@ export function unguardedNote(event: ActionEvent): string {
 /** The words for an action the guard judged after the page had erased it, which listened again first. */
 const guardErasedNote = "the page had erased Retest's guard on input, which listened again before this input"
 
-// What the guard on input did for the action (D28, D46): the input it stopped before the page heard it, which was then
+// What the guard on input did for the action: the input it stopped before the page heard it, which was then
 // sent again until it landed, whether the page had erased it, and whether it was in place at all.
 function guardNotes(event: ActionEvent): string[] {
   const { stoppedEvents, unguarded, guardErased } = event

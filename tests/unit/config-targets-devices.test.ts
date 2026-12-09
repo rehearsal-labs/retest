@@ -130,8 +130,8 @@ describe('agent-device targets', () => {
   })
 })
 
-// Lane D5: a browser target's context settings by Playwright's names (C-082), Playwright's devices by name on the
-// Playwright driver (C-076), and the options Retest refuses by name, read from a config.
+// A browser target's context settings by Playwright's names, Playwright's devices by name on the Playwright driver, and
+// the options Retest refuses by name, read from a config.
 describe('browser context settings and device names', () => {
   const baseUrl = 'http://127.0.0.1:4173'
 
@@ -449,7 +449,7 @@ describe('Electron targets', () => {
       ])
     })
 
-    test('arguments that would take the debugging pipe or the data folder away from Retest, naming the switch alone', () => {
+    test('arguments that would take the debugging port or the data folder away from Retest, naming the switch alone', () => {
       const lines = problems({
         apps: {
           desktop: electron({
@@ -461,8 +461,8 @@ describe('Electron targets', () => {
       })
       assert.deepEqual(lines, [
         'apps.desktop.args[1]: Retest gives the app its data folder: set userDataDir instead of --user-data-dir',
-        'apps.desktop.args[2]: Retest drives the app over a debugging pipe of its own, so the app takes no --remote-debugging-port',
-        'apps.desktop.args[3]: Retest drives the app over a debugging pipe of its own, so the app takes no --remote-debugging-pipe',
+        'apps.desktop.args[2]: Playwright starts the app with a debugging port of its own, so the app takes no --remote-debugging-port',
+        'apps.desktop.args[3]: Playwright starts the app with a debugging port of its own, so the app takes no --remote-debugging-pipe',
         'apps.desktop.args[4]: Retest gives the app its data folder: set userDataDir instead of --user-data-dir',
       ])
       assert.equal(lines.join('\n').includes('/home/someone'), false, 'no message quotes the value an argument carries')
@@ -471,7 +471,7 @@ describe('Electron targets', () => {
     test('switches that open a port or keep a cache folder Retest does not guard, while logging, net log, tracing, crash dump, diagnostic and V8 log switches are allowed', () => {
       const families = {
         inspector: "Retest starts the app's inspector itself and keeps its address from every other program",
-        origins: 'Retest drives the app over a debugging pipe of its own, and lets no page reach it',
+        origins: 'Playwright drives the app over a debugging port of its own, which no page may reach',
         cache: "Retest keeps the app's cache in the data folder it removes",
       }
       const refused: readonly (readonly [string, keyof typeof families, string])[] = [

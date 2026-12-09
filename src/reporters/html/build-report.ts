@@ -63,7 +63,7 @@ export async function buildReport(input: ReportInput): Promise<string> {
   // A test that passed with a warning is shown open, under its own heading, never among the clean passes.
   const note = proofNote({ ruleWarned: countRuleWarned(warnedEntries.map((entry) => entry.test)), warned: warnedEntries.length })
   const warnings = warnedEntries.length === 0 ? undefined : html`<section aria-labelledby="warnings"><h2 id="warnings">Warnings</h2>${note === undefined ? undefined : html`<p>${note}</p>`}${warnedEntries.map((entry) => warnedTestView(entry, context))}</section>`
-  // D151: a test that passed with raw access is shown open under its own heading too, with what it lost.
+  // A test that passed with raw access is shown open under its own heading too, with what it lost.
   const raw = rawEntries.length === 0 ? undefined : html`<section aria-labelledby="raw-access"><h2 id="raw-access">Passed with raw access</h2><p>${rawPassedSentence(rawEntries.length)}</p>${rawEntries.map((entry) => rawPassedTestView(entry, context))}</section>`
   const rest = others.length === 0 ? undefined : html`<section aria-labelledby="other-tests"><h2 id="other-tests">Other tests</h2>${others}</section>`
   const { result } = input

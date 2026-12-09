@@ -281,7 +281,7 @@ function browserApps(parsed: Parsed, browser: string, cwd: string): RunApps {
 }
 
 /**
- * A --browser value: chromium, firefox and webkit name an engine (C-128); anything else is a Chromium's path, so a
+ * A --browser value: chromium, firefox and webkit name an engine; anything else is a Chromium's path, so a
  * program named chromium in this folder is written ./chromium.
  */
 export function browserChoice(browser: string, cwd: string): { browserName: SingleBrowserName } | { browserPath: string } {
