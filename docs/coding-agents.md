@@ -4,7 +4,7 @@ After this page you can run Retest in compact agent mode, debug failures live wi
 
 ## Agent report mode
 
-When Retest detects a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT`), `retest run` prints a short report that ends with the next commands to run:
+When Retest detects a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `ANTIGRAVITY_AGENT`, `GEMINI_CLI`, `AGENT` or `AI_AGENT`), `retest run` prints a short report that ends with the next commands to run:
 
 ```text
 retest: 1 failed (1) in 6.1s, exit 1
@@ -56,7 +56,7 @@ Key session rules:
 
 ## Agent skill and `retest guide`
 
-`retest init` installs Retest's coding-agent skill into both `.agents/skills/retest/` (Codex, Cursor) and `.claude/skills/retest/` (Claude Code), and updates it on re-run when the installed Retest version changes.
+`retest init` installs Retest's coding-agent skill into both `.agents/skills/retest/` (Codex, Grok Build, Antigravity CLI) and `.claude/skills/retest/` (Claude Code), and updates it on re-run when the installed Retest version changes.
 
 Print the skill or any documentation page from the terminal with `retest guide`:
 
@@ -82,12 +82,41 @@ Pass three things in the MCP client's environment so secrets resolve and MCP sha
 2. `PATH`.
 3. The temporary directory (`TMPDIR`, plus `TEMP` and `TMP` on Windows).
 
+### Set it up with `retest init`
+
+`retest init` adds the `retest` server to the file each coding agent reads in the project:
+
+| Agent | File |
+| --- | --- |
+| Claude Code | `.mcp.json` |
+| Codex | `.codex/config.toml` |
+| Grok Build, formerly Cursor | `.cursor/mcp.json` |
+| Antigravity CLI, which replaced Gemini CLI | `.agents/mcp_config.json` |
+
+At a terminal, `init` asks which agents to set up. It ticks each agent whose command (`claude`, `codex`, `grok` or `agy`) is on `PATH`, or whose file is in the project. Press Enter to take them, type names with commas, or answer `none`:
+
+```text
+  Set up the Retest MCP server for which coding agents?
+    [x] claude       Claude Code
+    [x] codex        Codex
+    [ ] grok-build   Grok Build
+    [ ] antigravity  Antigravity CLI
+  Names with commas, or none (claude, codex) ›
+```
+
+`--mcp claude,codex` and `--no-mcp` answer without the question, and `--yes` takes the ticked agents. Run by a coding agent, `init` sets up that agent alone.
+
+The entry runs `npx retest mcp`, or the form of the project's package manager, such as `pnpm exec retest mcp`. It names `PATH`, the temporary folder and each variable of the config's `env()` secrets, never a value. The entries for Codex and Antigravity CLI raise the tool timeout to 600 seconds, and a timeout you set stays. Antigravity CLI gives the server its own environment, so its entry names no variable.
+
+Other servers and settings in the file stay, and an entry that is already right leaves the file as it is. When `init` cannot change a file safely, it leaves the file as is and prints the lines to set by hand. Codex reads `.codex/config.toml` only in a project you trust. Claude Code asks once before it starts a server from `.mcp.json`.
+
 ### Claude Code (`.mcp.json`)
 
 ```json
 {
   "mcpServers": {
     "retest": {
+      "type": "stdio",
       "command": "npx",
       "args": ["retest", "mcp"],
       "env": {
@@ -100,20 +129,54 @@ Pass three things in the MCP client's environment so secrets resolve and MCP sha
 }
 ```
 
-Ensure every `${VAR}` referenced in `.mcp.json` is set in the shell that starts Claude Code.
+Set every `${VAR}` of `.mcp.json` in the shell that starts Claude Code. Claude Code warns about one that is not set.
 
-### Codex (`~/.codex/config.toml`)
+### Codex (`.codex/config.toml`)
 
 ```toml
 [mcp_servers.retest]
 command = "npx"
 args = ["retest", "mcp"]
-cwd = "/absolute/path/to/your/project"
 env_vars = ["APP_PASSWORD", "PATH", "TMPDIR"]
 tool_timeout_sec = 600
 ```
 
-Raise the tool timeout (for example `tool_timeout_sec = 600`) so full test runs do not hit a 60-second client timeout. Pass `"--config", "/absolute/path/to/retest.config.ts"` in `args` when starting outside the project folder. When MCP input closes, `retest mcp` closes every session it opened and exits.
+Codex ends a tool call after 60 seconds unless `tool_timeout_sec` says otherwise, and a full run can take minutes.
+
+### Grok Build (`.cursor/mcp.json`)
+
+```json
+{
+  "mcpServers": {
+    "retest": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["retest", "mcp"],
+      "env": {
+        "APP_PASSWORD": "${env:APP_PASSWORD}",
+        "PATH": "${env:PATH}",
+        "TMPDIR": "${env:TMPDIR}"
+      }
+    }
+  }
+}
+```
+
+### Antigravity CLI (`.agents/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "retest": {
+      "command": "npx",
+      "args": ["retest", "mcp"],
+      "timeoutSeconds": 600
+    }
+  }
+}
+```
+
+Pass `"--config", "/absolute/path/to/retest.config.ts"` in `args` when the agent starts outside the project folder. When MCP input closes, `retest mcp` closes every session it opened and exits.
 
 ## Programmatic agent sessions
 

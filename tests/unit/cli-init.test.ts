@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import { runInstall } from '../../src/cli/init/package-install.ts'
+import { programFileName } from '../../src/media/host.ts'
 import { detectPackageManager, installCommand } from '../../src/cli/init/package-manager.ts'
 import { missingPackages } from '../../src/cli/init/project-files.ts'
 import { readSkill, skillDestinations } from '../../src/cli/init/skill.ts'
@@ -49,6 +50,13 @@ async function init(project: string, args: string[], options: InitOptions = {}) 
 
 // Every file the skill puts in a project, in both places it goes.
 const skillPaths = skillDestinations.flatMap((destination) => readSkill().map((file) => `${destination}/${file.path}`))
+
+// The MCP question when no agent is found, so none is ticked.
+const mcpQuestion =
+  '  Set up the Retest MCP server for which coding agents?\n    [ ] claude       Claude Code\n    [ ] codex        Codex\n    [ ] grok-build   Grok Build\n    [ ] antigravity  Antigravity CLI\n  Names with commas, or none (none) › '
+
+// The file each agent reads MCP servers from, in the order init names them.
+const mcpFiles = ['.mcp.json', '.codex/config.toml', '.cursor/mcp.json', '.agents/mcp_config.json']
 
 function read(project: string, path: string): string {
   return readFileSync(join(project, path), 'utf8')
@@ -404,7 +412,7 @@ describe('init without questions', () => {
 describe('init at a terminal', () => {
   test('asks each question without a flag, explains an answer that does not fit, and asks again', async () => {
     const project = temporaryFolder()
-    const prompt = answering(['', 'npm run dev', 'edgy', 'edge', ''])
+    const prompt = answering(['', 'npm run dev', 'edgy', 'edge', '', ''])
     const { code, stdout, installs } = await init(project, [], { prompt, isTTY: true })
     assert.equal(code, 0)
     assert.deepEqual(prompt.questions, [
@@ -412,6 +420,7 @@ describe('init at a terminal', () => {
       '  How do you start the app? (none) › ',
       '  Which browser: chromium, chrome, edge, firefox or webkit? (chrome) › ',
       '  Answer chromium, chrome, edge, firefox or webkit. Did you mean edge?\n  Which browser: chromium, chrome, edge, firefox or webkit? (chrome) › ',
+      mcpQuestion,
       '  Install retest, typescript and @types/node with npm install? (yes) › ',
     ])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }], 'enter takes yes')
@@ -423,7 +432,7 @@ describe('init at a terminal', () => {
     const project = temporaryFolder()
     writeFileSync(join(project, 'package.json'), '{ "type": "module", "scripts": { "dev": "vite" } }')
     const prompt = answering(['bad address', 'http://localhost:5173', 'none', ''])
-    await init(project, ['--browser', 'chrome'], { prompt, isTTY: true })
+    await init(project, ['--browser', 'chrome', '--no-mcp'], { prompt, isTTY: true })
     assert.deepEqual(prompt.questions.slice(0, 3), [
       '  What should the tests open? (http://localhost:3000) › ',
       '  Write a full http or https address, such as http://localhost:3000.\n  What should the tests open? (http://localhost:3000) › ',
@@ -513,7 +522,7 @@ describe('init beside existing files', () => {
     const project = temporaryFolder()
     writeFileSync(join(project, 'retest.config.ts'), '// mine\n')
     const prompt = answering([])
-    const { code, stdout } = await init(project, ['--app', 'http://localhost:4000', '--browser', 'edge', '--no-install'], { prompt, isTTY: true })
+    const { code, stdout } = await init(project, ['--app', 'http://localhost:4000', '--browser', 'edge', '--no-install', '--no-mcp'], { prompt, isTTY: true })
     assert.equal(code, 0)
     assert.deepEqual(prompt.questions, [])
     assert.equal(read(project, 'retest.config.ts'), '// mine\n')
@@ -589,10 +598,218 @@ describe('init and the skill for coding agents', () => {
   test('its help names both places the skill goes, and --no-skill', async () => {
     const fake = fakeCli({ cwd: temporaryFolder() })
     assert.equal(await fake.cli(['help', 'init']), 0)
-    assert.match(fake.stdout.text, /It writes the skill that teaches coding agents Retest to \.agents\/skills\/retest, which Codex and Cursor read,\nand to \.claude\/skills\/retest, which Claude Code reads\. A skill already there is brought up to date\./)
+    assert.match(fake.stdout.text, /It writes the skill that teaches coding agents Retest to \.agents\/skills\/retest, which Codex, Grok Build and\nAntigravity CLI read, and to \.claude\/skills\/retest, which Claude Code reads\. A skill already there is brought up to date\./)
     assert.match(fake.stdout.text, /\n {2}--no-skill {16}Leave out the skill that teaches coding agents Retest\n/)
   })
 })
+
+describe('init and the MCP server', () => {
+  const written = (project: string): string[] => mcpFiles.filter((file) => existsSync(join(project, file)))
+
+  test('at a terminal it asks once, ticking the agents on PATH or in the project; enter takes them, and names pick others', async () => {
+    const bin = temporaryFolder()
+    writeFileSync(join(bin, programFileName('claude')), '')
+    const env = { PATH: bin }
+    const flags = ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome', '--no-install']
+    const project = temporaryFolder()
+    mkdirSync(join(project, '.cursor'))
+    writeFileSync(join(project, '.cursor/mcp.json'), '{ "mcpServers": { "docs": { "url": "https://example.com/mcp" } } }\n')
+    const prompt = answering(['claud', ''])
+    assert.equal((await init(project, flags, { prompt, isTTY: true, env })).code, 0)
+    const question =
+      '  Set up the Retest MCP server for which coding agents?\n    [x] claude       Claude Code\n    [ ] codex        Codex\n    [x] grok-build   Grok Build\n    [ ] antigravity  Antigravity CLI\n  Names with commas, or none (claude, grok-build) › '
+    assert.deepEqual(prompt.questions, [question, `  Name claude, codex, grok-build or antigravity, with commas between, or answer none. Did you mean claude?\n${question}`])
+    assert.deepEqual(written(project), ['.mcp.json', '.cursor/mcp.json'])
+    assert.deepEqual(serverNames(project, '.cursor/mcp.json'), ['docs', 'retest'])
+    const picked = temporaryFolder()
+    await init(picked, flags, { prompt: answering(['codex antigravity']), isTTY: true, env })
+    assert.deepEqual(written(picked), ['.codex/config.toml', '.agents/mcp_config.json'])
+  })
+
+  test('run by a coding agent it asks nothing and sets up that agent only; --mcp names others, and --no-mcp none', async () => {
+    const prompt = answering([])
+    const codex = temporaryFolder()
+    assert.equal((await init(codex, ['--yes', '--no-install'], { prompt, isTTY: true, env: { CODEX_THREAD_ID: 'thread-7f3a' } })).code, 0)
+    assert.deepEqual(written(codex), ['.codex/config.toml'])
+    const named = temporaryFolder()
+    await init(named, ['--yes', '--no-install', '--mcp', 'antigravity,claude'], { prompt, isTTY: true, env: { CLAUDECODE: '1' } })
+    assert.deepEqual(written(named), ['.mcp.json', '.agents/mcp_config.json'])
+    const none = temporaryFolder()
+    await init(none, ['--yes', '--no-install', '--no-mcp'], { prompt, isTTY: true, env: { CLAUDECODE: '1' } })
+    assert.deepEqual(written(none), [])
+    assert.deepEqual(prompt.questions, [])
+    const both = await init(temporaryFolder(), ['--yes', '--mcp', 'claude', '--no-mcp'])
+    assert.equal(both.code, 2)
+    assert.match(both.stderr, /--mcp and --no-mcp answer the same question\. Give one of them\./)
+    const typo = await init(temporaryFolder(), ['--yes', '--mcp', 'claude,grokbuild'])
+    assert.equal(typo.code, 2)
+    assert.match(typo.stderr, /--mcp takes claude, codex, grok-build or antigravity, with commas between, received "claude,grokbuild"\. Did you mean grok-build\?/)
+  })
+
+  test("writes each agent's entry with the package manager and the config's secrets, keeps the other servers, and leaves a right entry as it is", { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    writeFileSync(join(project, 'retest.config.ts'), '// existing\n')
+    writeFileSync(join(project, 'package.json'), '{ "type": "module", "packageManager": "pnpm@10.4.0", "devDependencies": { "retest": "*", "typescript": "*", "@types/node": "*" } }\n')
+    for (const folder of ['.codex', '.cursor', '.agents']) mkdirSync(join(project, folder))
+    writeFileSync(join(project, '.mcp.json'), '{\n    "mcpServers": {\n        "github": { "command": "gh-mcp", "env": { "TOKEN": "${GH_TOKEN}" } }\n    },\n    "extra": true\n}\n')
+    writeFileSync(join(project, '.codex/config.toml'), 'model = "gpt-5.5"  # mine\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n\n[profiles.fast]\nmodel_reasoning_effort = "low"')
+    writeFileSync(join(project, '.cursor/mcp.json'), '{ "mcpServers": { "docs": { "url": "https://example.com/mcp" }, "retest": { "command": "npx", "args": ["retest", "mcp"], "env": { "MY_FLAG": "1" }, "timeout": 900 } } }')
+    writeFileSync(join(project, '.agents/mcp_config.json'), '{\n  "mcpServers": {\n    "sqlite": { "command": "node", "args": ["db.js"], "timeoutSeconds": 600 }\n  }\n}\n')
+    const config = loadedConfig(project, { apps: { web: chrome({ baseUrl: 'http://localhost:3000' }) }, secrets: { password: env('APP_PASSWORD') } })
+    const all = ['--no-install', '--mcp', 'claude,codex,grok-build,antigravity']
+    const { code, stdout } = await init(project, all, { config })
+    assert.equal(code, 0)
+    assert.ok(
+      stdout.includes(
+        [
+          '  updated     .mcp.json                 retest server for Claude Code',
+          '  updated     .codex/config.toml        retest server for Codex, once you trust the project',
+          '  updated     .cursor/mcp.json          retest server for Grok Build',
+          '  updated     .agents/mcp_config.json   retest server for Antigravity CLI',
+        ].join('\n'),
+      ),
+      stdout,
+    )
+    const launch = ['"command": "pnpm",', '"args": [', '  "exec",', '  "retest",', '  "mcp"', '],']
+    const indent = (spaces: number, lines: readonly string[]): string[] => lines.map((line) => `${' '.repeat(spaces)}${line}`)
+    assert.equal(
+      read(project, '.mcp.json'),
+      [
+        '{',
+        '    "mcpServers": {',
+        '        "github": {',
+        '            "command": "gh-mcp",',
+        '            "env": {',
+        '                "TOKEN": "${GH_TOKEN}"',
+        '            }',
+        '        },',
+        '        "retest": {',
+        '            "type": "stdio",',
+        ...indent(12, launch.map((line) => line.replace(/^ {2}/, '    '))),
+        '            "env": {',
+        '                "APP_PASSWORD": "${APP_PASSWORD}",',
+        '                "PATH": "${PATH}",',
+        '                "TMPDIR": "${TMPDIR:-/tmp}"',
+        '            }',
+        '        }',
+        '    },',
+        '    "extra": true',
+        '}',
+        '',
+      ].join('\n'),
+    )
+    assert.equal(
+      read(project, '.codex/config.toml'),
+      'model = "gpt-5.5"  # mine\n\n[mcp_servers.docs]\ncommand = "docs-mcp"\n\n[profiles.fast]\nmodel_reasoning_effort = "low"\n\n[mcp_servers.retest]\ncommand = "pnpm"\nargs = ["exec", "retest", "mcp"]\nenv_vars = ["APP_PASSWORD", "PATH", "TMPDIR"]\ntool_timeout_sec = 600\n',
+    )
+    assert.equal(
+      read(project, '.cursor/mcp.json'),
+      [
+        '{',
+        '  "mcpServers": {',
+        '    "docs": {',
+        '      "url": "https://example.com/mcp"',
+        '    },',
+        '    "retest": {',
+        ...indent(6, launch),
+        '      "env": {',
+        '        "MY_FLAG": "1",',
+        '        "APP_PASSWORD": "${env:APP_PASSWORD}",',
+        '        "PATH": "${env:PATH}",',
+        '        "TMPDIR": "${env:TMPDIR}"',
+        '      },',
+        '      "timeout": 900,',
+        '      "type": "stdio"',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    )
+    assert.equal(
+      read(project, '.agents/mcp_config.json'),
+      [
+        '{',
+        '  "mcpServers": {',
+        '    "sqlite": {',
+        '      "command": "node",',
+        '      "args": [',
+        '        "db.js"',
+        '      ],',
+        '      "timeoutSeconds": 600',
+        '    },',
+        '    "retest": {',
+        ...indent(6, launch),
+        '      "timeoutSeconds": 600',
+        '    }',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    )
+    const before = snapshot(project)
+    const again = await init(project, all, { config })
+    assert.deepEqual(snapshot(project), before)
+    assert.equal(again.stdout.match(/ {2}left as is {2}\S+ +retest server for /g)?.length, 4, again.stdout)
+    const mine = '{ "mcpServers": { "retest": { "command": "pnpm", "args": ["exec", "retest", "mcp"], "timeoutSeconds": 1200 } } }\n'
+    writeFileSync(join(project, '.agents/mcp_config.json'), mine)
+    await init(project, ['--no-install', '--mcp', 'antigravity'], { config })
+    assert.equal(read(project, '.agents/mcp_config.json'), mine)
+  })
+
+  test('a file it cannot change safely is left as is, and the lines to set by hand are printed', { skip: unixOnly('on Windows the entries pass TEMP and TMP') }, async () => {
+    const project = temporaryFolder()
+    mkdirSync(join(project, '.codex'))
+    writeFileSync(join(project, '.codex/config.toml'), '[mcp_servers.retest]\ncommand = "node"\n')
+    writeFileSync(join(project, '.mcp.json'), '// not JSON\n')
+    const { code, stdout } = await init(project, ['--yes', '--no-install', '--mcp', 'claude,codex'])
+    assert.equal(code, 0)
+    assert.equal(read(project, '.codex/config.toml'), '[mcp_servers.retest]\ncommand = "node"\n')
+    assert.equal(read(project, '.mcp.json'), '// not JSON\n')
+    assert.ok(
+      stdout.includes(
+        [
+          '  left as is  .mcp.json            set the retest server by hand, below',
+          '  left as is  .codex/config.toml   set the retest server by hand, below',
+          '',
+          '  .mcp.json is not a JSON object of mcpServers, so init left it as is. Add the retest server yourself:',
+          '    {',
+          '      "mcpServers": {',
+          '        "retest": {',
+          '          "type": "stdio",',
+          '          "command": "npx",',
+          '          "args": [',
+          '            "retest",',
+          '            "mcp"',
+          '          ],',
+          '          "env": {',
+          '            "PATH": "${PATH}",',
+          '            "TMPDIR": "${TMPDIR:-/tmp}"',
+          '          }',
+          '        }',
+          '      }',
+          '    }',
+          '',
+          '  .codex/config.toml sets the retest server in a way init does not change. Set its table to these lines:',
+          '    [mcp_servers.retest]',
+          '    command = "npx"',
+          '    args = ["retest", "mcp"]',
+          '    env_vars = ["PATH", "TMPDIR"]',
+          '    tool_timeout_sec = 600',
+          '',
+          '  Next',
+        ].join('\n'),
+      ),
+      stdout,
+    )
+  })
+})
+
+function serverNames(project: string, path: string): string[] {
+  const data: unknown = JSON.parse(read(project, path))
+  assert.ok(isPlainObject(data) && isPlainObject(data['mcpServers']), read(project, path))
+  return Object.keys(data['mcpServers'])
+}
 
 /** package.json's fields in the order they are written, and its dev dependencies in theirs. */
 function packageOrder(project: string): { fields: string[]; devDependencies: [string, unknown][] } {
@@ -688,7 +905,7 @@ describe('the install question', () => {
     assert.deepEqual((await init(quiet, ['--app', 'http://localhost:3000', '--install'])).installs, [{ command: 'npm install', cwd: quiet }])
     const terminal = temporaryFolder()
     const prompt = answering([])
-    const { installs } = await init(terminal, ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome', '--install'], { prompt, isTTY: true })
+    const { installs } = await init(terminal, ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome', '--install', '--no-mcp'], { prompt, isTTY: true })
     assert.deepEqual(prompt.questions, [])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: terminal }])
   })
@@ -733,7 +950,7 @@ describe('the install question', () => {
   test('at a terminal, no declines it, and an answer that does not fit is asked again', async () => {
     const project = temporaryFolder()
     const prompt = answering(['', 'none', '', 'maybe', 'No'])
-    const { code, stdout, installs } = await init(project, [], { prompt, isTTY: true })
+    const { code, stdout, installs } = await init(project, ['--no-mcp'], { prompt, isTTY: true })
     assert.equal(code, 0)
     assert.deepEqual(prompt.questions.slice(3), [installQuestion, `  Answer yes or no.\n${installQuestion}`])
     assert.deepEqual(installs, [])
@@ -742,7 +959,7 @@ describe('the install question', () => {
 
   test('an install question left unanswered writes nothing', async () => {
     const project = temporaryFolder()
-    const { code, stderr, installs } = await init(project, [], { prompt: answering(['', 'none', '']), isTTY: true })
+    const { code, stderr, installs } = await init(project, ['--no-mcp'], { prompt: answering(['', 'none', '']), isTTY: true })
     assert.equal(code, 2)
     assert.equal(stderr, 'A question had no answer, so nothing was written.\n')
     assert.deepEqual(installs, [])
@@ -754,7 +971,7 @@ describe('the install question', () => {
     writeFileSync(join(project, 'retest.config.ts'), '// mine\n')
     writeFileSync(join(project, 'package.json'), '{ "type": "module", "devDependencies": { "typescript": "6.0.3" } }')
     const prompt = answering(['yes'])
-    const { code, installs } = await init(project, [], { prompt, isTTY: true })
+    const { code, installs } = await init(project, ['--no-mcp'], { prompt, isTTY: true })
     assert.equal(code, 0)
     assert.deepEqual(prompt.questions, ['  Install retest and @types/node with npm install? (yes) › '])
     assert.deepEqual(installs, [{ command: 'npm install', cwd: project }])
@@ -764,7 +981,7 @@ describe('the install question', () => {
     const terminal = temporaryFolder()
     writeFileSync(join(terminal, 'package.json'), allPackages)
     const prompt = answering([])
-    const asked = await init(terminal, ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome'], { prompt, isTTY: true })
+    const asked = await init(terminal, ['--app', 'http://localhost:3000', '--start', 'none', '--browser', 'chrome', '--no-mcp'], { prompt, isTTY: true })
     assert.deepEqual([prompt.questions, asked.installs], [[], []])
     assert.doesNotMatch(asked.stdout, /npm install/)
     const yes = temporaryFolder()

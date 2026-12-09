@@ -218,7 +218,7 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 ## Reporters and output
 
 - `--reporter human`: default terminal report for people.
-- `--reporter agent`: compact report ending with the next `inspect` and `--keep` commands. Selected automatically when a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT`) is set; pass `--no-agent` to force human output, or `--agent` to force agent output.
+- `--reporter agent`: compact report ending with the next `inspect` and `--keep` commands. Selected automatically when a coding agent environment variable (`CLAUDECODE`, `CODEX_THREAD_ID`, `CODEX_SANDBOX`, `CURSOR_AGENT`, `ANTIGRAVITY_AGENT`, `GEMINI_CLI`, `AGENT`, `AI_AGENT`) is set; pass `--no-agent` to force human output, or `--agent` to force agent output.
 - `--reporter jsonl`: streams only versioned JSONL event lines to stdout.
 - `--reporter html`: prints the human report and writes `<run>/report.html`.
 - `--reporter junit`: prints the human report and writes `<run>/junit.xml`. See [CI and containers](ci.md#reports-and-github-actions) for JUnit and GitHub Actions output.

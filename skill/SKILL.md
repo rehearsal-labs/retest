@@ -55,4 +55,4 @@ Read the topic for the job in hand. Run `retest guide <topic>` to print one in t
 
 Retest names each next step as a call, such as `look s1`. In a terminal, `run`, `verify` and `score` are `retest run`, `retest verify` and `retest score`, and every other call is `retest session <call>`: `look s1` is `retest session look s1`. Put a `try` line in single quotes, or pass `--from <file>`. Where `retest` is not found, write `npx retest` for every call. Over MCP, each call is the tool of the same name: `look s1` is the `look` tool with `session: "s1"`, and `retest verify tests/a.retest.ts` is the `verify` tool with `files: ["tests/a.retest.ts"]`.
 
-An MCP client must pass on the config's secret variables, `PATH`, and `TMPDIR` (`TEMP` and `TMP` on Windows), which picks the session holder. Codex needs `tool_timeout_sec = 600`.
+An MCP client must pass on the config's secret variables, `PATH`, and `TMPDIR` (`TEMP` and `TMP` on Windows), which picks the session holder. Codex needs `tool_timeout_sec = 600`. `retest init --mcp <agent>` writes this entry for `claude`, `codex`, `grok-build` or `antigravity`.

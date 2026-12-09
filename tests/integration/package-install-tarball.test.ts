@@ -398,7 +398,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     const empty = join(root, 'empty')
     await mkdir(empty)
     const [retest, ...before] = installedRetest(tools)
-    const init = await runProgram(retest, [...before, 'init', '--yes', '--no-install'], empty, { ...environmentOutsideJob(), NO_COLOR: '1' })
+    const init = await runProgram(retest, [...before, 'init', '--yes', '--no-install', '--no-mcp'], empty, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(init, 'retest init --yes --no-install')
     assert.deepEqual(
       Object.keys(snapshot(empty)),
@@ -436,7 +436,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     const app = await openApp(t)
     const initialized = await project('initialized', {})
     const [bin, ...before] = installedRetest(initialized)
-    const first = await runProgram(bin, [...before, 'init', '--yes', '--no-install', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
+    const first = await runProgram(bin, [...before, 'init', '--yes', '--no-install', '--no-mcp', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(first, 'retest init --yes --no-install --ci github')
     for (const path of ['retest.config.ts', 'tests/example.retest.ts', 'tests/tsconfig.json', '.github/workflows/retest.yml', '.gitignore']) {
       assert.match(first.stdout, new RegExp(`created +${path.replaceAll('.', '\\.')}`))
@@ -449,7 +449,7 @@ describe('packed package: init, registered consumers, and host-style runs', () =
     assert.match(config, /web: chrome\(\{\n {6}baseUrl: 'http:\/\/localhost:3000',/)
 
     const written = snapshot(initialized)
-    const second = await runProgram(bin, [...before, 'init', '--yes', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
+    const second = await runProgram(bin, [...before, 'init', '--yes', '--no-mcp', '--ci', 'github'], initialized, { ...environmentOutsideJob(), NO_COLOR: '1' })
     assertSucceeded(second, 'a second retest init')
     assert.deepEqual(snapshot(initialized), written)
     assert.doesNotMatch(second.stdout, /created|updated/)
