@@ -67,6 +67,6 @@ Documentation: [get started](docs/start.md), [write tests](docs/write.md), [run 
 
 ## License
 
-[Apache-2.0](LICENSE). Retest runs on your own machine and needs no account. Want agents that explore your app, check each pull request, repeat every failure blind before calling it a bug, and write Retest tests from the flows you save? Request early access at [rehearsal.dev](https://rehearsal.dev).
+[Apache-2.0](LICENSE). Retest runs on your own machine and needs no account. It sends no usage data. Want agents that explore your app, check each pull request, repeat every failure blind before calling it a bug, and write Retest tests from the flows you save? Request early access at [rehearsal.dev](https://rehearsal.dev).
 
 Thanks to Blake Embrey, who published the earlier `retest` package on npm and passed the name on.
