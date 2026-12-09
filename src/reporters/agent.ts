@@ -9,6 +9,7 @@ import { countRawPassed, describeRawAccess, passedWithRawAccess, rawAccessTitle,
 import { countRuleWarned, countWarned, proofNote, warningLines as testWarningLines } from '../protocol/warnings.ts'
 import { describeActionCall, unguardedNote, type ActionEvent } from './actions.ts'
 import { formatInspectCommand, formatKeepCommand } from './commands.ts'
+import { diffShown } from './diff.ts'
 import {
   callLocator,
   callName,
@@ -198,7 +199,13 @@ function failureLines(card: FailureCard): string[] {
   if (message !== undefined) lines.push(...indent(messageLines(message)))
   const waited = `waited ${describeWait(call, milliseconds)}`
   const values = recordedValues(call)
-  lines.push(values === undefined ? `  ${waited}` : `  expected ${quoteRecorded(values.expected)} received ${quoteRecorded(values.actual)} ${waited}`)
+  // An ARIA tree's difference is a line diff, as the card shows it, never cut before its first different line.
+  const diff = values !== undefined && call.type === 'assertion.failed' && call.matcher === 'toMatchAriaSnapshot' ? diffShown(values.expected.text, values.actual.text, 40) : undefined
+  if (diff !== undefined) {
+    const marks = { same: ' ', expected: '-', received: '+' }
+    lines.push('  - expected + received', ...(diff.before > 0 ? [`  … ${diff.before} lines before`] : []), ...diff.lines.map((line) => `  ${marks[line.kind]} ${line.text}`), ...(diff.after > 0 ? [`  … ${diff.after} more lines`] : []))
+  }
+  lines.push(values === undefined || diff !== undefined ? `  ${waited}` : `  expected ${quoteRecorded(values.expected)} received ${quoteRecorded(values.actual)} ${waited}`)
   if (hint !== undefined) lines.push(`  hint ${hint}`)
   if (values !== undefined && call.type === 'assertion.failed' && call.comparison !== undefined) lines.push(`  compared ${call.comparison}`)
   return lines

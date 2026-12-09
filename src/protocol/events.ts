@@ -691,9 +691,10 @@ export type EventBody =
         /** An AI check the parent ran, from the test's `test.evaluate` or the host's checks, once it ended. Always the parent's. */
         | (StepScope & { type: 'evaluation.finished'; evaluation: EvaluationRecord })
         /**
-         * A screenshot's baseline a run with `--update-screenshots` wrote, from the picture an assertion settled on. Always
-         * the parent's. `path` is the baseline's, POSIX and relative to the project's root; `replaced` says a baseline was
-         * there before. `observationId` names the look whose picture it is, and `session` the app whose page it shows.
+         * A screenshot's baseline a run with `--update-screenshots` wrote, from the picture an assertion settled on, or an
+         * ARIA baseline a run with `--update-snapshots` wrote, from the tree, which has no size. Always the parent's. `path`
+         * is the baseline's, POSIX and relative to the project's root; `replaced` says a baseline was there before.
+         * `observationId` names the look whose picture or tree it is, and `session` the app whose page it shows.
          */
         | (StepScope & {
             type: 'baseline.written'
@@ -701,8 +702,8 @@ export type EventBody =
             observationId: string
             name: string
             path: string
-            width: number
-            height: number
+            width?: number
+            height?: number
             scale?: number
             replaced: boolean
             location?: SourceLocation
@@ -1286,8 +1287,8 @@ export const retestEventSchema: Schema<RetestEvent> = s.discriminatedUnion('type
     observationId: s.string(),
     name: s.string(),
     path: s.string(),
-    width: s.number({ integer: true, min: 1 }),
-    height: s.number({ integer: true, min: 1 }),
+    width: s.optional(s.number({ integer: true, min: 1 })),
+    height: s.optional(s.number({ integer: true, min: 1 })),
     scale: s.optional(s.number({ min: 0 })),
     replaced: s.boolean(),
     location: s.optional(sourceLocationSchema),

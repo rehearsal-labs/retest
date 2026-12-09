@@ -1,10 +1,10 @@
-import { truncateText, type Failure, type FailureDetail, type SourceLocation, type TruncatedText } from '../protocol/failures.ts'
+import type { Failure, FailureDetail, SourceLocation, TruncatedText } from '../protocol/failures.ts'
 import { formatLocation } from '../protocol/location.ts'
 import { describeLocator } from '../protocol/locator.ts'
 import { ruleInMessage } from '../protocol/rules.ts'
 import { readCodeFrame } from './code-frame.ts'
 import { formatInspectCommand } from './commands.ts'
-import { diffLines } from './diff.ts'
+import { diffShown } from './diff.ts'
 import {
   callLocator,
   callName,
@@ -25,7 +25,6 @@ import {
   formatDuration,
   messageLines,
   quoteRecorded,
-  shownValueLength,
   statusLabel,
 } from './format.ts'
 import {
@@ -151,26 +150,22 @@ function valueLines(values: RecordedValues, style: Style): string[] {
   if (!expected.text.includes('\n') && !actual.text.includes('\n')) {
     return [field(style.green('- Expected'), quoteRecorded(expected)), field(style.red('+ Received'), quoteRecorded(actual))]
   }
-  const diff = diffLines(shown(expected), shown(actual))
+  const diff = diffShown(expected.text, actual.text, maxDiffLines)
   const lines = [field(style.green('- Expected'), ''), field(style.red('+ Received'), ''), '']
-  for (const line of diff.slice(0, maxDiffLines)) {
+  if (diff.before > 0) lines.push(style.dim(`${indent}… ${diff.before} lines before`))
+  for (const line of diff.lines) {
     if (line.kind === 'same') lines.push(`${indent}  ${line.text}`)
     else if (line.kind === 'expected') lines.push(style.green(`${indent}- ${line.text}`))
     else lines.push(style.red(`${indent}+ ${line.text}`))
   }
-  if (diff.length > maxDiffLines) lines.push(style.dim(`${indent}… ${diff.length - maxDiffLines} more lines`))
+  if (diff.after > 0) lines.push(style.dim(`${indent}… ${diff.after} more lines`))
   lines.push(...cutNote('Expected', expected, style), ...cutNote('Received', actual, style))
   return lines
 }
 
-function shown(value: TruncatedText): string {
-  return truncateText(value.text, shownValueLength).text
-}
-
 function cutNote(label: string, value: TruncatedText, style: Style): string[] {
-  const shownLength = shown(value).length
-  if (shownLength === value.length) return []
-  return [style.dim(`${indent}${label} shows ${shownLength} of ${value.length} characters.`)]
+  if (!value.truncated) return []
+  return [style.dim(`${indent}${label} shows ${value.text.length} of ${value.length} characters.`)]
 }
 
 function frame(rootDir: string, location: SourceLocation, style: Style, redact: ((text: string) => string) | undefined): string[] {

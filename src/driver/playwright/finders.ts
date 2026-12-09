@@ -25,7 +25,7 @@ import { visiblePart } from './finders-engine.ts'
 import { selectorPattern } from './selector-patterns.ts'
 import { movedRefusal, pinnedKey } from './finders-identity.ts'
 import { enterFrames, firstEmptyStep, frameNavigationsOf, lookOnce, pageOfAnswer, unreadableSelector } from './finders-look.ts'
-import { withBox } from './finders-reads.ts'
+import { withAria, withBox } from './finders-reads.ts'
 import { inViewRatio } from './finders-viewport.ts'
 import { testIdSelector } from './test-id-selector.ts'
 import { buildStepList, buildSteps, locate } from './locators.ts'
@@ -434,8 +434,9 @@ export async function observe(session: PageSession, command: Extract<BrowserComm
   const read = await readLook(session, located, command.locator, call, command.facts, command.near)
   if (!read.ok) return read
   const { page, changes } = read.look
-  // An element's box is measured by Playwright itself, right after the look that found it (finders-reads.ts).
-  const observation = command.facts?.box === true ? await withBox(read.look.observation, located.locator, call) : read.look.observation
+  // An element's box and its ARIA tree are read by Playwright itself, right after the look that found it (finders-reads.ts).
+  const boxed = command.facts?.box === true ? await withBox(read.look.observation, located.locator, call) : read.look.observation
+  const observation = command.facts?.aria === true ? await withAria(boxed, located.locator, call) : boxed
   return { ok: true, kind: 'observe', observation, page, ...(changes === undefined ? {} : { changes }), ...(waitedMs > 0 ? { waitedMs } : {}) }
 }
 

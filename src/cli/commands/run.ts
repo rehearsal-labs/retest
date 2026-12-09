@@ -81,6 +81,7 @@ const options = {
   playwright: flag('Run Playwright test files: @playwright/test resolves to Retest,\nas far as its compatibility goes. With no files, every .spec file under this folder'),
   'allow-only': flag('Run the tests marked only even when CI is set, which otherwise refuses them'),
   'update-screenshots': flag('Write every screenshot baseline the run compares against\nfrom the picture it took, and pass those checks'),
+  'update-snapshots': flag('Write every ARIA baseline the run compares against\nfrom the tree it read, and pass those checks'),
   strict: flag('Fail the run on a rule\'s warning, even when the config says strict: false.\nA run is strict by default'),
   'no-strict': flag('Let a test with a rule\'s warning pass the run with exit 0'),
   headed: flag('Show every browser window'),
@@ -182,6 +183,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
   const forbidOnly = isContinuousIntegration(dependencies.env) && !parsed.flag('allow-only') ? onlyInContinuousIntegration : undefined
   if (parsed.flag('watch') && parsed.value('output') !== undefined) throw new UsageError('--watch runs more than once, so it cannot go with --output.')
   if (parsed.flag('watch') && parsed.flag('update-screenshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-screenshots.')
+  if (parsed.flag('watch') && parsed.flag('update-snapshots')) throw new UsageError('--watch runs more than once, so it cannot go with --update-snapshots.')
   const recording = recordingOverride(parsed.value('record'), config?.recording)
   const runFolder = parsed.value('output') ?? defaultRunFolder(new Date())
   const outputDir = resolve(cwd, runFolder)
@@ -203,6 +205,7 @@ async function planRun(parsed: Parsed, dependencies: CliDependencies): Promise<R
     ...(playwright ? { playwright: true as const } : {}),
     ...(forbidOnly === undefined ? {} : { forbidOnly }),
     ...(parsed.flag('update-screenshots') ? { updateScreenshots: true as const } : {}),
+    ...(parsed.flag('update-snapshots') ? { updateSnapshots: true as const } : {}),
     ...strictOption(parsed),
     ...(retries === undefined ? {} : { retries }),
     ...(recording === undefined ? {} : { recording }),

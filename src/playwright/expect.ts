@@ -45,6 +45,8 @@ export interface PlaywrightMatchers {
   [misaligned](edge: AlignEdge, options?: PlaywrightMatcherOptions & { with?: unknown }): Promise<void>
   toHaveURL(url: string | RegExp | UrlPatternObject, options?: PlaywrightMatcherOptions & { ignoreCase?: boolean }): Promise<void>
   toHaveTitle(title: string | RegExp, options?: PlaywrightMatcherOptions): Promise<void>
+  /** Retest's: the tree, or a baseline's name, first. The whole tree must match. */
+  toMatchAriaSnapshot(snapshot: string, options?: PlaywrightMatcherOptions): Promise<void>
   toBe(expected: unknown): void
   toEqual(expected: unknown): void
   toStrictEqual(expected: unknown): void

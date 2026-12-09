@@ -78,13 +78,14 @@ Arguments may name files or folders. A folder stands for every test file in it a
 - `--playwright`: run Playwright `.spec.*` files via `@rehearsal-labs/retest/playwright`.
 - `--allow-only`: permit `test.only` when `CI` is set.
 - `--update-screenshots`: update baselines for `toHaveScreenshot()`.
+- `--update-snapshots`: write baselines for `toMatchAriaSnapshot()` from the tree each check reads.
 - `--strict`: fail the run on a rule warning (exit 2, labelled `Warning in a strict run`, class `no_assertions`) even when `retest.config.ts` sets `strict: false`. Every run is strict by default. Cannot go with `--no-strict`.
 - `--no-strict`: let a test with a rule warning pass the run with exit 0. Warnings are still printed. Has no effect on `{ raw: true }` tests, which run in strict runs too.
 - `--headed`: show browser windows. Chrome and Chromium work on Linux under `xvfb-run`. Without a display, the launch error does not name the missing display. Firefox and WebKit headed runs are not yet checked.
 - `--agent` / `--no-agent`: force agent or human terminal report.
 - `--keep`: run one test (`file:line`) in the session holder and keep its failing screen open; allowed only with `--config`, `--target`, `--strict` and `--no-strict`.
 - `--record <off|on|on-failure>`: set video recording for one run. Replaces config `record` and `keep`, keeps `apps`, `fps`, `size` and `required`. Cannot go with `--keep`; `--record off` exits 2 when `recording.required: true`.
-- `--watch`: run the chosen tests, then watch the project folder and rerun on file changes. Cannot go with `--output`, `--update-screenshots` or `--keep`.
+- `--watch`: run the chosen tests, then watch the project folder and rerun on file changes. Cannot go with `--output`, `--update-screenshots`, `--update-snapshots` or `--keep`.
 
 ## `retest inspect`, `report`, `guide`, `session`, `mcp` options
 

@@ -223,6 +223,7 @@ Individual calls take `{ timeout }` inside the test's remaining time. `page.setD
 - `--reporter junit`: prints the human report and writes `<run>/junit.xml`. See [CI and containers](ci.md#reports-and-github-actions) for JUnit and GitHub Actions output.
 - `--output <dir>`: write the run folder to `<dir>` (must be empty or new) instead of `.retest/runs/<time>`.
 - `--update-screenshots`: rewrite baselines for every `toHaveScreenshot()` check in the run.
+- `--update-snapshots`: write baselines for every named `toMatchAriaSnapshot()` check in the run.
 
 The terminal summary, the agent's first line, the GitHub summary and `report.html` count tests and setups apart, adding a `Setups` row when the run has setups. The terminal names each file as `1 test and 1 setup`, and its `Checks` row counts the tests' checks only. `result.json`, `events.jsonl` and `junit.xml` count setups with tests.
 
@@ -280,7 +281,7 @@ Pass `--watch` to run the chosen tests and watch the project folder. On each fil
 npx retest run tests/checkout.retest.ts --grep "saves cart" --watch
 ```
 
-- `--watch` cannot go with `--output`, `--update-screenshots` or `--keep`.
+- `--watch` cannot go with `--output`, `--update-screenshots`, `--update-snapshots` or `--keep`.
 - Watch ignores dot folders, `node_modules`, `__screenshots__` folders and each run's output folder.
 - Watch does not read `retest.config.ts` again after start. Press Ctrl+C and run `retest run --watch` again to pick up config changes.
 - On Linux, a project with very many folders can reach the system's watch limit (`ENOSPC` or `EMFILE`).

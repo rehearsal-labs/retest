@@ -221,11 +221,11 @@ export class Redactor {
     }
   }
 
-  // An attribute, a style property, an id, a class attribute, an element's text and a field's value can hold what was
-  // typed, as any text of the page can.
+  // An attribute, a style property, an id, a class attribute, an element's text, a field's value and an ARIA tree can
+  // hold what was typed, as any text of the page can.
   #redactFacts(facts: ObservedFacts): ObservedFacts {
     const redactOrNone = (text: string | null): string | null => (text === null ? null : this.redact(text))
-    const { attribute, css, id, classes, textContent, innerText, inputValue, texts } = facts
+    const { attribute, css, id, classes, textContent, innerText, inputValue, texts, aria } = facts
     return {
       ...facts,
       ...(attribute === undefined ? {} : { attribute: redactOrNone(attribute) }),
@@ -236,6 +236,7 @@ export class Redactor {
       ...(innerText === undefined ? {} : { innerText: redactOrNone(innerText) }),
       ...(inputValue === undefined ? {} : { inputValue: redactOrNone(inputValue) }),
       ...(texts === undefined ? {} : { texts: texts.map((each) => this.redact(each)) }),
+      ...(aria === undefined ? {} : { aria: this.redact(aria) }),
     }
   }
 

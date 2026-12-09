@@ -17,7 +17,7 @@ import type { FilesAnswer } from '../protocol/files.ts'
 import type { CheckAnswer, ChildMessage, ParentMessage } from '../protocol/messages.ts'
 import type { RawAnswer } from '../protocol/raw-access.ts'
 import type { ReadAnswer } from '../protocol/reads.ts'
-import type { CheckOutcome } from '../assertions/check-loop.ts'
+import type { CheckOutcome, LookCommand } from '../assertions/check-loop.ts'
 import type { SecretRef } from '../protocol/secret.ts'
 import type { Timeouts } from '../protocol/timeouts.ts'
 import type { Variant } from '../protocol/variant.ts'
@@ -28,7 +28,7 @@ import type { PageFields } from './observations.ts'
 import type { LookingPage } from './before-action.ts'
 import type { NavigationStamp, NotedNavigation, PageDocument } from './page-navigations.ts'
 import type { Redactor } from './redactor.ts'
-import type { KeptPicture, ScreenshotAccess } from './screenshot-baselines.ts'
+import type { AriaWritten, KeptPicture, ScreenshotAccess } from './screenshot-baselines.ts'
 import type { BodyChecks } from './must-check.ts'
 import type { InboxCodeFill, InboxRead, InboxReadBudget, LinkResolution } from './inbox.ts'
 import type { PopupRegistry } from './popups.ts'
@@ -1083,8 +1083,11 @@ export class RunningTest {
     if (refusal !== undefined) return this.#answerCheck(id, { ok: false, failure: withLocation(refusal, location) })
     // A check whose look needs a fact this page does not read is refused by name before any look (C-049).
     const unread = lookFactsRefusal(check, locator, (this.#options.pages.get(app) ?? this.#popupPages.get(app))?.capabilities)
-    if (unread !== undefined) {
-      const refused = withLocation(unread, location)
+    // An ARIA snapshot named by its baseline compares with the file read here, whatever the process sent with the name.
+    const baseline = check.matcher === 'toMatchAriaSnapshot' && !('text' in check) ? (this.#options.screenshots?.ariaBaseline(check.name) ?? { failure: failure('unsupported', 'This run keeps no baselines.') }) : undefined
+    const unmade = unread ?? (baseline !== undefined && 'failure' in baseline ? baseline.failure : undefined)
+    if (unmade !== undefined) {
+      const refused = withLocation(unmade, location)
       this.#observed.push(refused)
       return this.#answerCheck(id, { ok: false, failure: refused })
     }
@@ -1099,9 +1102,16 @@ export class RunningTest {
     const deadline = this.#deadline
     const timeoutMs = deadline === undefined ? message.timeoutMs : smallestBudget(message.timeoutMs, deadline.remainingMs)
     const { testId, attemptId } = this.#options
-    const request = { testId, attemptId, stepId: message.stepId, app, check, locator, timeoutMs, location, soft: message.soft === true }
-    void runCheck(request, { look: (command, lookMs) => this.#look(message, command, lookMs), time: hostTime }).then(
-      async (outcome) => {
+    const compared = baseline === undefined || 'failure' in baseline || baseline.text === undefined ? check : { ...check, text: baseline.text }
+    const request = { testId, attemptId, stepId: message.stepId, app, check: compared, locator, timeoutMs, location, soft: message.soft === true }
+    let tree: string | undefined
+    const look = (command: LookCommand, lookMs: number): Promise<CommandResult> => this.#look(message, command, lookMs).then((result) => {
+      if (result.ok && result.kind === 'observe') tree = result.observation.facts?.aria
+      return result
+    })
+    void runCheck(request, { look, time: hostTime }).then(
+      async (checked) => {
+        const outcome = baseline !== undefined && 'path' in baseline && baseline.text === undefined ? this.#writeAria(checked, { app, path: baseline.path, tree, stepId: message.stepId, location }) : checked
         const named = await this.#stepPicture(app)
         const { failure: found, assertion } = outcome
         const looked = found?.class === 'not_found' && assertion.type === 'assertion.failed' && assertion.observationId !== undefined
@@ -1118,6 +1128,20 @@ export class RunningTest {
         this.#answerCheck(id, { ok: false, failure: broken })
       },
     )
+  }
+
+  // A passed check in a run that writes ARIA baselines writes the tree its last look read, and its assertion records that
+  // tree as what it expected. A baseline Retest could not write fails the check.
+  #writeAria(outcome: CheckOutcome, written: Omit<AriaWritten, 'tree' | 'observationId' | 'name'> & { tree: string | undefined }): CheckOutcome {
+    const { assertion } = outcome
+    const { tree, path } = written
+    const name = assertion.check?.matcher === 'toMatchAriaSnapshot' && 'name' in assertion.check ? assertion.check.name : undefined
+    if (assertion.type !== 'assertion.passed' || tree === undefined || name === undefined || assertion.observationId === undefined) return outcome
+    const kept = { ...assertion, check: { matcher: 'toMatchAriaSnapshot' as const, name, text: tree } }
+    const problem = this.#options.screenshots?.writeAria({ ...written, name, tree, path, observationId: assertion.observationId })
+    if (problem === undefined) return { ...outcome, assertion: kept }
+    const failed = withLocation(problem, written.location)
+    return { assertion: { ...kept, type: 'assertion.failed', failure: failed }, failure: failed, soft: false }
   }
 
   // One look of the parent's own check, sent as the test process's looks are, under an id no process sends, and answered

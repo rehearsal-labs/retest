@@ -36,7 +36,7 @@ const scripted = 'it sends an event by script, which is not real input (R7)'
 const htmlHides = "it hands the test the element's HTML, where what was typed into a field can hide"
 const listening = 'Retest hears every dialog, window and file picker itself, and a listener would let one go by unseen (R8)'
 const listenInstead = 'Wait for one event with page.waitForEvent().'
-const ariaInstead = 'Check what a person sees with expect(), such as toHaveText() or toBeVisible().'
+const ariaInstead = 'Compare the tree with expect(locator).toMatchAriaSnapshot(), or check what a person sees with toHaveText() or toBeVisible().'
 const diagnosticsInstead = "The run keeps the page's console, its errors and its requests in its diagnostics: read them with retest inspect."
 const highlight = 'Retest draws nothing on the page it tests'
 const inspector = 'Retest runs no inspector'
@@ -115,7 +115,7 @@ export const leftOutMembers: Readonly<Record<LeftOutOwner, readonly LeftOutMembe
     { name: 'elementHandles', why: 'a handle acts on the element outside the record', instead: 'Act through the locator itself.' },
     { name: 'highlight', why: 'Retest draws nothing on the page it tests' },
     { name: 'screenshot' },
-    { name: 'ariaSnapshot', instead: 'Check what a person sees with expect(), such as toHaveText() or toBeVisible().' },
+    { name: 'ariaSnapshot', instead: ariaInstead },
     { name: 'selectText', why: 'it selects the text by script', instead: 'Press the keys that select all in the field.' },
     { name: 'type', instead: 'Use fill(), or pressSequentially() to type key by key.' },
     { name: 'ariaSnapshotJSON', instead: ariaInstead },
