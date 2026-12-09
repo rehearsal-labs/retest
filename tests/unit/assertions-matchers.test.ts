@@ -125,7 +125,7 @@ describe('locator and value matchers', () => {
         expect(page.getByLabel('Title')).toHaveValue('x'),
       )
       assert.equal(two.failure?.class, 'ambiguous')
-      assert.equal(two.failure?.message, "getByLabel('Title') matched 2 elements, and toHaveValue needs exactly one.")
+      assert.equal(two.failure?.message, 'getByLabel(\'Title\') matched 2 elements, and toHaveValue needs exactly one. Their texts are "a" and "b".')
       const draft = await inProcessRun(file, matching(shown('a'), 'Draft'), { timeouts: { assertion: 60 } }).runPage(({ page }) =>
         expect(page.getByLabel('Title')).toHaveValue('Release checklist'),
       )
@@ -144,7 +144,7 @@ describe('locator and value matchers', () => {
         const { runPage, commands } = inProcessRun(file, matching(hidden('a', 'b')), { timeouts: { assertion: 5000 } })
         const verdict = await runPage(({ page }) => body(page))
         assert.equal(verdict.failure?.class, 'ambiguous', name)
-        assert.equal(verdict.failure?.message, `${locator} matched 2 elements, and ${name} needs exactly one.`, name)
+        assert.equal(verdict.failure?.message, `${locator} matched 2 elements, and ${name} needs exactly one. Their texts are "a" and "b".`, name)
         assert.equal(commands.filter((command) => command.kind === 'observe').length, 1, `${name} looked once`)
       }
     })

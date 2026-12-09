@@ -478,7 +478,7 @@ describe('before-action look and dispatch', () => {
       const page = fakePage([seen(3)])
       assert.deepEqual(await look(page, { kind: 'click', locator: save }), {
         ok: false,
-        failure: { class: 'ambiguous', message: "Could not click getByTestId('save'): it matches 3 elements, and a locator must match exactly one. Retest did not click any of them.", details: { count: 3 } },
+        failure: { class: 'ambiguous', message: 'Could not click getByTestId(\'save\'): it matches 3 elements, and a locator must match exactly one. Their texts are "Save", "Save" and "Save". Retest did not click any of them.', details: { count: 3 } },
       })
       assert.equal(page.sent.length, 1, 'one look, and no more')
     })
@@ -545,7 +545,7 @@ describe('before-action look and dispatch', () => {
       const many = fakePage([seen(1), seen(2)])
       assert.deepEqual(await look(many, { kind: 'dragTo', locator: card, target: column }), {
         ok: false,
-        failure: { class: 'ambiguous', message: "Could not drag getByTestId('card') to getByTestId('column'): getByTestId('column') matches 2 elements, and a locator must match exactly one. Retest did not drag.", details: { element: 'target', count: 2 } },
+        failure: { class: 'ambiguous', message: 'Could not drag getByTestId(\'card\') to getByTestId(\'column\'): getByTestId(\'column\') matches 2 elements, and a locator must match exactly one. Their texts are "Save" and "Save". Retest did not drag.', details: { element: 'target', count: 2 } },
       })
       const none = fakePage((command) => (command.kind === 'observe' && command.locator === card ? seen(0) : seen(1)))
       const missing = await look(none, { kind: 'dragTo', locator: card, target: column }, 100)
@@ -706,7 +706,7 @@ describe('before-action look and dispatch', () => {
       const page = changingPage([seen(1), seen(2)], [stale(2)])
       const result = await sendAction(page, { kind: 'click', locator: save }, 400)
       assert.equal(result.ok ? undefined : result.failure.class, 'ambiguous')
-      assert.equal(result.ok ? undefined : result.failure.message, "Could not click getByTestId('save'): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
+      assert.equal(result.ok ? undefined : result.failure.message, 'Could not click getByTestId(\'save\'): it matches 2 elements, and a locator must match exactly one. Their texts are "Save" and "Save". Retest did not click any of them.')
       assert.equal(page.acted.length, 1)
     })
 

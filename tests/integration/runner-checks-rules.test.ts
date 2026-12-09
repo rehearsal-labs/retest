@@ -159,7 +159,7 @@ test(${JSON.stringify(names.partial)}, async ({ page }) => {
       const refused = failureOf(run, names.several)
       assert.equal(refused.class, 'ambiguous')
       assert.equal(refused.details['count'], 2)
-      assert.equal(refused.message, "Could not click getByRole('button', { name: 'Save' }): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
+      assert.equal(refused.message, 'Could not click getByRole(\'button\', { name: \'Save\' }): it matches 2 elements, and a locator must match exactly one. Their texts are "Save" and "Save". Retest did not click any of them.')
       assert.equal(site.posts('/clicked'), 0, 'no click reached the page')
     })
 
@@ -320,7 +320,7 @@ for (const button of document.querySelectorAll('button')) button.addEventListene
 
     const refused = commandFailure(await click(opened, 'twin', 2000))
     assert.equal(refused.class, 'ambiguous')
-    assert.equal(refused.message, "Could not click getByTestId('twin'): it matches 2 elements, and a locator must match exactly one. Retest did not click any of them.")
+    assert.equal(refused.message, 'Could not click getByTestId(\'twin\'): it matches 2 elements, and a locator must match exactly one. Their texts are "Twin" and "Twin". Retest did not click any of them.')
     assert.equal((await observe(opened, 'heard')).text, '', 'the page heard no click')
   })
 
@@ -2204,7 +2204,7 @@ describe('lookup scenario', () => {
     assert.deepEqual(outcome(run, 'a scoped click that matches several elements is ambiguous'), [
       'failed',
       'ambiguous',
-      "Could not click getByTestId('inbox').getByRole('button', { name: 'Delete' }): it matches 3 elements, and a locator must match exactly one. Retest did not click any of them.",
+      'Could not click getByTestId(\'inbox\').getByRole(\'button\', { name: \'Delete\' }): it matches 3 elements, and a locator must match exactly one. Their texts are "Delete", "Delete" and "Delete". Retest did not click any of them.',
     ])
     assert.deepEqual(outcome(run, 'a click whose outer step matches nothing names that step'), [
       'failed',
