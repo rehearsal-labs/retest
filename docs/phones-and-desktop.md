@@ -116,6 +116,10 @@ export default defineConfig({
 - Refused by name on Electron: `page.goto()`, `page.raw()`, `page.mouse`, `page.clock`, `page.request`, `page.localStorage`, `page.sessionStorage`, `test.setup` saved state, `emulate`, `viewport`, `proxy`, `headless`, Linux targets, packaged apps, and the five reserved `args` switch families (`--user-data-dir`, `--remote-debugging-*`, `--inspect*`, `--remote-allow-origins`, `--disk-cache-dir`).
 - Mocked responses (`page.route`) and locators inside frames on Electron are **not yet checked**.
 
+## Verify and score
+
+`retest verify` and `retest score` run tests on every target. `skip-action` skips a phone's or a Mac app's input step, such as a tap or a swipe. Retest cannot see a phone's or a Mac app's requests, so `network-fail` is `not_applicable` there, and a suite score grades app testability on browser pages and Electron windows only. Checked on an iOS 26.5 simulator through WebDriverAgent; not yet checked on Electron, macOS apps, Android or iOS through `agent-device`. See [Verify tests](verify.md#phones-mac-apps-and-electron).
+
 ## Native recording and diagnostics
 
 WebDriverAgent iOS simulators, macOS apps and Electron's first window record VP9 WebM inside Retest with Playwright's `ffmpeg`.

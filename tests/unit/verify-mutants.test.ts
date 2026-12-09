@@ -82,6 +82,33 @@ test("network-fail takes the body's last write request no route of the test answ
   assert.equal(mutant.facts(keep).acted, true)
 })
 
+test("on a phone, whose page tells no request, network-fail has nothing to break, and skip-action skips a tap or a swipe as a browser's click", () => {
+  const tap: PageCommand = { kind: 'tap', locator: { by: 'testId', value: 'sign-in-button' } }
+  const first = new AttemptMutation()
+  assert.deepEqual(first.follow(new Map([['phone', {}]]), () => true), [])
+  first.skipped({ kind: 'fill', locator: { by: 'testId', value: 'account-field' }, value: 'ada' }, at(4))
+  first.skipped(tap, at(5))
+  // A scroll sends the app no input, so it is no step.
+  first.skipped({ kind: 'scroll', x: 0, y: 200 }, at(6))
+  first.passed(1500, true)
+  const { redact: _redact, ...facts } = first.facts(keep)
+  // No write request, so verify answers network-fail not_applicable.
+  assert.deepEqual(facts, { input: { position: 2, line: 'tests/notes.retest.ts:5', step: "getByTestId('sign-in-button').tap()" }, longestWaitMs: 1500, acted: false })
+
+  const mutant = { name: 'skip-action', position: 2, line: 'tests/notes.retest.ts:5', subject: 'tap', waitMs: 4500 } as const
+  // The check after the skipped tap fails: the mutant acted first, so the failure kills it.
+  const killed = new AttemptMutation(mutant)
+  killed.skipped({ kind: 'fill', locator: { by: 'testId', value: 'account-field' }, value: 'ada' }, at(4))
+  assert.deepEqual(killed.skipped(tap, at(5)), { ok: true, kind: 'tap' })
+  killed.failed(false)
+  assert.deepEqual([killed.facts(keep).acted, killed.facts(keep).failedFirst], [true, undefined])
+  // The check passes all the same: the mutant acted and nothing failed, so it survived.
+  const survived = new AttemptMutation({ ...mutant, position: 1 })
+  assert.deepEqual(survived.skipped({ kind: 'swipe', direction: 'up' }, at(5)), { ok: true, kind: 'swipe' })
+  survived.passed(30, true)
+  assert.deepEqual([survived.facts(keep).acted, survived.facts(keep).failedFirst], [true, undefined])
+})
+
 test('only a failure first seen after the mutant acted, in the body, can be its doing', () => {
   const mutant = { name: 'skip-action', position: 1, line: 'tests/notes.retest.ts:5', subject: 'fill', waitMs: 1000 } as const
   const ran = (steps: (boolean | 'skip')[]): string | undefined => {

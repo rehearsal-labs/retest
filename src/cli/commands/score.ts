@@ -35,6 +35,7 @@ export const scoreCommand: Command = {
     'The layout checks give 20, and a load with no uncaught error, console error or 5xx answer gives 20.',
     'Given test files instead, it runs retest verify on them, with the files, config and selection retest run takes.',
     'Strict tests give 25 points and killed mutants 35. The pages the passing tests end on give the four parts above, at 0.4 of their points.',
+    'App testability is graded on browser pages and Electron windows only. With none, as when every test ends on a phone or a Mac app, strict tests give 42 and killed mutants 58.',
     'Every lost point is on a line of "Fix next".',
   ].join('\n'),
   options,
@@ -59,13 +60,12 @@ export const scoreCommand: Command = {
     const scored = await scoreUrl(url, { launch: dependencies.launchBrowser, program, signal: dependencies.signal, ...(minScore === undefined ? {} : { minScore }) })
     if (dependencies.signal.aborted) return interruptedExitCode(dependencies.signal)
     if (!scored.ok) throw new CliError(`Retest could not score ${printable(sanitizeUrl(url))}: ${scored.message}`)
-    dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, `for ${scored.url}`, shown.agent))
+    dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, shown.agent, scored.url))
     return scored.result.exitCode
   },
 }
 
-// Test files: verify runs them as `run` plans them, then the tests and the pages they end on are graded. Tests left
-// out for their targets get the line verify prints.
+// Test files: verify runs them as `run` plans them, then the tests and the pages they end on are graded.
 async function scoreTests(plan: RunPlan, minScore: number | undefined, shown: { json: boolean; agent: boolean }, dependencies: CliDependencies): Promise<ExitCode> {
   if (plan.options.apps.kind === 'config') await endProjectHolder(plan.options.apps.config.file, dependencies)
   let baseline: RunResult | undefined
@@ -76,19 +76,24 @@ async function scoreTests(plan: RunPlan, minScore: number | undefined, shown: { 
   const own = baseline?.failure
   if (own !== undefined && own.class !== 'no_assertions') throw new CliError(`Retest could not score the tests: ${own.message}`)
   if (!scored.ok) throw new CliError(`Retest could not score a page the tests ended on: ${scored.message}`)
-  const honesty = scored.result.parts.filter(({ id }) => id === 'strict' || id === 'kill-rate').reduce((sum, { points }) => sum + points, 0)
-  const leftOut = scored.leftOut > 0 ? `left out ${plural(scored.leftOut, 'test')} on phone, Mac or Electron targets: verify runs on browser targets only\n` : ''
-  dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : `${card(scored.result, `(test honesty ${honesty}/60, app testability ${scored.result.score - honesty}/40)`, shown.agent)}${leftOut}`)
+  dependencies.stdout.write(shown.json ? `${JSON.stringify(scored.result)}\n` : card(scored.result, shown.agent))
   return scored.result.exitCode
 }
 
-// The card: the score, a line for each part with its points and one fact, under its group in a suite's card, then the
-// fix lines, ranked. The agent's card ends with the next step.
-function card(result: ScoreResult, title: string, agent: boolean): string {
+/**
+ * The card: the score, a line for each part with its points and one fact, under its group in a suite's card, then the
+ * fix lines, ranked. A suite's card with no page graded says so where its app parts would be. The agent's card ends with
+ * the next step.
+ */
+export function card(result: ScoreResult, agent: boolean, url?: string): string {
+  const honesty = result.parts.filter(({ id }) => id === 'strict' || id === 'kill-rate').reduce((sum, { points }) => sum + points, 0)
+  const ungraded = result.mode === 'suite' && result.pages === 0
+  const title = result.mode === 'url' ? `for ${url ?? ''}` : ungraded ? '(test honesty alone)' : `(test honesty ${honesty}/60, app testability ${result.score - honesty}/40)`
   const width = Math.max(...result.parts.map(({ id }) => labels[id].length)) + 2
   const groups: Partial<Record<ScorePart['id'], string>> = result.mode === 'url' ? {} : { strict: 'Test honesty', naming: `App testability (${plural(result.pages, 'page')})` }
   const parts = result.parts.flatMap(({ id, points, max, facts }) => [...(groups[id] === undefined ? [] : ['', groups[id]]), `  ${labels[id].padEnd(width)}${`${points}/${max}`.padEnd(7)}${facts}`])
   const fixes = result.fixes.length === 0 ? ['  Nothing: every part has full points.'] : result.fixes.map(({ points, where, what }, index) => `  ${index + 1}. (+${points} pts) ${where}: ${what}`)
   const next = agent && result.fixes.length > 0 ? ['', 'Fix the first line, then run the same retest score command again.'] : []
-  return [`retest score: ${result.score} / 100 ${title}`, ...(result.mode === 'url' ? [''] : []), ...parts, '', 'Fix next:', ...fixes, ...next, ''].join('\n')
+  const notGraded = ungraded ? ['', 'App testability was not graded: Retest reads the controls of browser pages and Electron windows only, and no test that passed ended on one.'] : []
+  return [`retest score: ${result.score} / 100 ${title}`, ...(result.mode === 'url' ? [''] : []), ...parts, ...notGraded, '', 'Fix next:', ...fixes, ...next, ''].join('\n')
 }

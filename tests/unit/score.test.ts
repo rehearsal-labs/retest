@@ -3,6 +3,7 @@ import type { VerifyMutant, VerifyTest } from '../../src/protocol/verify.ts'
 import type { PageAudit, ScoreResult } from '../../src/runner/score.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { card } from '../../src/cli/commands/score.ts'
 import { scorePage, scoreSuite } from '../../src/runner/score.ts'
 
 // How `retest score` grades one page from what was counted on it, and a suite from verify's result and its pages: the
@@ -195,5 +196,32 @@ describe('retest score grading of a suite', () => {
     assert.equal(result.fixes[2]?.what, 'The test passed with the warning stale_check. Run it with retest run to read why, and fix it.')
     assert.equal(result.fixes[3]?.what, 'The test uses { raw: true }, so no rule checks its steps. Write them with the test API.')
     assert.equal(scoreSuite(tests, [clean, unnamed], 71).exitCode, 1)
+  })
+
+  test('with no page to grade, as on a phone, the honesty parts alone make the score, still 25 to 35, and the card says why', () => {
+    const tests = [verified(3, ['not_applicable', 'killed']), verified(9, ['not_applicable', 'survived'], { raw: true }), verified(15, [], { baseline: 'failed' })]
+    const result = scoreSuite(tests, [])
+    // Strict: 2 of 3 tests, 42 times 2/3 is 28. Kill-rate: 1 of 2 mutants, 58 times 0.5 is 29.
+    assert.deepEqual(result.parts, [
+      { id: 'strict', points: 28, max: 42, facts: '2 of 3 tests strict, 1 failed' },
+      { id: 'kill-rate', points: 29, max: 58, facts: '1 of 2 mutants killed' },
+    ])
+    assert.deepEqual([result.score, result.pages], [57, 0])
+    assert.equal(result.fixes.reduce((sum, fix) => sum + fix.points, 0), 100 - result.score)
+    assert.equal(scoreSuite([verified(3, ['not_applicable', 'killed'])], []).score, 100)
+    assert.equal(card(result, false), [
+      'retest score: 57 / 100 (test honesty alone)',
+      '',
+      'Test honesty',
+      '  Strict tests    28/42  2 of 3 tests strict, 1 failed',
+      '  Mutants killed  29/58  1 of 2 mutants killed',
+      '',
+      'App testability was not graded: Retest reads the controls of browser pages and Electron windows only, and no test that passed ended on one.',
+      '',
+      'Fix next:',
+      "  1. (+29 pts) tests/tasks.retest.ts:9: The test still passes when getByRole('button', { name: 'Add' }).click() sends nothing. Check what this step changes, not what the page showed before it.",
+      '  2. (+14 pts) tests/tasks.retest.ts:9: The test uses { raw: true }, so no rule checks its steps. Write them with the test API.',
+      '',
+    ].join('\n'))
   })
 })

@@ -81,5 +81,5 @@ test('shows the note before the server answers', async ({ page }) => {
   assert.deepEqual(result.tests.map((each) => [each.name, each.baseline, each.mutants.map((mutant) => `${mutant.name}: ${mutant.outcome}`)]), [
     ['shows the note before the server answers', 'passed', ['network-fail: survived', 'skip-action: killed']],
   ])
-  assert.deepEqual(result.totals, { tests: 1, killed: 1, survived: 1, notApplicable: 0, error: 0, leftOut: 0 })
+  assert.deepEqual(result.totals, { tests: 1, killed: 1, survived: 1, notApplicable: 0, error: 0 })
 })

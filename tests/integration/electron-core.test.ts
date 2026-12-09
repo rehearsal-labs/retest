@@ -1,6 +1,7 @@
 import type { TestContext } from 'node:test'
 import type { RequestRecord } from '../fixtures/cross-platform/service/request-log.ts'
 import type { WindowsRecord } from '../../src/driver/electron.ts'
+import type { VerifyResult } from '../../src/protocol/verify.ts'
 import type { FinishedRun } from './cli-harness.ts'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -18,7 +19,7 @@ import { parse, s } from '../../src/protocol/schema.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
 import { variantKey } from '../../src/protocol/variant.ts'
 import { createHumanReporter } from '../../src/reporters/human.ts'
-import { budgets, eventsOf, filesHolding, freePort, repositoryRoot, resultOf, runProject, scratchFolder, testNamed, writeFiles, writeProject } from './cli-harness.ts'
+import { budgets, eventsOf, filesHolding, freePort, repositoryRoot, resultOf, runCli, runProject, scratchFolder, testNamed, writeFiles, writeProject } from './cli-harness.ts'
 import { endService } from './service-teardown.ts'
 
 // Electron core integration tests: CLI locators/actions/checks/windows/data folders/secrets/logging,
@@ -737,4 +738,31 @@ test('the password is typed into the Electron window only when secretOrigins nam
   const signInsAfter = service.requests().filter((request) => request.path === '/api/sign-in' && request.client === 'electron')
   assert.equal(signInsAfter.length, 1)
   for (const run of [accepted, refused]) assert.deepEqual(filesHolding(run.output, flowPassword), [])
+})
+
+const verifiedSource = `${signInSource}
+test('signs in and reads the heading that was there before', { apps: ['desktop'] }, async ({ desktop }) => {
+  await desktop.getByTestId('account').fill('ada')
+  await desktop.getByTestId('password').fill(secret('password'))
+  await desktop.getByTestId('sign-in').click()
+  await expect(desktop.getByRole('heading', { name: 'Tasks on the service' })).toBeVisible()
+})
+`
+
+test("retest verify on an Electron window: skipping the click kills the test that checks what it changed, the other survives, and network-fail has none of the window's requests to break", { timeout: 300_000, skip: reachUnverified }, async (t) => {
+  assert.ok(existsSync(electronBinary), missingBinary)
+  const service = await startService(t)
+  const root = await writeProject(t, { 'retest.config.ts': flowConfigSource({ service: service.url, web: false, secretOrigins: true }), 'tests/sign-in.retest.ts': verifiedSource })
+  const run = await runCli(t, ['verify', '--json', '--timeouts', flowTimeouts], { cwd: root, env: flowEnvironment })
+
+  assert.equal(run.exit.code, 1, `${run.stdout}\n${run.stderr}`)
+  const result = JSON.parse(run.stdout) as VerifyResult
+  // The app's main process sends the sign-in, so the window sends no write request of its own.
+  assert.deepEqual(result.tests.map(({ name, baseline, mutants }) => [name, baseline, mutants.map((mutant) => `${mutant.name}: ${mutant.outcome}`)]), [
+    ['signs in to the service in the Electron window', 'passed', ['network-fail: not_applicable', 'skip-action: killed']],
+    ['signs in and reads the heading that was there before', 'passed', ['network-fail: not_applicable', 'skip-action: survived']],
+  ])
+  // Only the first run signed in: each mutant run skipped its click, which sent nothing.
+  assert.equal(service.requests().filter((request) => request.path === '/api/sign-in' && request.client === 'electron').length, 2)
+  assert.deepEqual(filesHolding(join(root, '.retest'), flowPassword), [])
 })

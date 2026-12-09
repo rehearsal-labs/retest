@@ -96,6 +96,8 @@ Arguments may name files or folders. A folder stands for every test file in it a
 - `--mutations <list>`: comma-separated mutants to run (`network-fail`, `skip-action`; default both).
 - `--json`: print the result as one JSON document. Cannot go with `--agent`.
 
+It runs tests on every target. On a phone or a Mac app, `network-fail` is `not_applicable`: Retest cannot see the app's requests.
+
 Exit codes: `0` when every mutant was killed or not applicable, `1` when a mutant survived or a test failed its first run, `2` as for `retest run` (a rule's warning included) or when a mutant has no verdict and none survived.
 
 ## `retest inspect`, `report`, `guide`, `session`, `mcp` options
@@ -110,7 +112,7 @@ Exit codes: `0` when every mutant was killed or not applicable, `1` when a mutan
 ## `retest score` options
 
 - `--browser <name|path>`: `chromium` (default), `firefox`, `webkit`, or a Chromium's path. With an address, `retest score` reads no config.
-- With test files, `retest score` runs `retest verify` and takes the same files, config and selection flags as `retest run`.
+- With test files, `retest score` runs `retest verify` and takes the same files, config and selection flags as `retest run`. It grades app testability on browser pages and Electron windows only; with none, strict tests and killed mutants alone make the score.
 - `--min-score <n>`: exit 1 when the score is below `n`, a whole number from 0 to 100.
 - `--json`: print the result as one JSON document.
 - `--agent`: print the card for coding agents, ending with the next step.

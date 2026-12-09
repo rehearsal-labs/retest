@@ -39,6 +39,5 @@ export type VerifyResult = {
   exitCode: ExitCode
   durationMs: number
   tests: VerifyTest[]
-  /** `leftOut`: the tests on targets that are not browsers, which verify did not run. */
-  totals: { tests: number; killed: number; survived: number; notApplicable: number; error: number; leftOut: number }
+  totals: { tests: number; killed: number; survived: number; notApplicable: number; error: number }
 }
