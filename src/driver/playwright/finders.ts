@@ -17,6 +17,7 @@ import { errorMessage } from '../../protocol/failures.ts'
 import { cssSelectorProblem, describeLocator, frameLocator, roleStateKeys, sameFramePath, testIdAttributeProblem, xpathProblem } from '../../protocol/locator.ts'
 import { noLookFacts } from '../../protocol/look-facts.ts'
 import { titleReadLimit } from '../../protocol/page-facts.ts'
+import { checkText } from '../../protocol/text.ts'
 import { isWebUrl } from '../../protocol/url.ts'
 import { Call } from './call.ts'
 import { connectionEnded, failureFromPlaywright, isBetweenDocuments, Refusal } from './errors.ts'
@@ -205,16 +206,17 @@ function selectorOf(step: Extract<FinderStep, { by: 'css' | 'xpath' }>): string 
 }
 
 /**
- * Text as Retest matches it, as a pattern: the ends trimmed and each run of whitespace read as one space, whole unless
- * `exact: false`, and in the same case unless `ignoreCase: true`. Playwright's own placeholder finder compares the
- * attribute as written, spaces and all, so the text is given to it as a pattern that reads spaces as Retest does.
+ * Text as Retest matches it, as a pattern: zero-width spaces and soft hyphens dropped, the ends trimmed and each run of
+ * whitespace read as one space, whole unless `exact: false`, and in the same case unless `ignoreCase: true`. Playwright
+ * tests a pattern against the text or attribute as the page has it, so the pattern lets those two characters sit
+ * anywhere and reads spaces as Retest does.
  *
- * @example spacedPattern('Search everything', {}) // /^\s*Search\s+everything\s*$/
+ * @example spacedPattern('Go', {}) // /^[\s\u200b\u00ad]*G[\u200b\u00ad]*o[\s\u200b\u00ad]*$/
  */
 export function spacedPattern(text: string, { exact, ignoreCase }: Matching): RegExp {
-  const words = text.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'))
-  const joined = words.join('\\s+')
-  return selectorPattern(new RegExp(exact === false ? joined : `^\\s*${joined}\\s*$`, ignoreCase === true ? 'i' : ''))
+  const words = checkText(text).split(' ').map((word) => [...word].map((character) => character.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('[\\u200b\\u00ad]*'))
+  const joined = words.join('[\\u200b\\u00ad]*\\s[\\s\\u200b\\u00ad]*')
+  return selectorPattern(new RegExp(exact === false ? joined : `^[\\s\\u200b\\u00ad]*${joined}[\\s\\u200b\\u00ad]*$`, ignoreCase === true ? 'i' : ''))
 }
 
 /**

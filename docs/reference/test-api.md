@@ -116,7 +116,7 @@ Available on `page`, frames and locators (chaining narrows matches inside the pa
 - `first()`, `last()`, `nth(index)`: negative index counts from the end.
 - `page.frame(locator)` and `frameLocator(selector)`: look inside an `<iframe>` or `<frame>` (nestable).
 
-Matching rules (R9): strings trim whitespace and collapse internal whitespace runs to one space. They match the whole text in the same case. `exact: false` matches a part, and `ignoreCase: true` any case; pass both for a part in any case. In a filter, `ignoreCase` reads `hasText` and `hasNotText`. A `RegExp` searches anywhere in the trimmed text and takes neither option. Every finder traverses open shadow roots automatically; closed shadow roots stay unreachable.
+Matching rules (R9): strings drop zero-width spaces and soft hyphens, trim whitespace and collapse internal whitespace runs to one space. They match the whole text in the same case. `exact: false` matches a part, and `ignoreCase: true` any case; pass both for a part in any case. In a filter, `ignoreCase` reads `hasText` and `hasNotText`. A `RegExp` searches anywhere in the trimmed text and takes neither option. Every finder traverses open shadow roots automatically; closed shadow roots stay unreachable.
 
 ## Actions and pointer options
 
