@@ -82,7 +82,7 @@ export type AgentDeviceInteractionOptions = {
 }
 
 type Target = { readonly element: NativeElement; readonly tree: NativeTree; readonly ref: string; readonly generation: number | undefined; readonly reference: NativeReference; readonly read: ReadTree; readonly appBundleId: string | undefined }
-type Look = { readonly ok: true; readonly read: ReadTree; readonly reference: NativeReference; readonly generation: number | undefined; readonly appBundleId: string | undefined } | { readonly ok: false; readonly failure: Failure }
+type Look = { readonly ok: true; readonly read: ReadTree; readonly reference: NativeReference; readonly generation: number | undefined; readonly appBundleId: string | undefined; readonly moving: boolean } | { readonly ok: false; readonly failure: Failure }
 type Unready = { readonly kind: 'missing'; readonly detail: string } | { readonly kind: 'blocked'; readonly check: string; readonly detail: string } | { readonly kind: 'timeout'; readonly failure: Failure }
 type Sent = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly failure: Failure; readonly input: InputDispatch; readonly retry: boolean }
 
@@ -325,8 +325,14 @@ export class AgentDeviceInteraction implements NativeInteraction {
     const { snapshot } = read
     if (snapshot.truncated) return { ok: false, failure: { class: 'not_actionable', message: "agent-device cut the app's tree short, so Retest cannot count what it holds.", details: { check: 'tree' } } }
     if (snapshot.appBundleId !== undefined && snapshot.appBundleId !== this.bundleId) return { ok: false, failure: { class: 'not_actionable', message: this.#redact(`The screen agent-device read belongs to ${snapshot.appBundleId}, not ${this.bundleId}.`), details: { check: 'tree' } } }
-    const tree = buildTree(this.platform === 'android' ? ownNodes(snapshot, this.bundleId) : snapshot, this.platform, this.#options.redact)
-    return { ok: true, read: tree, reference: this.#reference(), generation: snapshot.refsGeneration, appBundleId: snapshot.appBundleId }
+    const own = this.platform === 'android' ? ownNodes(snapshot, this.bundleId) : snapshot
+    // While a new Android screen slides in, agent-device can report it for some time where it was mid-slide, partly
+    // past the display, and a press there misses: the app is still moving.
+    const top = own.nodes[0]?.rect
+    const { viewport } = snapshot
+    const moving = top !== undefined && viewport !== undefined && (top.x < 0 || top.y < 0 || top.x + top.width > viewport.width || top.y + top.height > viewport.height)
+    const tree = buildTree(own, this.platform, this.#options.redact)
+    return { ok: true, read: tree, reference: this.#reference(), generation: snapshot.refsGeneration, appBundleId: snapshot.appBundleId, moving }
   }
 
   #reference(): NativeReference {
@@ -346,7 +352,10 @@ export class AgentDeviceInteraction implements NativeInteraction {
       const finalRead = deadline.reached
       const readAt = performance.now()
       const looked = await this.#look(deadline, signal)
-      if (!looked.ok) {
+      if (looked.ok && looked.moving) {
+        last = { kind: 'blocked', check: 'stable', detail: "the app's screen was still moving onto the display" }
+        still = undefined
+      } else if (!looked.ok) {
         if (looked.failure.class === 'timeout') last ??= { kind: 'timeout', failure: looked.failure }
         else if (looked.failure.details?.['check'] === 'tree') last = { kind: 'blocked', check: 'tree', detail: looked.failure.message }
         else return looked

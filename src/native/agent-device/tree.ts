@@ -44,7 +44,7 @@ export type SnapshotNode = {
  * A snapshot as Retest reads it: its nodes, the app it read, the generation its refs belong to, whether it is whole,
  * and the packages of other windows over the app once `ownNodes` has dropped their nodes.
  */
-export type Snapshot = { readonly nodes: readonly SnapshotNode[]; readonly appBundleId?: string; readonly refsGeneration?: number; readonly truncated: boolean; readonly over?: readonly string[] }
+export type Snapshot = { readonly nodes: readonly SnapshotNode[]; readonly appBundleId?: string; readonly refsGeneration?: number; readonly truncated: boolean; readonly over?: readonly string[]; readonly viewport?: Rect }
 
 /**
  * Reads agent-device's snapshot answer, or says why it cannot: a value that is not a snapshot, or one with no nodes.
@@ -64,7 +64,8 @@ export function readSnapshot(value: unknown): { readonly ok: true; readonly snap
   const appBundleId = text(Reflect.get(value, 'appBundleId'))
   const generation: unknown = Reflect.get(value, 'refsGeneration')
   const truncated = Reflect.get(value, 'truncated') === true
-  return { ok: true, snapshot: { nodes, ...(appBundleId === undefined ? {} : { appBundleId }), ...(typeof generation === 'number' && Number.isSafeInteger(generation) ? { refsGeneration: generation } : {}), truncated } }
+  const viewport = readRect({ x: 0, y: 0, ...Reflect.get(value, 'viewport') })
+  return { ok: true, snapshot: { nodes, ...(viewport === undefined ? {} : { viewport }), ...(appBundleId === undefined ? {} : { appBundleId }), ...(typeof generation === 'number' && Number.isSafeInteger(generation) ? { refsGeneration: generation } : {}), truncated } }
 }
 
 /**

@@ -694,6 +694,31 @@ describe('agent-device interaction sessions', () => {
     assert.ok(named.endsWith(" A window of com.android.systemui is over the app, and Retest searches only the app's own elements."), named)
   })
 
+  test('on Android a tap waits while the app is still sliding onto the display, and presses only once it has settled', async () => {
+    const app = 'dev.retest.tasks'
+    const at = (x: number): SnapshotNode[] => [
+      { index: 0, type: 'android.widget.FrameLayout', bundleId: app, rect: { x, y: 0, width: 1080, height: 2400 }, visibleToUser: true, ref: 'e1' },
+      { index: 1, parentIndex: 0, type: 'android.widget.Button', label: 'BACK', bundleId: app, rect: { x, y: 434, width: 231, height: 126 }, enabled: true, visibleToUser: true, ref: 'e2' },
+    ]
+    const device = new StandIn(at(188))
+    device.app = app
+    let looks = 0
+    let pressedAfter = 0
+    device.handlers.set('capture.snapshot', (_options, standIn) => {
+      looks += 1
+      if (looks === 4) standIn.screen = at(0)
+      return answered({ nodes: standIn.screen, appBundleId: app, viewport: { width: 1080, height: 2400 }, refsGeneration: ++standIn.generation })
+    })
+    device.handlers.set('interactions.press', () => {
+      pressedAfter = looks
+      return answered()
+    })
+    const { session } = await opened(device, { platform: 'android', device: { platform: 'android', serial: 'emulator-5554' }, bundleId: app })
+    const tapped = await session.dispatch({ kind: 'tap', locator: { by: 'role', role: 'button', name: 'BACK' } }, 5000)
+    assert.ok(tapped.result.ok, tapped.result.ok ? '' : tapped.result.failure.message)
+    assert.ok(pressedAfter >= 5, `pressed after ${pressedAfter} looks, two of them on the settled screen`)
+  })
+
   test('a press agent-device refused unsent because the screen moved on is looked for again and sent once more; nothing else repeats', async () => {
     const device = new StandIn(signInScreen())
     let refusals = 1
