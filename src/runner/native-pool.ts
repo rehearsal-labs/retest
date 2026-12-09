@@ -158,7 +158,7 @@ export class NativePool {
       }
     }
     // A boot that failed would fail alike for each later test, so they are refused at once with its reason.
-    if (!started.ok && started.bootFailed === true) this.#failedBoots.set(runtimeKey, { ...started.failure, message: `An earlier test could not boot the emulator, so Retest did not try again: ${started.failure.message}` })
+    if (!started.ok && started.bootFailed === true) this.#failedBoots.set(runtimeKey, { ...started.failure, message: `The emulator did not boot for an earlier test, so this test did not run: ${started.failure.message} Fix the boot, then run the tests again.` })
     if (!started.ok) { if (started.idle === true || started.cleaned === true) { this.#freeStarts.add(key); free.resolve() }; return started }
     const value = started.value
     const keep = (): boolean => this.#keep(runtimeKey, target, value)

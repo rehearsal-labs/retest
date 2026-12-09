@@ -13,8 +13,8 @@ describe('browser installs', () => {
     assert.equal(installed.stderr, '')
   })
 
-  // The folder is empty, so a shown Chromium cannot start and opens no window.
-  test("a run and doctor that find no Chromium of Playwright's name the install, with --headed for a shown one, and the folder they looked in, and install nothing", { timeout: 120_000 }, async (t) => {
+  // The folder is empty, so a Chromium with headless: false cannot start and opens no window.
+  test("a run and doctor that find no Chromium of Playwright's name the install, with --headed for headless: false, and the folder they looked in, and install nothing", { timeout: 120_000 }, async (t) => {
     const browsers = await scratchFolder(t)
     const env = { NO_COLOR: '1', PLAYWRIGHT_BROWSERS_PATH: browsers }
     const root = await writeProject(t, {
@@ -24,7 +24,7 @@ describe('browser installs', () => {
     const doctor = await runCli(t, ['doctor'], { cwd: root, env })
     assert.equal(doctor.exit.code, 2, doctor.stdout)
     const advice = `Install it with npx retest install chromium; Retest looked in ${browsers}, the folder PLAYWRIGHT_BROWSERS_PATH names.`
-    const shownAdvice = `A shown Chromium is the full browser. Install it with npx retest install --headed chromium; Retest looked in ${browsers}, the folder PLAYWRIGHT_BROWSERS_PATH names.`
+    const shownAdvice = `A run with --headed or headless: false needs the full Chromium. Install it with npx retest install --headed chromium; Retest looked in ${browsers}, the folder PLAYWRIGHT_BROWSERS_PATH names.`
     assert.match(doctor.stdout, /chromium\(\) +✗ Chromium did not start on the Playwright driver: /)
     assert.match(doctor.stdout, /shown: chromium\(\{ headless: false \}\) +✗ Chromium did not start on the Playwright driver: /)
     assert.ok(doctor.stdout.includes(`${advice}\n`), doctor.stdout)

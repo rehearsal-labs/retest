@@ -550,7 +550,7 @@ describe('init beside existing files', () => {
 })
 
 describe('init and the skill for coding agents', () => {
-  test('writes the skill where Codex and Cursor read it and where Claude Code reads it, as Retest ships it', async () => {
+  test('writes the skill where Codex and Grok Build read it and where Claude Code reads it, as Retest ships it', async () => {
     const project = temporaryFolder()
     const { code, stderr } = await init(project, ['--yes', '--no-install'])
     assert.equal(code, 0, stderr)

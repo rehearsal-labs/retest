@@ -20,7 +20,7 @@ const engineColumn = 17
 
 const options = {
   'with-deps': flag("With a browser, install the system libraries it needs too, as Playwright's installer does on Linux"),
-  headed: flag('With chromium, install the full Chromium too, which a shown browser needs'),
+  headed: flag('With chromium, also install the full Chromium, which --headed and headless: false need'),
   list: flag('List the pinned builds for this machine and what the cache holds. Nothing is downloaded'),
   verify: flag("With --list, read each installed build's files again and compare them with the install record"),
   json: flag('With --list, print one JSON document'),

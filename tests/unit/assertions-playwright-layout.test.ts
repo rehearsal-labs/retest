@@ -202,7 +202,7 @@ describe('Playwright assertion checks (toBeLoaded, toBeMisaligned)', () => {
       )
       assert.deepEqual(lookFactsRefusal({ matcher: 'toHaveSent', request: { url: '/x' }, scope: 'context' }, undefined, webDriverAgentCapabilities), {
         class: 'unsupported',
-        message: "expect(page.context()).toHaveSent() reads the requests a browser's page sent, and Retest's iOS simulator driver cannot see a native app's requests.",
+        message: "toHaveSent() reads requests from browser pages only. Retest's iOS simulator driver cannot see a native app's requests. Check what the app shows after the request instead.",
         details: { matcher: 'toHaveSent', target: 'native' },
       })
     })

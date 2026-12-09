@@ -601,7 +601,7 @@ describe('negation and page checks', () => {
       assert.equal(
         sent({ method: ['POST'], body: { json: '{"id":"lamp"}' } }).mismatch(look),
         `No request matched POST /api/cart, body {"id":"lamp"}.
-The closest the page sent:
+The page sent these, closest first:
   POST /api/cart, body "{\\"id\\":\\"bulb\\",\\"qty\\":2,\\"options\\":{\\"tags\\":[\\"desk\\",\\"warm\\"]}}", answered 200
   POST https://pay.test/charge, body "card={{card}}", no answer yet
   GET /api/search?q=lamp&page=1, answered 200`,

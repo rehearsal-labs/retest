@@ -31,7 +31,7 @@ export function sentMatchProblem({ url, body }: SentMatch): string | undefined {
   const urlProblem = typeof url === 'string' ? playwrightPatternProblem(globOf(url)) : patternProblem(url)
   if (urlProblem !== undefined || body === undefined) return urlProblem
   if ('pattern' in body) return patternProblem(body.pattern)
-  return 'json' in body && jsonOf(body.json) === undefined ? 'a body object that is not JSON' : undefined
+  return 'json' in body && jsonOf(body.json) === undefined ? 'its body object is not JSON. Pass an object of plain values, a string or a RegExp.' : undefined
 }
 
 // What a look holds for the rule: the requests, and the app's base URL a glob is read against.
@@ -74,7 +74,7 @@ function sentMismatch(match: SentMatch, negated: boolean, look: SentLook, who: s
   if (negated || matched.length > 0) return `${matched.length} ${matched.length === 1 ? 'request' : 'requests'} matched ${describeSent(match, false)}, expected ${!negated ? match.times : match.times === undefined ? 'none' : `any count but ${match.times}`}.${lines(matched)}`
   const ranked = (look.requests ?? []).map((request) => ({ request, unmet: unmetParts(match, request, look.baseUrl).length, near: sharedStart(request.url, match.url) }))
   const closest = ranked.sort((first, second) => first.unmet - second.unmet || second.near - first.near).map(({ request }) => request)
-  return `No request matched ${describeSent(match)}.${closest.length === 0 ? ` ${who.replace(/^t/, 'T')} sent no request.` : `\nThe closest ${who} sent:${lines(closest)}`}`
+  return `No request matched ${describeSent(match)}.${closest.length === 0 ? ` ${who.replace(/^t/, 'T')} sent no request.` : `\n${who.replace(/^t/, 'T')} sent these, closest first:${lines(closest)}`}`
 }
 
 // A request as a miss lists it: its method, its path and query, or its whole address on another origin, the headers the

@@ -78,7 +78,7 @@ export async function checkAgentDeviceTarget(check: { readonly group: string; re
   if (!present) return { ...check, ok: false, text: `No ${target.platform === 'android' ? 'APK' : 'app'} at ${target.appPath}, the path appPath gives.`, fix: 'Build the app there, or change the path.' }
   if (target.platform !== 'android') return { ...check, ok: true, text: `agent-device ${agentDeviceVersion} is installed, and the app is there; doctor starts neither` }
   const device = await readAndroidTarget(target.device, loaded.start, systemTools).catch((error: unknown) => ({ ok: false as const, problem: `Retest could not ask agent-device for the Android devices: ${errorMessage(error)}` }))
-  if (!device.ok) return { ...check, ok: false, text: device.problem, fix: 'Start the emulator, or name one that agent-device lists.' }
+  if (!device.ok) return { ...check, ok: false, text: device.problem, fix: 'Check that agent-device is installed and runs, then run doctor again.' }
   const name = 'serial' in target.device ? target.device.serial : target.device.name
   return { ...check, ok: true, text: `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists ${name} as ${device.running ? 'running' : 'an emulator a run boots'}` }
 }

@@ -1359,11 +1359,11 @@ describe('agent-device Android runtime lifecycle', () => {
     assert.equal(existsSync(daemon.started[0]?.stateDir ?? ''), false)
   })
 
-  test('a physical device that is not running is refused: Retest boots only an emulator', androidHost, async (t) => {
+  test('a physical device that is not running is refused: Retest boots only emulators', androidHost, async (t) => {
     const daemon = new StandInDaemon({ booted: false, kind: 'device' })
     const started = await start(t, daemon, { name: 'Pixel_9' })
     assert.ok(!started.ok)
-    assert.match(started.failure.message, /is not running, and Retest boots only an emulator/)
+    assert.equal(started.failure.message, 'The Android device device Pixel_9 is not running. Retest boots only emulators, so start the device, or name an emulator.')
     assert.equal(daemon.sent('devices.boot').length, 0)
   })
 

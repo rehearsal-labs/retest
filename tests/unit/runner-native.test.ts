@@ -1200,7 +1200,7 @@ describe('native runner wiring', () => {
     } })
     assert.equal((await pool.ensure('phone', target, owner, lease([need]))).ok, false)
     const later = await pool.ensure('phone', target, { ...owner, attemptId: 'later' }, lease([need], 'later'))
-    assert.equal(later.ok ? '' : later.failure.message, 'An earlier test could not boot the emulator, so Retest did not try again: agent-device did not boot the emulator device Pixel_9.')
+    assert.equal(later.ok ? '' : later.failure.message, 'The emulator did not boot for an earlier test, so this test did not run: agent-device did not boot the emulator device Pixel_9. Fix the boot, then run the tests again.')
     assert.equal(starts, 1)
     assert.equal(pool.heldApp('later', 'phone'), undefined, 'the later test holds no part of the device')
     assert.deepEqual(await pool.close(), [])
