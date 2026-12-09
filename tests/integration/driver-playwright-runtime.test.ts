@@ -260,8 +260,11 @@ function profileFilesHolding(profile: string, marker: string): string[] {
   return found
 }
 
-test('firefox: driver preferences and kill keep the address of a page opened after the first session save out of profile files', { timeout: 60_000 }, async (t) => {
-  const site = await servePages(t, { '/': '<!doctype html><title>Store</title><p>Store</p>' })
+test('firefox: driver preferences and kill keep the address of a page opened after the first session save, in its path, query or script, out of profile files', { timeout: 60_000 }, async (t) => {
+  const marker = `marker-${Math.random().toString(36).slice(2, 12)}`
+  const store = '<!doctype html><title>Store</title><p>Store</p>'
+  // Pages the HTTP cache may keep for an hour, one with the marker in its path and its query.
+  const site = await servePages(t, { '/': store, [`/signed/${marker}?secret=${marker}`]: store }, { cacheControl: 'max-age=3600' })
   const { firefox } = await loadPlaywright()
   const server = await firefox.launchServer({ headless: true, firefoxUserPrefs: { ...firefoxPreferences } })
   t.after(() => server.close().catch(() => undefined))
@@ -277,10 +280,10 @@ test('firefox: driver preferences and kill keep the address of a page opened aft
 
   const context = await browser.newContext()
   const opened = await context.newPage()
+  assert.equal((await opened.goto(`${site.url}/signed/${marker}?secret=${marker}`))?.status(), 200)
   await opened.goto(`${site.url}/`)
-  const marker = `marker-${Math.random().toString(36).slice(2, 12)}`
   await opened.evaluate(`history.pushState(null, '', '/signed/${marker}')`)
-  await delay(3000) // Firefox's first session save comes two seconds after the first change
+  await delay(3000) // a save the change asked for would come two seconds after it
   const whileOpen = profileFilesHolding(profile, marker)
   await context.close()
   await delay(3000) // a save the close asks for comes two seconds after it at the earliest
