@@ -191,7 +191,7 @@ function declaredSetups(loaded: readonly Checked[]): Map<string, Checked> {
     const state = entry.test.registered.name
     const first = setups.get(state)
     if (first === undefined) setups.set(state, entry)
-    else entry.problems.push(`The state ${JSON.stringify(state)} is also saved by the setup at ${describeLocation(first.test)}. Give each setup its own name.`)
+    else entry.problems.push(`The state ${JSON.stringify(state)} is also saved by the setup at ${formatLine(first.test.registered.location)}. Give each setup its own name.`)
   }
   return setups
 }
@@ -289,10 +289,6 @@ function duplicateBlocks(chains: readonly (readonly DescribeBlock[])[]): Failure
     }
   }
   return problems
-}
-
-function describeLocation(test: PlannedTest): string {
-  return formatLine(test.registered.location)
 }
 
 function listed(names: readonly string[]): string {

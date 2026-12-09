@@ -216,17 +216,7 @@ export type RunOptions = {
    * recorded and no media process starts.
    */
   recording?: RecordingConfig
-  /**
-   * Where a stand-in recorder is, for a test that passes its own start. A run records with Playwright's own ffmpeg,
-   * and one without it records nothing and says why in every recording's evidence; no test's outcome changes.
-   */
-  media?: MediaLocation
 }
-
-/**
- * Where the recorder's ffmpeg is: `ffmpeg`, or `executable` when absent. A run that records nothing never reads it.
- */
-export type MediaLocation = { readonly executable: string; readonly ffmpeg?: string }
 
 export type ChildOutput = { file: string; stream: 'stdout' | 'stderr'; text: string }
 

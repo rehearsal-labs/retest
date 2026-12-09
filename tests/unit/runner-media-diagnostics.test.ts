@@ -137,26 +137,6 @@ describe('media worker lifecycle', () => {
     assert.equal(media.started[0]?.closes, 1)
   })
 
-  test('a media worker is restarted once and a second loss refuses later recordings', async () => {
-    const { media, fake, events } = runner()
-    const first = await media.acquire()
-    assert.ok(first.ok)
-    fake.started[0]?.crash()
-    await Promise.resolve()
-    const second = await media.acquire()
-    assert.ok(second.ok)
-    assert.notEqual(first.process.pid, second.process.pid)
-    fake.started[1]?.crash()
-    await Promise.resolve()
-    const third = await media.acquire()
-    assert.ok(!third.ok)
-    assert.equal(third.code, 'media_process_lost')
-    assert.equal(fake.started.length, 2)
-    assert.deepEqual(events.flatMap((event) => event.type === 'media.lost' ? [event.restart] : []), [true, false])
-    assert.equal(await media.close(), undefined)
-    assert.deepEqual(fake.started.map((process) => process.closes), [1, 1])
-  })
-
   test('a synchronous encoder probe failure refuses recording and still closes its worker', async () => {
     const fake = fakeMediaStarter()
     const media = new RunMedia({ location: { executable: '/fake/media' }, start: async (location, timeoutMs) => { const process = await fake.start(location, timeoutMs); process.ready = () => { throw new Error('probe failed synchronously') }; return process }, emit: () => undefined, timeouts: { start: 20, close: 20, leftovers: 20 }, runFolder: newRunFolder() })
@@ -414,7 +394,7 @@ describe('evidence status and recording records', () => {
   function withoutCapture(value: SourceRecording): SourceRecording { const { capture: _capture, ...rest } = value; return rest }
   function withoutPath(value: Ended): Ended { const { path: _path, ...rest } = value; return rest }
 
-  const facts = { path: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4', mediaLost: false }
+  const facts = { path: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4' }
 
   function valid(record: RecordingRecord): RecordingRecord {
     const parsed = parse(recordingRecordSchema, record)
@@ -460,17 +440,16 @@ describe('evidence status and recording records', () => {
       assert.deepEqual(record.gaps.map((gap) => gap.code), ['frames_dropped', 'gaps_shortened', 'frames_not_sent', 'frames_refused'])
     })
 
-    test('a recording lost with its media process is unavailable, names the loss and a kept partial file, and claims no video', () => {
+    test('a lost recording is unavailable, names a kept partial file, and claims no video', () => {
       const lost = withoutEnding(report({ status: 'lost', reason: 'the media process ended with signal SIGKILL' }))
-      const record = valid(endedRecording(place, lost, { ...facts, path: undefined, partialPath: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4.partial', mediaLost: true }))
+      const record = valid(endedRecording(place, lost, { ...facts, path: undefined, partialPath: 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4.partial' }))
       assert.equal(record.status, 'unavailable')
       assert.equal(record.path, undefined)
       assert.equal(record.partialPath, 'artifacts/k3v9q0x2mb/web-1/recording-1.mp4.partial')
-      assert.deepEqual(record.gaps.map((gap) => gap.code), ['media_process_lost'])
       assert.match(record.gaps[0]?.message ?? '', /whether it plays was not checked/)
     })
 
-    test('a recording whose ending never came, with the process still there, is lost by its own name', () => {
+    test('a recording whose ending never came is lost by its own name', () => {
       const record = valid(endedRecording(place, withoutEnding(report({ status: 'lost', reason: 'no ending within 15000 ms' })), { ...facts, path: undefined }))
       assert.deepEqual(record.gaps.map((gap) => gap.code), ['recording_lost'])
     })

@@ -8,7 +8,6 @@ import type { RunResult } from '../../src/protocol/result.ts'
 import type { LaunchBrowser } from '../../src/runner/browser-pool.ts'
 import type { ChildOutput, RunOptions } from '../../src/runner/contract.ts'
 import type { RunMediaProcess, StartMedia } from '../../src/runner/run-media.ts'
-import type { ProcessExit } from '../../src/shared/process-exit.ts'
 import type { FakeOptions } from '../support/fake-browser.ts'
 import type { RunRecord } from '../support/run-harness.ts'
 import assert from 'node:assert/strict'
@@ -113,7 +112,7 @@ export class FakeRecording {
 
 /**
  * A stand-in for the recorder: it greets, says its encoder is ready, keeps every recording it starts, and can be made
- * to crash, wedge, or answer `leftovers`. No process runs.
+ * to wedge or answer `leftovers`. No process runs.
  */
 export class FakeMedia implements RunMediaProcess {
   static #nextPid = 900_001
@@ -124,16 +123,10 @@ export class FakeMedia implements RunMediaProcess {
   readonly recordings: FakeRecording[] = []
   readonly leftoverRequests: { output: string; remove: boolean }[] = []
   readonly released: string[] = []
-  readonly #exited = Promise.withResolvers<ProcessExit>()
   closes = 0
-  crashed = false
 
   constructor(options: FakeMediaOptions = {}) {
     this.options = options
-  }
-
-  get exited(): Promise<ProcessExit> {
-    return this.#exited.promise
   }
 
   ready(): Promise<EncoderProbe> {
@@ -141,7 +134,6 @@ export class FakeMedia implements RunMediaProcess {
   }
 
   async record(start: StartRecording): Promise<{ kind: 'started'; recording: FakeRecording }> {
-    if (this.crashed) throw new Error('the media process has ended')
     const recording = new FakeRecording(this, start, this.pid + 1000)
     this.recordings.push(recording)
     return { kind: 'started', recording }
@@ -167,15 +159,7 @@ export class FakeMedia implements RunMediaProcess {
   close(): Promise<{ code: number | null; signal: NodeJS.Signals | null; forced: boolean; bye: undefined }> {
     this.closes += 1
     if (this.options.closeHangs === true) return new Promise(() => undefined)
-    if (!this.crashed) this.#exited.resolve({ code: 0, signal: null })
-    return Promise.resolve({ code: this.crashed ? null : 0, signal: this.crashed ? 'SIGKILL' : null, forced: false, bye: undefined })
-  }
-
-  /** Ends the process as a crash would: every running recording is lost. */
-  crash(): void {
-    this.crashed = true
-    for (const recording of this.recordings) recording.lose()
-    this.#exited.resolve({ code: null, signal: 'SIGKILL' })
+    return Promise.resolve({ code: 0, signal: null, forced: false, bye: undefined })
   }
 }
 
@@ -289,7 +273,7 @@ export type RecordedRunOptions = {
   signal?: AbortSignal
   folder?: string
   timeouts?: Partial<RunOptions['timeouts']>
-} & Pick<RunOptions, 'recording' | 'media'>
+} & Pick<RunOptions, 'recording'>
 
 /** Loads the project's config and runs its files on fake browsers whose pages offer frames, with the media process given. */
 export async function recordProject(root: string, options: RecordedRunOptions): Promise<RecordedRun> {
@@ -315,10 +299,10 @@ export async function recordProject(root: string, options: RecordedRunOptions): 
       onOutput: (chunk) => void output.push(chunk),
       lastRunFile: false,
       ...(options.recording === undefined ? {} : { recording: options.recording }),
-      // A stand-in media process needs no binary, so a run given one names a place for it unless the test names its own.
-      ...(options.media !== undefined ? { media: options.media } : options.startMedia === undefined ? {} : { media: { executable: '/fake/ffmpeg' } }),
     }
-    result = await new RunSession({ options: runOptions, reporters: options.onEvent === undefined ? [] : [{ name: 'recording-test', onEvent: options.onEvent, onRunEnd: () => undefined }], launch, store, ...(options.startMedia === undefined ? {} : { startMedia: options.startMedia }), ...(options.discoverMedia === undefined ? {} : { discoverMedia: options.discoverMedia }) }).run()
+    // A stand-in media process needs no binary, so a run given one finds a place for it unless the test discovers its own.
+    const discoverMedia = options.discoverMedia ?? (options.startMedia === undefined ? undefined : () => Promise.resolve({ executable: '/fake/ffmpeg' }))
+    result = await new RunSession({ options: runOptions, reporters: options.onEvent === undefined ? [] : [{ name: 'recording-test', onEvent: options.onEvent, onRunEnd: () => undefined }], launch, store, ...(options.startMedia === undefined ? {} : { startMedia: options.startMedia }), ...(discoverMedia === undefined ? {} : { discoverMedia }) }).run()
   } finally {
     store.close()
   }

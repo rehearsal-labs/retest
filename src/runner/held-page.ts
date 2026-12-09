@@ -304,7 +304,6 @@ export type KeepChoice = {
  */
 export const rawNotKept = 'This test asked for raw Playwright access, so its screen is not kept: a session holds only a page Retest alone drove.'
 
-
 type Chosen = { readonly attemptId: string; readonly page: AppPage; readonly tools: AttemptLineTools }
 
 /**

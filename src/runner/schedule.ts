@@ -95,7 +95,7 @@ export function parseCount(value: string | number, label: string, least: number 
   return `${label} takes a whole number ${range}, not ${value === '' ? '""' : value}.`
 }
 
-export function checkShard(value: string | Shard, label = 'shard'): Shard | string {
+export function checkShard(value: string | Shard, label: string): Shard | string {
   const match = typeof value === 'string' ? /^([1-9]\d*)\/([1-9]\d*)$/.exec(value) : null
   const shard = typeof value === 'string' ? { current: Number(match?.[1]), total: Number(match?.[2]) } : value
   const shown = typeof value === 'string' ? value || '""' : `${shard.current}/${shard.total}`

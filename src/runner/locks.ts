@@ -75,7 +75,7 @@ type Waiter = {
  * free is taken at once, whoever comes later. A bounded request gives up once it has waited its bound behind leases
  * that expired; a lock is any name, so the runner keeps the desktop, devices and data folders here too.
  *
- * @example const lease = await locks.acquire({ names: ['inbox'], position: 3, holder: testId }, stopped)
+ * @example const grant = await locks.reserve({ names: ['inbox'], position: 3, holder: testId }, stopped)
  */
 export class SharedLocks {
   readonly #clock: Clock
@@ -86,15 +86,6 @@ export class SharedLocks {
 
   constructor(clock: Clock = monotonicClock) {
     this.#clock = clock
-  }
-
-  /**
-   * Resolves with the lease once every lock in `request` is the attempt's. Resolves with undefined, holding nothing,
-   * when `stopped` settles first. It waits as long as that takes.
-   */
-  async acquire(request: LockRequest, stopped: Promise<void>): Promise<LockLease | undefined> {
-    const grant = await this.reserve(request, stopped)
-    return grant.ok ? grant.lease : undefined
   }
 
   /**

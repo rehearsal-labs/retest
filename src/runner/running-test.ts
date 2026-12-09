@@ -276,9 +276,6 @@ type InFlight = {
 const testPickerAdvice = 'To give a picker files, wrap the action that opens it in page.fileChooser(), or call setInputFiles() on the file input.'
 const playwrightPickerAdvice = "Retest's Playwright compatibility cannot give a page files yet."
 
-// Commands that open a document, which the navigation budget times rather than the action budget.
-const navigationKinds: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward'])
-
 // The classes a poller gives a check whose time ran out on a look that fails it.
 const checkClasses: ReadonlySet<FailureClass> = new Set<FailureClass>(['not_found', 'ambiguous', 'check_failed'])
 
@@ -966,7 +963,7 @@ export class RunningTest {
   #budgetOf(command: PageCommand): number {
     const { timeouts } = this.#options
     if (command.kind.startsWith('observe')) return timeouts.test
-    return navigationKinds.has(command.kind) ? timeouts.navigation : timeouts.action
+    return isNavigationKind(command.kind) ? timeouts.navigation : timeouts.action
   }
 
   // A look of the parent's own check is answered to that check even once the test is over, so the check always ends, but

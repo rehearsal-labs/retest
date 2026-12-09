@@ -1,3 +1,4 @@
+import type { WaitedEvent } from '../api/page.ts'
 import type { DriverIdentity, NamedCapability } from '../driver/capabilities.ts'
 import type { Failure } from '../protocol/failures.ts'
 import { notSupported } from '../driver/capabilities.ts'
@@ -5,9 +6,6 @@ import { notSupported } from '../driver/capabilities.ts'
 // Waits set up with `page.waitForEvent()`, before their action (C-032). The Playwright driver arms a page for one the
 // moment it arrives, before the command that opens what it waits for. A page that cannot is refused such a wait by
 // name, and the wrapping forms stay its own.
-
-/** What a test can wait for with `page.waitForEvent()`. */
-export type WaitedEvent = 'dialog' | 'popup' | 'filechooser' | 'download'
 
 // The form that wraps the action, which every driver serves.
 const wrapping: Readonly<Record<WaitedEvent, string>> = {

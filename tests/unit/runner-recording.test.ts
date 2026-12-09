@@ -261,7 +261,7 @@ export default defineConfig({
     const root = tempProject({ 'retest.config.ts': config('recording: { record: true },'), 'tests/tasks.retest.ts': tests })
     const missing = await recordProject(root, { files: ['tests/tasks.retest.ts'], startMedia: fakeMediaStarter({ refuse: 'spawn ENOENT' }).start })
     const required = tempProject({ 'retest.config.ts': config('recording: { record: true, required: true },'), 'tests/tasks.retest.ts': tests })
-    const strict = await recordProject(required, { files: ['tests/tasks.retest.ts'], media: { executable: '/missing/ffmpeg' }, startMedia: fakeMediaStarter({ refuse: 'spawn /missing/ffmpeg ENOENT' }).start })
+    const strict = await recordProject(required, { files: ['tests/tasks.retest.ts'], startMedia: fakeMediaStarter({ refuse: 'spawn /missing/ffmpeg ENOENT' }).start })
 
     test("keeps every test's outcome and names the missing evidence on each", () => {
       for (const run of [missing, strict]) {
@@ -312,7 +312,7 @@ test('saves a task', async ({ page }) => {
     })
   })
 
-  describe('a media process that crashes during a test', async () => {
+  describe('a recording lost during a test', async () => {
     const two = `import { expect, test } from 'retest'
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -320,7 +320,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 test('first', async ({ page }) => {
   await page.goto('/')
   await pause(100)
-  await page.getByTestId('task-title').fill('crash now')
+  await page.getByTestId('task-title').fill('lose it')
   await pause(100)
   await expect(page.getByTestId('save-task')).toBeVisible()
 })
@@ -338,7 +338,7 @@ test('second', async ({ page }) => {
       startMedia: media.start,
       fake: {
         onCommand: (command) => {
-          if (command.kind === 'fill' && command.value === 'crash now') media.started[0]?.crash()
+          if (command.kind === 'fill' && command.value === 'lose it') media.started[0]?.recordings[0]?.lose()
         },
       },
     })
@@ -350,16 +350,12 @@ test('second', async ({ page }) => {
       assert.equal(run.result.exitCode, 0)
     })
 
-    test('names the lost recording, and the next test records on a new process', () => {
+    test('names the lost recording, and the next test records on the same process', () => {
       assert.equal(first?.recordings?.[0]?.status, 'unavailable')
-      assert.equal(first?.recordings?.[0]?.gaps[0]?.code, 'media_process_lost')
-      const lost = eventsOfType(run.events, 'media.lost')
-      assert.equal(lost.length, 1)
-      assert.deepEqual({ recordings: lost[0]?.recordings, restart: lost[0]?.restart }, { recordings: 1, restart: true })
-      assert.equal(media.started.length, 2)
+      assert.equal(first?.recordings?.[0]?.gaps[0]?.code, 'recording_lost')
+      assert.equal(media.started.length, 1)
       assert.equal(second?.recordings?.[0]?.status, 'complete')
-      assert.deepEqual(eventsOfType(run.events, 'media.started').map((event) => event.media.start), [1, 2])
-      assert.equal(eventsOfType(run.events, 'media.closed').length, 2, 'both processes were confirmed closed')
+      assert.equal(eventsOfType(run.events, 'media.closed').length, 1)
       assert.deepEqual(run.result.evidenceStatus?.attempts, { complete: 1, partial: 0, unavailable: 1, notRequested: 0 })
       assert.deepEqual(rebuildRecordedResult(run.events), run.written)
     })

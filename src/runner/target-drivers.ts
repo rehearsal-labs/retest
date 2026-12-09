@@ -1,4 +1,4 @@
-import type { DriverName } from '../driver/contract.ts'
+import type { NativeKind } from '../driver/contract.ts'
 import type { LoadedApp, LoadedChromiumTarget, LoadedElectronTarget, LoadedFirefoxTarget, LoadedNativeTarget, LoadedTarget, LoadedWebKitTarget } from '../config/loaded.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Variant } from '../protocol/variant.ts'
@@ -18,10 +18,7 @@ export type WebTargetDriver =
 
 export type TargetDriver = WebTargetDriver | { ok: true; driver: 'ios-simulator' | 'macos' | 'android'; target: LoadedNativeTarget }
 
-const driverNames: Readonly<Record<DriverName, string>> = {
-  chromium: 'Chromium',
-  firefox: 'Firefox',
-  webkit: 'WebKit',
+const driverNames: Readonly<Record<NativeKind, string>> = {
   'ios-simulator': 'iOS simulator apps',
   macos: 'macOS apps',
   android: 'Android apps',
@@ -104,7 +101,7 @@ function nativeOnWindows(app: string, target: LoadedNativeTarget): WebTargetDriv
   return { ok: false, failure: { class: 'setup_failed', message: `${key} is ${kind}.`, details: { app, target: target.name, driver: target.platform } } }
 }
 
-function noDriver(app: string, target: string, driver: DriverName): WebTargetDriver {
+function noDriver(app: string, target: string, driver: NativeKind): WebTargetDriver {
   const message = `Retest has no driver for ${driverNames[driver]} yet, so it cannot start the target ${target} of the app ${app}.`
   return { ok: false, failure: { class: 'setup_failed', message, details: { app, target, driver } } }
 }

@@ -1,13 +1,11 @@
 import type { CommandResult, Observation, PageObservation } from '../protocol/commands.ts'
 import type { Failure, FailureDetail } from '../protocol/failures.ts'
-import type { LocatorCheckRecord } from '../protocol/locator-checks.ts'
 import type { ObservedFacts } from '../protocol/look-facts.ts'
 import type { PageFacts } from '../protocol/page-facts.ts'
 import type { Schema } from '../protocol/schema.ts'
 import { isNavigationKind } from '../protocol/commands.ts'
 import { evaluationTextKeys, isEvaluationPart } from '../protocol/evaluation.ts'
 import { hostCheckRecordSchema } from '../protocol/host-check.ts'
-import { mapLocatorCheckText } from '../protocol/locator-checks.ts'
 import { locatorRecipeSchema } from '../protocol/locator.ts'
 import { cleanTitle, recordedTitle, titleReadLimit } from '../protocol/page-facts.ts'
 import { isPlainObject, parse } from '../protocol/schema.ts'
@@ -199,15 +197,6 @@ export class Redactor {
     return cleaned === undefined ? undefined : recordedTitle(this.redact(cleaned))
   }
 
-  /**
-   * A locator check with every value in its expected text redacted, as the parent records what it judged.
-   *
-   * @example redactor.redactCheck({ matcher: 'toHaveText', text: 'Hi hunter2' }) // { matcher: 'toHaveText', text: 'Hi {{password}}' }
-   */
-  redactCheck(check: LocatorCheckRecord): LocatorCheckRecord {
-    return mapLocatorCheckText(check, (text) => this.redact(text))
-  }
-
   /** An observation with the page text in it redacted, as the test process receives one, a check's and a read's text facts included. */
   redactObservation(observation: Observation): Observation {
     const { text, value, items, near, facts } = observation
@@ -325,7 +314,6 @@ export class Redactor {
     if (typeof detail === 'string') return this.redact(detail)
     return detail !== null && typeof detail === 'object' ? { ...detail, text: this.redact(detail.text) } : detail
   }
-
 }
 
 // A host check is recorded in its events, in `run.started` and in the result, and a locator in every event about

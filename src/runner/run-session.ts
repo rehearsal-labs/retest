@@ -21,7 +21,7 @@ import type { Reporter } from '../reporters/reporter.ts'
 import type { ProcessExit } from '../shared/process-exit.ts'
 import type { ArtifactReference, RetentionMoment } from '../store/artifacts.ts'
 import type { RunStore } from '../store/run-store.ts'
-import type { LaunchBrowser, LaunchElectron, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
+import type { LaunchBrowser, LaunchElectron, Opened, ReadyTarget as WebReadyTarget } from './browser-pool.ts'
 import type { ChildOutput, RunOptions, Selection, StopReason } from './contract.ts'
 import type { HostChecks, TestHostCheck } from './host-checks.ts'
 import type { RunOutcome } from './outcome.ts'
@@ -173,7 +173,6 @@ const notCaptured = 'popups are not captured'
 const popupNotRecorded = 'Popups are not captured, so Retest did not record this page.'
 const windowNotRecorded = "Retest records an Electron app's first window only, so it did not record this window."
 
-type Opened<T> = { ok: true; value: T } | { ok: false; failure: Failure }
 /**
  * One attempt as its events and result name it, and the host checks it has. `variant` is absent in milestone 1's
  * mode.
@@ -561,7 +560,7 @@ export class RunSession {
     // A web page, a simulator's display or a Mac app records in Retest's own process over Playwright's ffmpeg.
     if (this.#recordsApps) {
       this.#media = new RunMedia({
-        location: startMedia !== undefined && discoverMedia === undefined && options.media !== undefined ? options.media : signal => discoverMedia === undefined ? discoverPlaywrightMedia(process.env) : discoverMedia(options.media, process.env, timeouts.setup, signal),
+        location: signal => discoverMedia === undefined ? discoverPlaywrightMedia(process.env) : discoverMedia(process.env, timeouts.setup, signal),
         start: startMedia ?? startPlaywrightMedia,
         env: withoutVariables(process.env, this.#hiddenVariables),
         signal: options.signal,
@@ -2015,7 +2014,7 @@ export class RunSession {
     if (media === undefined) return undefined
     const { cleanup, setup } = this.#options.timeouts
     const recorder = new AttemptRecorder({
-      media: () => media,
+      media,
       runId: this.#runId,
       runFolder: this.#store.directory,
       testId: described.testId,

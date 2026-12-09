@@ -122,7 +122,6 @@ function stepOf(stepId: string | undefined): { stepId?: string } {
   return stepId === undefined ? {} : { stepId }
 }
 
-
 function answerOf(request: RouteRequest): { answer?: RouteAnswerSummary } {
   return request.kind === 'add' ? { answer: summarizeRouteAnswer(request.answer) } : {}
 }

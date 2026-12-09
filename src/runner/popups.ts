@@ -262,6 +262,3 @@ export class AttemptPopups implements PopupRegistry {
     return [...this.#popups.values()].filter((popup) => popup.open).map((popup) => popup.page).reverse()
   }
 }
-
-// A native app opens no page of a browser; any other page without popups belongs to an engine that refuses them.
-
