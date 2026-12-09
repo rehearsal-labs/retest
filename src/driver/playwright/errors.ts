@@ -59,6 +59,19 @@ export function navigationErrorText(error: unknown): string {
   return playwrightErrorText(error).replace(/ at \S+$/, '')
 }
 
+// What each engine says when nothing accepts the connection (docs/compatibility): Chromium and Firefox name it, and
+// WebKit says it could not connect, in other words on macOS, Windows and Linux.
+const refusedWords = /^net::ERR_CONNECTION_REFUSED$|^NS_ERROR_CONNECTION_REFUSED$|^Could not connect to (?:the )?server\.?$|^Could not connect to .+: Connection refused$/
+
+/**
+ * Whether a navigation error's own words (`navigationErrorText`) say that nothing accepted the connection, on any engine.
+ *
+ * @example connectionRefused('Could not connect to the server.') // true
+ */
+export function connectionRefused(errorText: string): boolean {
+  return refusedWords.test(errorText)
+}
+
 /**
  * A refusal the driver decides where it does not know the words of the command it stops, such as a look that finds a
  * frame's element is no frame: thrown through the command, and worded by `failureFromPlaywright` with the command's

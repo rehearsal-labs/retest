@@ -22,6 +22,7 @@ import {
   closedReason,
   commandStopped,
   connectionEnded,
+  connectionRefused,
   failureFromPlaywright,
   isAborted,
   isBetweenDocuments,
@@ -520,6 +521,12 @@ describe('Playwright error translation and withInputSaid', () => {
       assert.equal(navigationErrorText(refused), 'net::ERR_CONNECTION_REFUSED')
       assert.equal(navigationErrorText(thrown('page.goto: NS_ERROR_CONNECTION_REFUSED')), 'NS_ERROR_CONNECTION_REFUSED')
       assert.equal(navigationErrorText(thrown('page.goto: Could not connect to server')), 'Could not connect to server')
+    })
+
+    test('say nothing accepted the connection in the words of each engine and system', () => {
+      const refusedTexts = ['net::ERR_CONNECTION_REFUSED', 'NS_ERROR_CONNECTION_REFUSED', 'Could not connect to the server.', 'Could not connect to server', 'Could not connect to 127.0.0.1: Connection refused']
+      for (const text of refusedTexts) assert.equal(connectionRefused(text), true, text)
+      for (const text of ['net::ERR_NAME_NOT_RESOLVED', 'NS_ERROR_UNKNOWN_HOST', 'net::ERR_PROXY_CONNECTION_FAILED', 'Could not connect: Connection refused by proxy']) assert.equal(connectionRefused(text), false, text)
     })
 
     test('are read from anything thrown, an error or not', () => {

@@ -33,7 +33,7 @@ import { holdLaunch, prepareOwnedLaunch } from '../../shared/process-system.ts'
 import { Call } from './call.ts'
 import { playwrightCapabilities } from './capabilities.ts'
 import { holdChromeSession } from './chrome-capture.ts'
-import { closedReason, connectionEnded, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
+import { closedReason, connectionEnded, connectionRefused, failureFromPlaywright, isTimeout, navigationErrorText, playwrightErrorText } from './errors.ts'
 import { loadPlaywright, playwrightVersion, quietPlaywright } from './library.ts'
 import { contextRefusal, noteContextOptions } from './runtime-context.ts'
 import { firefoxPreferences, firstSaveWaitMs, firstSessionSave } from './runtime-firefox.ts'
@@ -1001,7 +1001,14 @@ async function navigationFailure(session: PageSession, error: unknown, verb: str
   const errorText = navigationErrorText(error)
   const abandoned = namesItsReason(errorText) ? undefined : await givenUpAddress(session, call)
   if (abandoned !== undefined) return gaveUp(verb, abandoned, session.navigation.url)
-  return { class: 'not_actionable', message: `Could not ${command}: ${asSentence(errorText)}`, details: { url: address, errorText } }
+  return { class: 'not_actionable', message: `Could not ${command}: ${asSentence(errorText)}${nothingAnswers(errorText, address, session.baseUrl)}`, details: { url: address, errorText } }
+}
+
+// The advice for an address of the app's base URL where nothing accepts the connection: the app is not up there.
+function nothingAnswers(errorText: string, address: string, baseUrl: string | undefined): string {
+  const origin = URL.parse(address)?.origin
+  if (!connectionRefused(errorText) || origin === undefined || origin !== URL.parse(baseUrl ?? '')?.origin) return ''
+  return `\nNothing answers at ${origin}. Start the app there, or set start in retest.config.ts so Retest starts it. See docs/start.md#starting-the-app-server.`
 }
 
 // Whether the browser named a reason of its own for a navigation it had an answer to: a Chromium code other than its
