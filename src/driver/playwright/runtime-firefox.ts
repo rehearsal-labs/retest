@@ -1,10 +1,10 @@
 // Firefox's own records of what a page did (R1). Playwright's Firefox keeps its pages' addresses in its history and its
 // session store, in its profile, so a page that put a typed secret into its address left it on disk. These preferences,
-// written into the profile at the launch, keep its history, its closed pages and its fields' values out of the profile.
-// None changes what a page can do, except that a visited link no longer shows as visited. The session store still saves
-// once, about two seconds after the launch, which on Linux and Windows can hold a window a test closed by then, and the
-// HTTP cache keeps each address fetched. The profile is a temporary folder the close removes. As Firefox quits it saves
-// its session again, so the driver ends it instead of asking it to quit (runtime.ts).
+// written into the profile at the launch, keep its history, its closed pages, its fields' values and its HTTP cache out
+// of the profile. None changes what a page can do, except that a visited link no longer shows as visited. The session
+// store still saves once, about two seconds after the launch, which on Linux and Windows can hold a window a test closed
+// by then. The profile is a temporary folder the close removes. As Firefox quits it saves its session again, so the
+// driver ends it instead of asking it to quit (runtime.ts).
 
 /** The preferences every Firefox on the Playwright driver starts with, and what each stops it keeping. */
 export const firefoxPreferences: Readonly<Record<string, boolean | number>> = {
@@ -21,4 +21,6 @@ export const firefoxPreferences: Readonly<Record<string, boolean | number>> = {
   'browser.sessionstore.interval.idle': 2_147_483_647,
   // No field's value is kept to be offered again, in formhistory.sqlite.
   'browser.formfill.enable': false,
+  // The HTTP cache keeps what it fetched in memory alone, so no address it fetched is written to cache2 in the profile.
+  'browser.cache.disk.enable': false,
 }

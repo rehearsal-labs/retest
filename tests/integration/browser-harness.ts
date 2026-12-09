@@ -123,8 +123,11 @@ export async function openApp(t: TestContext, options?: TaskAppOptions): Promise
 
 export type Pages = { url: string; posts(path: string): number }
 
-/** `hold` gives a promise each page request waits for before it is answered, as a slow or silent server would. */
-export type ServeOptions = { hold?: () => Promise<void> }
+/**
+ * `hold` gives a promise each page request waits for before it is answered, as a slow or silent server would.
+ * `cacheControl` replaces the pages' `no-store`, for a page a browser's cache may keep.
+ */
+export type ServeOptions = { hold?: () => Promise<void>; cacheControl?: string }
 
 /** Serves fixed HTML at each path, counts POST requests by path, and never finishes a response to `/hang`. */
 export async function servePages(t: TestContext, pages: Record<string, string>, options: ServeOptions = {}): Promise<Pages> {
@@ -142,7 +145,7 @@ export async function servePages(t: TestContext, pages: Record<string, string>, 
       return
     }
     const html = pages[path]
-    response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
+    response.writeHead(html === undefined ? 404 : 200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': options.cacheControl ?? 'no-store' })
     response.end(html ?? 'Not found')
   })
   server.listen(0, '127.0.0.1')
