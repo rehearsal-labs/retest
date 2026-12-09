@@ -67,7 +67,7 @@ function appParts(pages: readonly PageAudit[], scale: number): Measured[] {
 
 function naming(pages: readonly PageAudit[], max: number): Measured {
   const unnamed = pages.map(({ controls }) => controls.filter((control) => control.name.trim() === '' && control.testId === null))
-  const problems = pages.flatMap(({ url, controls }, page) => [...Map.groupBy(unnamed[page] ?? [], (control) => control.role)].map(([role, each]) => ({ share: each.length / controls.length / pages.length, where: url, what: `${counted(each.length, role)} ${each.length === 1 ? 'has' : 'have'} no name: ${listWords(each.slice(0, 3).map(({ tag }) => short(tag)), 'and')}. Add an aria-label, a label or a data-testid.` })))
+  const problems = pages.flatMap(({ url, controls }, page) => [...Map.groupBy(unnamed[page] ?? [], (control) => control.role)].map(([role, each]) => ({ share: each.length / controls.length / pages.length, where: url, what: `${counted(each.length, role)} ${each.length === 1 ? 'has' : 'have'} no name: ${listWords(each.slice(0, 3).map(({ tag }) => short(tag)), 'and')}. Give ${each.length === 1 ? 'it' : 'each'} a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find ${each.length === 1 ? 'it' : 'them'}.` })))
   const total = sum(pages.map(({ controls }) => controls.length))
   return { id: 'naming', max, problems, facts: total === 0 ? '0 controls' : `${total - sum(unnamed.map((each) => each.length))} of ${counted(total, 'control')} named` }
 }

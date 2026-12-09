@@ -99,7 +99,7 @@ describe('retest score grading', () => {
     const result = scorePage(messy)
     assert.deepEqual(result.fixes, [
       { points: 17, where: url, what: '2 buttons are named "Delete", under heading "Milk" and under heading "Eggs". Give each a name of its own, such as an aria-label that names its item.' },
-      { points: 14, where: url, what: '2 buttons have no name: <button class="button-icon"> and <button class="button-icon">. Add an aria-label, a label or a data-testid.' },
+      { points: 14, where: url, what: '2 buttons have no name: <button class="button-icon"> and <button class="button-icon">. Give each a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find them.' },
       { points: 7, where: url, what: 'The page had 1 console error, first: boom. Fix what logs it.' },
       { points: 5, where: url, what: 'A container cuts off the words of 1 button. Let the text wrap, or shorten it with an ellipsis.' },
       { points: 5, where: url, what: '1 image did not load: http://127.0.0.1:4173/logo.png. Fix each address.' },
