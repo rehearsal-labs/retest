@@ -184,7 +184,7 @@ test('a kept simulator stays on, is found by its name and cleaned, is made again
   await nothingLeft(setup.fake)
 })
 
-test('a kept simulator whose test did not end clean is deleted at close, is gone, and is made again by the next start', darwinOnly, async (t) => {
+test('a kept simulator discarded after a failed clean-up is deleted at close, is gone, and is made again by the next start', darwinOnly, async (t) => {
   await ownHome(t)
   const setup = await setUp(t)
   const first = await start(setup, { fresh: false })
@@ -196,8 +196,9 @@ test('a kept simulator whose test did not end clean is deleted at close, is gone
   assert.ok(opened.ok)
   if (!opened.ok) return
   await opened.session.dispose(10_000)
+  first.runtime.discard()
   await first.runtime.close(30_000)
-  assert.equal(first.runtime.gone(), true, 'a used simulator not cleaned after is deleted')
+  assert.equal(first.runtime.gone(), true, 'a discarded simulator is deleted')
   assert.deepEqual(devices(setup.fake.root), [])
 
   const again = await start(setup, { fresh: false })
@@ -205,7 +206,19 @@ test('a kept simulator whose test did not end clean is deleted at close, is gone
   if (!again.ok) return
   assert.deepEqual([again.runtime.execution.device?.name, again.runtime.udid === udid], [name, false], 'the next start makes it again under its name')
   await again.runtime.close(30_000)
-  assert.equal(again.runtime.gone(), false, 'a kept simulator no test used stays on')
+  assert.equal(again.runtime.gone(), false, 'a kept simulator not discarded stays on')
+  assert.deepEqual(await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 }), { removed: [name], problems: [] })
+  await nothingLeft(setup.fake)
+})
+
+test('a kept simulator stays when WebDriverAgent fails to start in it, and is removed on request after the cache folder was cleared', darwinOnly, async (t) => {
+  const home = await ownHome(t)
+  const setup = await setUp(t, { executorStart: 'fail' })
+  const failed = await start(setup, { fresh: false })
+  assert.equal(failed.ok, false)
+  const name = 'retest-kept-1 iPhone 17 (26.5)'
+  assert.deepEqual(devices(setup.fake.root).map((device) => isPlainObject(device) && device['name']), [name], 'a failed start ran no test on it, so it stays')
+  await rm(join(home, 'Library'), { recursive: true, force: true })
   assert.deepEqual(await removeKeptSimulators(setup.fake.tools, { timeoutMs: 30_000 }), { removed: [name], problems: [] })
   await nothingLeft(setup.fake)
 })

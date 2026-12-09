@@ -39,6 +39,7 @@ export const iosSimulatorResetPolicy: NativeResetPolicy = {
     { state: 'The Mac: its network, its clock and the simulator runtime itself', how: 'Shared by every simulator on the Mac.' },
     { state: 'The WebDriverAgent build in the executor cache', how: 'Built once for the pinned set and installed into each simulator by xcodebuild.' },
     { state: "Photos, contacts and data of the simulator's own apps, its settings, its logs and other apps on it", how: 'A kept simulator keeps them across tests and runs. With fresh: true each test gets a new simulator.' },
+    { state: "The simulator's pasteboard while a test runs", how: "Not checked. Simulator.app, while it is open, shares the Mac's pasteboard with a booted simulator. The reset after each test is checked." },
   ],
   contract: { appData: 'reset', keychain: 'reset' },
 }

@@ -312,9 +312,10 @@ export async function removeKeptSimulators(tools: NativeTools, bounds: RequestBo
   if (!Array.isArray(listed)) return { removed: [], problems: [listed.message] }
   const removed: string[] = []
   const problems: string[] = []
+  await mkdir(dirname(keptLock('making')), { recursive: true })
   for (const device of listed.filter((each) => keptName.test(each.name))) {
     const held = await holdKernelLock({ path: keptLock(device.name), tools, name: 'simulator lock' })
-    const failure = held.ok ? ((await shutdownSimulator(tools, device.udid, bounds)) ?? (await deleteSimulator(tools, device.udid, bounds))) : { message: held.reason === 'held' ? `${device.name} is in use by a run, so it stays.` : held.reason }
+    const failure = held.ok ? ((await shutdownSimulator(tools, device.udid, bounds)) ?? (await deleteSimulator(tools, device.udid, bounds))) : { message: held.reason === 'held' ? `${device.name} is in use by a run, so it stays. Run this again once that run ends.` : held.reason }
     if (held.ok) await endHolder(held.holder)
     if (failure === undefined) removed.push(device.name)
     else problems.push(failure.message)
@@ -347,6 +348,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
   readonly #kept: KeptSimulator | undefined
   // Whether a session opened since the kept simulator was last cleaned.
   #used = false
+  #discarded = false
   #gone = false
   #lost: string | undefined
   #closing: Promise<void> | undefined
@@ -545,6 +547,11 @@ export class IosSimulatorRuntime implements NativeRuntime {
     return true
   }
 
+  /** Has its close delete a kept simulator too, after a test whose clean-up failed. */
+  discard(): void {
+    this.#discarded = true
+  }
+
   /** Whether its close deleted the simulator and found nothing of it left. */
   gone(): boolean {
     return this.#gone
@@ -552,9 +559,9 @@ export class IosSimulatorRuntime implements NativeRuntime {
 
   /**
    * Ends everything the runtime started within `timeoutMs`: its sessions, WebDriverAgent, and a created simulator, which
-   * is shut down and deleted. A kept one stays on, unless its last test did not end clean: then it is deleted too, and
-   * the next start makes it again. Then it checks that nothing of them is left. Rejects with a `NativeError` naming what
-   * is left. A second call waits for the first.
+   * is shut down and deleted. A kept one stays on for the next start, which cleans it, unless `discard` was called after
+   * a clean-up that failed: then it is deleted too, and the next start makes it again. Then it checks that nothing of them
+   * is left. Rejects with a `NativeError` naming what is left. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -567,8 +574,7 @@ export class IosSimulatorRuntime implements NativeRuntime {
     const problems: string[] = []
     for (const session of this.#open) await session.dispose(Math.min(15_000, deadline.commandTimeoutMs)).catch((error: unknown) => problems.push(errorMessage(error)))
     problems.push(...(await stopExecutor(this.#client, this.#runner, deadline, this.#lost !== undefined)))
-    // A test that used the simulator and was not cleaned after had a session or a clean that failed.
-    const kept = this.#used ? undefined : this.#kept
+    const kept = this.#discarded ? undefined : this.#kept
     const left = kept === undefined ? await removeSimulator(this.#options.tools, this.udid, this.port, deadline, this.#executorProcesses) : await this.#putAway(kept)
     this.#gone = kept === undefined && left.length === 0
     problems.push(...left)
@@ -611,7 +617,8 @@ async function failStart(failure: Failure, created: Created, options: IosRuntime
     const problem = endProblem(entry, await endRecorded(options.tools, entry, 5000))
     if (problem !== undefined) problems.push(`The runner app: ${problem}`)
   }
-  if (created.udid !== undefined) problems.push(...(await removeSimulator(options.tools, created.udid, undefined, deadline)))
+  // A kept simulator is deleted only after a test's clean-up on it failed; a failed start ran no test, so it stays.
+  if (created.udid !== undefined && created.kept === undefined) problems.push(...(await removeSimulator(options.tools, created.udid, undefined, deadline)))
   if (created.udid === undefined && orphanName !== undefined) {
     const listed = await listSimulators(options.tools, { timeoutMs: deadline.commandTimeoutMs })
     if (!Array.isArray(listed)) problems.push(`Retest could not read the result of the unanswered simulator creation: ${listed.message}`)

@@ -196,9 +196,9 @@ export class AgentDeviceRuntime {
 
   /**
    * Ends everything the runtime started within `timeoutMs`: agent-device's session, shutting down a simulator or an
-   * emulator it booted, its daemon, and on iOS the simulator, which is deleted, then checks that no process of that
-   * simulator is left. Rejects with a `NativeError` naming what is left; the lease then stays held. A second call waits for
-   * the first.
+   * emulator it booted, its daemon, and on iOS a simulator made for this runtime, which is deleted, then checks that no
+   * process of that simulator is left. A kept simulator is cleaned and stays on. Rejects with a `NativeError` naming what
+   * is left; the lease then stays held. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)

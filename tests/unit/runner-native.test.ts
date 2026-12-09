@@ -657,7 +657,7 @@ test('checks a state the app never shows', { apps: ['phone'] }, async ({ phone }
         screen: stateScreen,
         tests: `import { expect, test } from 'retest'\n${twoTests}`,
         prepare: (app) => app.behaviours.set('DELETE /session/:session', { hang: true }),
-        gone: () => true,
+        deletes: true,
       })
       const results = run.result.files.flatMap((file) => file.tests)
       assert.deepEqual(results.map((result) => result.status), ['error', 'error'], 'each test ran, and its failed close is its error')

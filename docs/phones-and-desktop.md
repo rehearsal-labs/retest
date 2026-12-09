@@ -89,7 +89,8 @@ phone: { platform: 'ios-simulator', appPath: './TaskPhone.app', device: 'iPhone 
 
 A kept simulator that does not clean or answer is deleted and made again.
 The run says so in one line: `Retest deleted its kept simulator and made a new one: <reason>`.
-When a test's clean-up fails, Retest deletes its simulator, and the next test starts at once on a new one.
+This was checked with a stand-in only, not yet on a real simulator.
+When a test's clean-up fails, Retest deletes its simulator, so the next test does not wait for it.
 Each worker keeps a simulator of its own, so tests on one device type and runtime run side by side, such as on `retest-kept-2 iPhone 17 (26.5)`.
 A second Retest process running at the same time keeps its own too.
 Delete the kept simulators with `npx retest doctor --remove-simulators`. One that a run is using stays.
@@ -98,7 +99,8 @@ On one Mac with 14 cores and 36 GB, a small test took 11 to 12 s on a kept simul
 On the same Mac, 12 small tests on six device types took 208 s with 1 worker, 122 s with 2, 98 s with 4 and 66 s with 6, and all passed.
 On the same Mac, 8 small tests on one iPhone took 89 s with 1 worker, 55 to 57 s with 2 and 43 s with 4, and all passed.
 That was once each worker had its simulator.
-Retest makes new kept simulators one at a time, about 40 s each, so a worker whose simulator exists does not wait.
+Retest makes new kept simulators one at a time, about 40 s each.
+A worker whose simulator exists does not wait for that.
 The first run with 4 workers took 195 s, and 6 of 8 tests passed.
 Each first boot still loaded the Mac, up to a load of 547.
 Two tests failed where Retest could not read the Mac's processes in time.

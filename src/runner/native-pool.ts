@@ -66,6 +66,8 @@ export type NativePoolRuntime = Omit<NativeRuntime, 'openSession'> & {
   readonly reusable?: () => boolean
   /** Cleans the device after its test, before `reusable` is asked; false when it could not. */
   readonly recycle?: (timeoutMs: number) => Promise<boolean>
+  /** Has its close delete the device, where it can, after a test whose clean-up failed. */
+  readonly discard?: () => void
   /** Whether its close proved the device gone, deleted or no longer running, so nothing a test ran on it can still run. */
   readonly gone?: () => boolean
 }
@@ -350,6 +352,7 @@ export class NativeBrowserAdapter implements OwnedBrowser {
     // Only a runtime whose app closed without a failure can serve another test; any other closes here.
     const kept = failures.length === 0 && (await this.#options.runtime.recycle?.(deadline.commandTimeoutMs)) !== false && this.#options.keep?.() === true
     const failed = failures.length
+    if (failed > 0) this.#options.runtime.discard?.()
     if (!kept) await this.#options.close(deadline.commandTimeoutMs).catch((error: unknown) => failures.push(errorMessage(error)))
     if (this.#networkLock !== undefined) await endHolder(this.#networkLock).catch((error: unknown) => failures.push(errorMessage(error)))
     // A rejection keeps the lease held: a disconnected pipe is not proof that an app has ended. A device the close proved
