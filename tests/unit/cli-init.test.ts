@@ -351,9 +351,9 @@ describe('init without questions', () => {
     assert.equal(code, 0)
     const config = read(project, 'retest.config.ts')
     assert.match(config, /^import \{ chromium, defineConfig \} from 'retest'\n/)
-    assert.match(config, /\n {4}\/\/ chromium\(\) runs Playwright's Chromium, which npx retest install chromium installs, unless you add executablePath\.\n {4}admin: chromium\(\{\n/)
+    assert.match(config, /\n {4}\/\/ chromium\(\) runs Playwright's Chromium headless shell, which npx retest install chromium installs, unless you add executablePath\.\n {4}admin: chromium\(\{\n/)
     assert.match(config, /\n {6}baseUrl: 'http:\/\/localhost:4000',\n {6}start: \{ command: 'npm run dev', ready: 'http:\/\/localhost:4000' \},\n/)
-    assert.match(stdout, /\n\n {2}chromium\(\) runs Playwright's Chromium\. Install it with npx retest install --with-deps chromium\.\n\n {2}Next\n/)
+    assert.match(stdout, /\n\n {2}chromium\(\) runs Playwright's Chromium headless shell\. Install it with npx retest install --with-deps chromium\.\n\n {2}Next\n/)
   })
 
   test('an address alone names the app web; quotes in a command are escaped', async () => {

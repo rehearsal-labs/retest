@@ -20,8 +20,8 @@ WORKDIR /home/node/retest
 COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-# Playwright's own Chromium, Firefox and WebKit builds and the system libraries they need, as retest install installs
-# them. A chromium() target with no executablePath runs Playwright's Chromium, and its headless shell when headless;
+# Playwright's own Chromium, Firefox and WebKit builds and the system libraries they need, as retest install --headed
+# installs them. A chromium() target with no executablePath runs Playwright's Chromium, and its headless shell when headless;
 # both are linked at fixed paths for the tests that compare the shell with Chromium.
 USER root
 RUN npx playwright install-deps chromium firefox webkit && rm -rf /var/lib/apt/lists/*

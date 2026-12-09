@@ -445,7 +445,7 @@ describe('retest install', () => {
     assert.match(general.stdout.text, /\n {2}install \[engine\.\.\.\] +Install the browsers and pinned builds a run needs, or list what this machine holds\n/)
   })
 
-  test('names the engines it knows, and keeps --with-deps to a browser and --verify and --json to --list', { skip: unpinnedBuilds }, async () => {
+  test('names the engines it knows, and keeps --with-deps to a browser, --headed to chromium and --verify and --json to --list', { skip: unpinnedBuilds }, async () => {
     const typo = await install(['firefx'])
     assert.equal(typo.code, 2)
     assert.match(typo.stderr, /Unknown engine firefx\. Did you mean firefox\?/)
@@ -456,12 +456,15 @@ describe('retest install', () => {
     assert.match((await install(['--list', 'mac2'])).stderr, /--list takes no engines, received mac2\./)
     assert.match((await install(['mac2', '--with-deps'])).stderr, /--with-deps goes with a browser to install\./)
     assert.match((await install(['--list', '--with-deps'])).stderr, /--with-deps goes with a browser to install\./)
+    assert.match((await install(['firefox', '--headed'])).stderr, /--headed goes with chromium\./)
     assert.equal(fetches, 0)
   })
 
   test("says how a browser's install through Playwright's installer ended, in the columns of the others", () => {
     const style = createStyle(false)
     assert.equal(describeBrowserInstall('firefox', { ok: true }, style, 17), "  ✓ firefox          Playwright's Firefox, from Playwright 1.65.1's installer, installed\n")
+    assert.equal(describeBrowserInstall('chromium', { ok: true }, style, 17), "  ✓ chromium         Playwright's Chromium headless shell, from Playwright 1.65.1's installer, installed\n")
+    assert.equal(describeBrowserInstall('chromium', { ok: true }, style, 17, true), "  ✓ chromium         Playwright's Chromium and its headless shell, from Playwright 1.65.1's installer, installed\n")
     assert.equal(describeBrowserInstall('msedge', { ok: true }, style, 17), "  ✓ msedge           Microsoft Edge, from Playwright 1.65.1's installer, installed\n")
     assert.equal(describeBrowserInstall('chrome', { ok: false, message: "Playwright's installer exited with code 1: ERROR: Failed to install chrome", stopped: false }, style, 17), "  ✗ chrome           Playwright's installer exited with code 1: ERROR: Failed to install chrome\n")
   })

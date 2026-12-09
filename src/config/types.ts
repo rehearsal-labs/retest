@@ -114,9 +114,9 @@ type TargetSettings = ContextSettingsConfig & {
 }
 
 /**
- * Without `executablePath`, the target runs Playwright's own build of Chromium, which `retest install chromium`
- * installs; Playwright picks its headless build for a headless run. `executablePath`, relative to the config's folder,
- * runs what it names.
+ * Without `executablePath`, the target runs Playwright's own Chromium: its headless shell when headless, which
+ * `retest install chromium` installs, and the full browser when shown, which `retest install --headed chromium` adds.
+ * `executablePath`, relative to the config's folder, runs what it names.
  */
 export type ChromiumOptions = TargetSettings & { readonly executablePath?: string | undefined }
 /** `channel` defaults to stable. */

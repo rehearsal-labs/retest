@@ -84,7 +84,7 @@ function reportNotes(report: InitReport): string[] {
     notes.push('Add "type": "module" to package.json, so Node reads the tests as ES modules without guessing.')
   }
   if (answers?.browser === 'chromium' || answers?.browser === 'firefox' || answers?.browser === 'webkit') {
-    const named = answers.browser === 'chromium' ? 'Chromium' : answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
+    const named = answers.browser === 'chromium' ? 'Chromium headless shell' : answers.browser === 'firefox' ? 'Firefox' : 'WebKit'
     notes.push(`${answers.browser}() runs Playwright's ${named}. Install it with ${browserInstallCommand([answers.browser])}.`)
   }
   return notes

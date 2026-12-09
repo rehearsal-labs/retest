@@ -615,6 +615,7 @@ describe('context options', () => {
     assert.equal(installAdvice('Firefox', undefined), 'Install it with npx retest install firefox.')
     assert.equal(installAdvice('Chromium', undefined, '/ms-playwright'), 'Install it with npx retest install chromium; Retest looked in /ms-playwright, the folder PLAYWRIGHT_BROWSERS_PATH names.')
     assert.equal(installAdvice('Chromium', undefined, '0'), 'Install it with npx retest install chromium.')
+    assert.equal(installAdvice('Chromium', undefined, undefined, false), 'A shown Chromium is the full browser. Install it with npx retest install --headed chromium.')
     assert.equal(installAdvice('Chromium', 'chrome'), 'Install it with npx retest install chrome.')
     assert.equal(installAdvice('Chromium', 'msedge'), 'Install it with npx retest install msedge.')
     assert.equal(installAdvice('Chromium', 'chrome-beta'), "Install it from Google's own download page; retest install installs the stable release of Chrome and Edge alone.")

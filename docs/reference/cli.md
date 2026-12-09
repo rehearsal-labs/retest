@@ -40,11 +40,13 @@ Run as `npx retest <command> [options]`. Before installation, `npx --yes retest 
 ## `retest install` options
 
 Engines: `chromium` (default when omitted), `firefox`, `webkit`, `chrome`, `msedge`, `webdriveragent`, `mac2`, `supervisor`.
+`chromium` installs Chromium's headless shell and Playwright's `ffmpeg`, which a headless run needs.
 
 `retest install media` is removed and exits 2.
 Run `npx retest install chromium`, which installs Playwright's `ffmpeg` beside the browser.
 
 - `--with-deps`: install Linux system libraries with browsers via Playwright's installer.
+- `--headed`: with `chromium`, also install the full Chromium, which `--headed` and `headless: false` need.
 - `--list`: show pinned builds and local cache status without downloading.
 - `--verify`: with `--list`, read each installed build's files again and compare them with the install record.
 - `--json`: with `--list`, print one JSON document.
