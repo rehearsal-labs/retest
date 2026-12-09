@@ -164,9 +164,17 @@ What a run killed outright can still leave in the temporary folder, which no lau
 
 ### Firefox's own records (R1)
 
-Firefox starts with preferences that keep its history, its session store and the values of its fields out of its
+Firefox starts with preferences that keep its history, its closed pages and the values of its fields out of its
 profile (`runtime-firefox.ts`), since Playwright's Firefox kept an address a page put a typed secret into, and Retest's
-secret gate found it there. Chromium and WebKit keep neither.
+secret gate found it there. Chromium and WebKit keep neither. What Firefox still writes into its profile:
+
+- Its session store saves once, about two seconds after the launch. The launch does not wait for that save. On macOS
+  the save held none of the test's pages, open or closed. Earlier measurements found that on Linux and Windows the
+  store keeps one closed window whatever its limit, so there the save can hold a window a test closed by then.
+- Its HTTP cache keeps the address of each document it fetched.
+- As Firefox quits it saves its session again, so the driver ends it instead of asking it to quit.
+
+The profile is in the launch's own temporary folder, which the close removes, as above.
 
 ### The page's text for host checks
 
