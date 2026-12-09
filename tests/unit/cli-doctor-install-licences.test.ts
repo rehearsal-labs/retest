@@ -10,7 +10,7 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { dirname, join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
 import { listLicencePins, readCheckedNotice, readLicenceNotices } from '../../src/cli/commands/licences.ts'
-import { describeBrowserInstall, installerOf } from '../../src/cli/install/browser-install.ts'
+import { describeBrowserInstall, installerArguments, installerOf } from '../../src/cli/install/browser-install.ts'
 import { buildFolder, buildPlatform, cacheFolders, cacheVariable, findPin, pinnedBuilds } from '../../src/cli/install/builds.ts'
 import { installLicenceText, renderInspections } from '../../src/cli/install/report.ts'
 import { app, chrome, chromium, env, firefox } from '../../src/config/define.ts'
@@ -458,6 +458,12 @@ describe('retest install', () => {
     assert.match((await install(['--list', '--with-deps'])).stderr, /--with-deps goes with a browser to install\./)
     assert.match((await install(['firefox', '--headed'])).stderr, /--headed goes with chromium\./)
     assert.equal(fetches, 0)
+  })
+
+  test("tells Playwright's installer to install Chromium's headless shell alone, and the full Chromium too with --headed", () => {
+    assert.deepEqual(installerArguments({ browser: 'chromium', withDeps: false, headed: false }), ['install', '--only-shell', 'chromium'])
+    assert.deepEqual(installerArguments({ browser: 'chromium', withDeps: true, headed: true }), ['install', '--with-deps', 'chromium'])
+    assert.deepEqual(installerArguments({ browser: 'firefox', withDeps: false, headed: false }), ['install', 'firefox'])
   })
 
   test("says how a browser's install through Playwright's installer ended, in the columns of the others", () => {
