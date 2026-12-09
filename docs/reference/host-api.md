@@ -54,7 +54,7 @@ Key `RunOptions` fields:
 - `shard`: `{ current, total }` (from 1) to run one share of the test files and write a selection fingerprint into `result.json`.
 - `repeatEach`: whole number from 1 to run each chosen test that many times (setups run once per target).
 - `retries`: whole number from `0` to `100` (default: config `retries`, or `0`). Overrides the config. A wrong value fails as `usage` with exit `2`. Ignored when `keep` is set ([Retries](../run.md#retries)).
-- `diagnostics` and `recording`: override config blocks for one run. The `media` option is kept in the type for internal tests and does nothing in `runFiles`.
+- `diagnostics` and `recording`: override config blocks for one run.
 - `lastRunFile`: custom path or `false` to skip writing `.retest/last-run.json`.
 - Multiple `runFiles` calls can run concurrently in one process with separate roots and output folders.
 

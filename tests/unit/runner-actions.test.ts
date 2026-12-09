@@ -226,7 +226,7 @@ describe('the events of a scroll', () => {
   })
 })
 
-describe('every key Playwright names and a delay (lane D3, C-022)', () => {
+describe('every key Playwright names and a delay', () => {
   test('a key only the Playwright driver presses, and a delay, are refused by name on a driver that has neither, before the page sees them', async () => {
     const run = await scriptedTest()
     const key = await run.command(1, { kind: 'press', locator: { by: 'testId', value: 'task-title' }, key: 'F1' })
@@ -242,7 +242,7 @@ describe('every key Playwright names and a delay (lane D3, C-022)', () => {
   })
 })
 
-describe('keys held, text typed and a value typed key by key (lane D3, C-023)', () => {
+describe('keys held, text typed and a value typed key by key', () => {
   const typingDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver that types' }, [...fakeBrowserCapabilities, 'holdKeys', 'typeKeys', 'extra.everyKey'])
 
   test('a key held or let go records the key and how; text typed records its length and never its text', async () => {
@@ -290,7 +290,7 @@ describe('keys held, text typed and a value typed key by key (lane D3, C-023)', 
   })
 })
 
-describe('the events of a pointer action with options (lane D3)', () => {
+describe('the events of a pointer action with options', () => {
   const pointerDriver = declareDriver({ driver: 'playwright', drives: 'chromium', who: 'A driver with the pointer options' }, [
     ...fakeBrowserCapabilities,
     'doubleClick',
@@ -350,7 +350,7 @@ describe('a secret fill', () => {
 describe('a table row on a web page', () => {
   const namedRow = { by: 'role', role: 'row', name: 'Grace Hopper grace@example.com Engineer 3' } as const
 
-  test('a row found without a name or by its name, and a cell found by its name, reach the page (D163)', async () => {
+  test('a row found without a name or by its name, and a cell found by its name, reach the page', async () => {
     const seen: string[] = []
     const run = await scriptedTest({ fake: { onCommand: (sent) => seen.push(sent.kind) } })
     await run.command(1, { kind: 'observe', locator: { by: 'role', role: 'row' } })
@@ -365,7 +365,7 @@ describe('a table row on a web page', () => {
 // Before-action look, staleness, pinned element identity, and R7 touch input
 // ---------------------------------------------------------------------------
 
-describe('before-action look and dispatch (lane C2)', () => {
+describe('before-action look and dispatch', () => {
   const save: LocatorRecipe = { by: 'testId', value: 'save' }
   const field: LocatorRecipe = { by: 'testId', value: 'field' }
 
@@ -579,7 +579,7 @@ describe('before-action look and dispatch (lane C2)', () => {
       assert.deepEqual([...page.sent, ...own.sent], [])
     })
 
-    test('sends no look while a document is on its way, and looks once it has arrived (C-054)', async () => {
+    test('sends no look while a document is on its way, and looks once it has arrived', async () => {
       let opening = true
       const page = fakePage([seen(1)], { opening: () => opening })
       setTimeout(() => {
@@ -686,7 +686,7 @@ describe('before-action look and dispatch (lane C2)', () => {
     })
   })
 
-  describe('an element that changed after the look (stale, lane C2)', () => {
+  describe('an element that changed after the look (stale)', () => {
     test('a stale answer with nothing sent is one; the same class with input sent, or with no stale fact, is not', () => {
       assert.equal(isStale(stale(2)), true)
       assert.equal(isStale({ ok: false, failure: { class: 'not_actionable', message: 'covered', details: { inputSent: false } } }), false)
@@ -743,7 +743,7 @@ describe('before-action look and dispatch (lane C2)', () => {
     })
   })
 
-  describe('the element the runner judged is the element the action reaches (review finding 7)', () => {
+  describe('the element the runner judged is the element the action reaches', () => {
     test('the look is keyed, and the action goes pinned to the key of the element the look judged', async () => {
       const page = identityPage([{ ok: true, kind: 'click' }])
       assert.deepEqual(await sendAction(page, { kind: 'click', locator: save }, 400), { ok: true, kind: 'click' })
@@ -780,7 +780,7 @@ describe('before-action look and dispatch (lane C2)', () => {
     })
   })
 
-  describe('the action as the runner tells the page to send it (R7, lane C2)', () => {
+  describe('the action as the runner tells the page to send it (R7)', () => {
     const looking = { runnerLooks: true as const }
     test('on a touch screen a click is a tap, and a check or an uncheck taps', () => {
       assert.deepEqual(toldInput(looking, { kind: 'click', locator: save }, true), { kind: 'tap', locator: save })
@@ -1025,7 +1025,7 @@ describe('finding: locator forms, testIdAttribute, R9 and R1', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Input guard facts on action events (D28, D46, D127)
+// Input guard facts on action events
 // ---------------------------------------------------------------------------
 
 describe("the guard's facts on the step's record", () => {

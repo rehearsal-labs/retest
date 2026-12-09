@@ -86,7 +86,7 @@ describe('core runs', () => {
       assert.ok(!record.lines.some((line) => line.includes('Release checklist') && line.includes('"action.')), 'no action event holds the typed value')
     })
 
-    test("milestone 1's mode has no variants: no event or result carries one, and the browser names no app", () => {
+    test('the single-app mode has no variants: no event or result carries one, and the browser names no app', () => {
       assert.ok(record.events.every((event) => !('variant' in event) && !('variantKey' in event)))
       assert.ok(record.result.files.flatMap((file) => file.tests).every((result) => result.variant === undefined && result.variantKey === undefined))
       assert.equal(record.result.browsers, undefined)
@@ -608,10 +608,10 @@ describe('timeouts and driver answers', () => {
     run.running.close()
   })
 
-  // R4 and SURFACE part 5: a driver whose own call ran past its time answers `timeout` with how far its input got. Input
+  // R4: a driver whose own call ran past its time answers `timeout` with how far its input got. Input
   // sent, or that may have been, leaves the outcome unknown, so the step is `outcome_unknown` and the test an `error`, never
   // a failure of the app. One that sent nothing fails the step as a timeout, and so does one that says nothing of its
-  // input, as Retest's own drivers answer. A click that held keys says which may still be down (lane D3).
+  // input, as Retest's own drivers answer. A click that held keys says which may still be down.
   describe("a driver's timeout answer", () => {
     function timingOut(inputSent: boolean, message: string): (page: FakePage) => OwnedPage {
       return (page) => ({

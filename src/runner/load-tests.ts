@@ -8,9 +8,9 @@ import { describeExit } from '../shared/process-exit.ts'
 export type Loaded = { ok: true; tests: RegisteredTest[]; modules?: string[] } | { ok: false; failure: Failure }
 
 /** What a load came to, and the errors its process had reported while no test was running by the time it did. */
-export type LoadOutcome = { loaded: Loaded; errors: readonly Failure[] }
+type LoadOutcome = { loaded: Loaded; errors: readonly Failure[] }
 
-export type LoadOptions = {
+type LoadOptions = {
   file: string
   rootDir: string
   timeoutMs: number

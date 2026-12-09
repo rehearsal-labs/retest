@@ -2,7 +2,7 @@ import type { Variant } from '../protocol/variant.ts'
 import type { RunConfig } from './run-config.ts'
 import { variantKey } from '../protocol/variant.ts'
 
-export type Variants = { ok: true; variants: Variant[] } | { ok: false; message: string }
+type Variants = { ok: true; variants: Variant[] } | { ok: false; message: string }
 
 type Choices = ReadonlyMap<string, readonly string[]>
 

@@ -88,9 +88,9 @@ async function runCheck(context: PagesContext, page: AppPage | undefined, { chec
 
 /**
  * One read of an app's page for a host check, whether its browser is still there, asked before every look, and, from a
- * page that tells it, whether its main frame is on its way to another document, which holds the look (C-054).
+ * page that tells it, whether its main frame is on its way to another document, which holds the look.
  */
-export type HostCheckPage = {
+type HostCheckPage = {
   readonly readPage: (queries: readonly TextQuery[], timeoutMs: number) => Promise<PageReading>
   readonly connected: () => boolean
   readonly opening?: () => boolean
@@ -100,7 +100,7 @@ export type HostCheckPage = {
  * One host check to decide: the check, the app it names, that app's page, absent when the caller has none for it, its
  * time, the caller's stop and why it stopped, and the redaction of every value the caller has read.
  */
-export type HostCheckCall = {
+type HostCheckCall = {
   readonly check: HostCheck
   readonly app: string
   readonly page: HostCheckPage | undefined
@@ -114,7 +114,7 @@ export type HostCheckCall = {
  * One host check decided: stopped by the caller, or done with its status, its failure when it failed, what the last look
  * saw, how many looks it took in how long, and `lost` when the page could not be read, which stops the checks after it.
  */
-export type DecidedHostCheck =
+type DecidedHostCheck =
   | { readonly kind: 'stopped'; readonly failure: Failure }
   | { readonly kind: 'done'; readonly status: 'passed' | 'failed'; readonly failure?: Failure; readonly actual: HostCheckActual; readonly attempts: number; readonly timeoutMs: number; readonly durationMs: number; readonly lost: boolean }
 
@@ -165,7 +165,7 @@ async function readOnce(call: HostCheckCall, queries: readonly TextQuery[], dead
   if (page === undefined) return { status: 'unread', failure: failure('test_error', `The host check reads the page of ${app}, which this test does not have.`) }
   if (!page.connected()) return { status: 'unread', failure: failure('session_lost', `The browser of ${app} was gone, so Retest could not run the host check.`) }
   // A host check never reads the page an action is leaving: it waits while a document is on its way, as every look of
-  // the runner does, and a read once the time is up says the page was still opening (C-054, D97).
+  // the runner does, and a read once the time is up says the page was still opening.
   const opening = page.opening
   if (opening !== undefined) {
     const held = await bounded(awaitDocument({ openingDocument: opening }, deadline, undefined), timerMs(deadline.waitToEndMs + abortGraceMs), call.stopped)

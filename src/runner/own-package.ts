@@ -36,6 +36,11 @@ export function resolveOwnPackage(): string {
   const manifest: unknown = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
   const specifiers = exportedSpecifiers(manifest)
   registerHooks({ resolve: ownPackageResolver(specifiers, import.meta.url) })
+  return ownPackageName(manifest)
+}
+
+/** The package name test files import Retest by: the name in `manifest`, this copy's package.json unless given. */
+export function ownPackageName(manifest: unknown = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))): string {
   const name = isPlainObject(manifest) ? manifest['name'] : undefined
   if (typeof name !== 'string') throw new Error('The Retest package.json has no name.')
   return name

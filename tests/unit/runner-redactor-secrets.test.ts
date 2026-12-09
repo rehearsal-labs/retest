@@ -419,8 +419,8 @@ describe('redaction', () => {
       assert.deepEqual([tested?.failure?.message, tested?.cleanupFailures?.[0]?.message], ['saw {{password}}', '{{password}} stayed'])
     })
 
-    // Found by the milestone 2 verification: a page that put the value in its address wrote it percent-encoded, and
-    // the redactor knew only the value as typed.
+    // A page that puts the value in its address writes it percent-encoded, and the redactor must know more than the
+    // value as typed.
     test('hides a value in every form a URL gives it, and never a look-alike that decodes to something else', () => {
       const redactor = taught({ password: "it's a p@ss word/2" })
       const cases = [
@@ -439,7 +439,7 @@ describe('redaction', () => {
       assert.equal(taught({ token: 'abcd-1234_ok' }).redact('abcd-1234_ok abcd%2D1234_ok'), '{{token}} abcd%2D1234_ok', 'only the forms a URL writes')
     })
 
-    // Found by the review of toMatchAriaSnapshot: Playwright's ARIA tree joins a value's whitespace, writes it in double
+    // Playwright's ARIA tree joins a value's whitespace, writes it in double
     // quotes, escaped, when YAML needs them, and single-quotes a key whose name holds ': '.
     test('hides a value in every form an ARIA tree writes it', () => {
       const redactor = taught({ token: 'x: "y" \\ z', note: ' line one\n line  two ', name: `it's: "q"` })
@@ -599,7 +599,7 @@ describe('redaction', () => {
       })
     })
 
-    test("phase D's locator texts are free text in every step and in every locator a step holds: a description, alt text, a title, XPath and a filter's text", () => {
+    test("locator texts are free text in every step and in every locator a step holds: a description, alt text, a title, XPath and a filter's text", () => {
       const redactor = taught({ password: 'hunter2' })
       const locator: LocatorRecipe = {
         by: 'or',

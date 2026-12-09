@@ -525,7 +525,7 @@ async function recordingOn(t: TestContext, engine: WebEngine, url: string, optio
     runFolder,
   })
   const recorder = new AttemptRecorder({
-    media: () => media, runId: 'capture-run', runFolder, ...identity,
+    media, runId: 'capture-run', runFolder, ...identity,
     settings: { ...defaultRecordingSettings, record: true, fps: 10, size: { width: 320, height: 240 } },
     records: () => true, withheldFrom: () => undefined, marks: new Map(), clock, sequences: new ArtifactSequences(),
     timeouts: { start: setupMs, stop: closeMs, deadline: closeMs, finish: closeMs + 5000, release: closeMs },

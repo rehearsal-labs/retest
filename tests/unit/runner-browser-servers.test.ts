@@ -638,7 +638,7 @@ describe('browser pool', () => {
       assert.equal(launched.browsers.length, 1)
     })
 
-    test("milestone 1's browser names no app or target", async () => {
+    test("the single-app mode's browser names no app or target", async () => {
       const { pool: browsers, started } = pool({ named: false })
       await browsers.ensure(appOf('page', stable), stable)
       assert.deepEqual(started[0]?.info, { product: 'FakeChromium', version: '140.0.0.0', executablePath: '/fake/stable' })

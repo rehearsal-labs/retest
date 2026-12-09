@@ -25,8 +25,8 @@ type Placed = Attempt & { position: readonly number[] }
  * Orders the selected attempts, and the setups they need, into visits. Setups come first, each before the
  * setups that start from its state, once per target; then the rest, file by file in the order given, each
  * test's runs together. Consecutive attempts in one file share a visit. A borrowed file's setups run only for
- * the attempts that need them. `variants` false leaves milestone 1's attempts without a variant, so `lastFailed`
- * matches them by test id. With a `focus`, only the tests it keeps are chosen. A skipped test's attempts are chosen
+ * the attempts that need them. `variants` false leaves the single-app mode's attempts without a variant, so
+ * `lastFailed` matches them by test id. With a `focus`, only the tests it keeps are chosen. A skipped test's attempts are chosen
  * but left out of the visits, and need no setup.
  *
  * @example scheduleRun(plan, { grep: 'saves' }, true).visits
@@ -95,7 +95,7 @@ export function parseCount(value: string | number, label: string, least: number 
   return `${label} takes a whole number ${range}, not ${value === '' ? '""' : value}.`
 }
 
-export function checkShard(value: string | Shard, label = 'shard'): Shard | string {
+export function checkShard(value: string | Shard, label: string): Shard | string {
   const match = typeof value === 'string' ? /^([1-9]\d*)\/([1-9]\d*)$/.exec(value) : null
   const shard = typeof value === 'string' ? { current: Number(match?.[1]), total: Number(match?.[2]) } : value
   const shown = typeof value === 'string' ? value || '""' : `${shard.current}/${shard.total}`

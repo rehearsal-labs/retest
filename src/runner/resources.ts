@@ -43,7 +43,7 @@ export const hostResources: SharedLocks = new SharedLocks()
 export type ResourceNeed = { readonly kind: ResourceKind; readonly name: string; readonly key: string; readonly apps: readonly string[]; readonly count?: number }
 
 /** What a test's needs are computed from: its apps and the target each runs on, the config's apps, its locks, and the session owner when the run counts sessions. */
-export type NeedsSource = {
+type NeedsSource = {
   readonly apps: readonly string[]
   readonly targets: Variant
   readonly config: ReadonlyMap<string, LoadedApp>
@@ -122,7 +122,7 @@ export function sessionResource(target: LoadedTarget | undefined): SessionResour
  *
  * @example describeLeasePart({ kind: 'desktop', name: 'macos', apps: ['mac'] }, { mac: 'macos' }) // 'the desktop of mac=macos'
  */
-export function describeLeasePart(part: LeasePart, variant?: Variant): string {
+function describeLeasePart(part: LeasePart, variant?: Variant): string {
   const apps = listWords((part.apps ?? []).map((app) => (variant?.[app] === undefined ? app : variantKey({ [app]: variant[app] }))), 'and')
   const of = apps === '' ? '' : ` of ${apps}`
   switch (part.kind) {
@@ -154,7 +154,7 @@ export function describeLeaseParts(parts: readonly LeasePart[], variant?: Varian
 }
 
 /** How an attempt draws on the host's session budget, when the run counts sessions. */
-export type SessionDraw = { readonly budget: SessionBudget; readonly owner: string; readonly waitMs: number }
+type SessionDraw = { readonly budget: SessionBudget; readonly owner: string; readonly waitMs: number }
 
 /** One stage of an attempt's acquisition, as it is granted: its locks, its desktop, devices and data folders, or its sessions. */
 export type AcquiredStage =
@@ -265,7 +265,7 @@ export function partFree(need: ResourceNeed, apps: ReadonlyMap<string, HeldApp>)
  * which waits for the attempt's browser contexts to close, and says whether it gave them back now. Once the run is
  * ending nothing is bounded, since everything closes with it.
  */
-export type ReleaseOptions = {
+type ReleaseOptions = {
   readonly whenFree: (part: ResourceNeed) => Promise<void> | undefined
   readonly giveBackSessions: (sessions: SessionLease) => boolean
   readonly ending: boolean
@@ -274,7 +274,7 @@ export type ReleaseOptions = {
 }
 
 /** What did not come free within its time once the attempt let go, which stays held until it is, and what had really come back by then. */
-export type LeaseExpiry = { readonly held: readonly ResourceNeed[]; readonly released: readonly ResourceNeed[] }
+type LeaseExpiry = { readonly held: readonly ResourceNeed[]; readonly released: readonly ResourceNeed[] }
 
 /** The order a lease gives things back in: the reverse of the acquisition order. */
 export function releaseOrder(needs: readonly ResourceNeed[]): ResourceNeed[] {

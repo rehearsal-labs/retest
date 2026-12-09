@@ -49,7 +49,7 @@ describe('shared locks', () => {
 
   function asker(locks: SharedLocks, granted: Granted[]) {
     return (holder: string, names: readonly string[], position: number, stopped: Promise<void> = never): Promise<LockLease | undefined> => {
-      const asked = locks.acquire({ names, position, holder }, stopped)
+      const asked = locks.reserve({ names, position, holder }, stopped).then((grant) => (grant.ok ? grant.lease : undefined))
       void asked.then((lease) => {
         if (lease !== undefined) granted.push({ holder, lease })
       })
@@ -187,12 +187,12 @@ describe('shared locks', () => {
     test('a stop that comes after the grant leaves the lease with its holder, who releases it', async () => {
       const locks = new SharedLocks()
       const stop = Promise.withResolvers<void>()
-      const lease = await locks.acquire({ names: ['inbox'], position: 0, holder: 'first' }, stop.promise)
+      const grant = await locks.reserve({ names: ['inbox'], position: 0, holder: 'first' }, stop.promise)
       stop.resolve()
       await settle()
-      assert.ok(lease !== undefined)
+      assert.ok(grant.ok)
       assert.deepEqual([...locks.holders()], [['inbox', 'first']])
-      lease.release()
+      grant.lease.release()
       assert.equal(locks.holders().size, 0)
     })
   })

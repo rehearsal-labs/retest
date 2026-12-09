@@ -1374,7 +1374,7 @@ test('saves a draft', async ({ page }) => {
     })
   })
 
-  // C-004: a config that reads test ids from data-test, on a fake page whose driver finds by every locator form, as the
+  // A config that reads test ids from data-test, on a fake page whose driver finds by every locator form, as the
   // Playwright driver's does.
   const testIdConfig = config.replace('apps: { web:', "testIdAttribute: 'data-test',\n  apps: { web:")
   const findsEveryForm: FakeOptions = { capabilities: declareDriver({ driver: 'playwright', drives: 'chromium', who: 'The fake browser' }, [...fakeBrowserCapabilities, 'locatorForms']) }
@@ -1383,7 +1383,7 @@ test('saves a draft', async ({ page }) => {
     return browser.commands.filter((command) => command.kind === 'click').map((command) => ('locator' in command ? command.locator : undefined))
   }
 
-  describe("the config's test id attribute in a line (C-004)", () => {
+  describe("the config's test id attribute in a line", () => {
     test('a line on a held page reads test ids from the attribute of the config of the run that kept it', async (t) => {
       const { held, browser } = await heldPage({ configSource: testIdConfig, fake: findsEveryForm })
       t.after(() => held.release())

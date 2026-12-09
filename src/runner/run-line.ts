@@ -7,7 +7,7 @@ import type { HeldLineTools } from './held-page.ts'
 import type { MatchedLocators } from './matched-locators.ts'
 import type { BodyReport, InboxAccess, RunningTestOptions } from './running-test.ts'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { judgeVariables } from '../evaluation/judges.ts'
@@ -16,12 +16,12 @@ import { elapsedMs, monotonicClock } from '../protocol/deadline.ts'
 import { retestEventSchema } from '../protocol/events.ts'
 import { errorMessage, failure, withAlso } from '../protocol/failures.ts'
 import { testId, testTitle } from '../protocol/run-folder.ts'
-import { isPlainObject } from '../protocol/schema.ts'
 import { originOf } from '../protocol/url.ts'
 import { newAttemptId } from './attempt-id.ts'
 import { HeldPage, heldLineTools } from './held-page.ts'
 import { AttemptInbox } from './inbox.ts'
 import { loadTests } from './load-tests.ts'
+import { ownPackageName } from './own-package.ts'
 import { fileProcessFailure, laterTestsReason } from './process-failures.ts'
 import { Redactor } from './redactor.ts'
 import { abortGraceMs, RunningTest } from './running-test.ts'
@@ -129,7 +129,7 @@ type LineSetup = {
   readonly hiddenVariables: readonly string[]
   readonly environment?: Readonly<Record<string, string>>
   readonly onRelease?: HeldLineTools['onRelease']
-  /** The attribute the line's getByTestId reads, when the config names one other than data-testid (C-004). */
+  /** The attribute the line's getByTestId reads, when the config names one other than data-testid. */
   readonly testIdAttribute?: string
   /** Why no line may run on the page now, when something says so. */
   readonly refusal?: Failure
@@ -182,14 +182,6 @@ export async function runLine(on: HeldPage | LinePage, line: string, options: Li
 function lineSource(line: string, app: string): string {
   const alias = /^[A-Za-z_$][\w$]*$/.test(app) && !unbindable.has(app) ? [`  const ${app} = page`] : []
   return [`import { expect, inbox, secret, test } from ${JSON.stringify(ownPackageName())}`, '', `test(${JSON.stringify(lineTestName)}, async ({ page }) => {`, ...alias, line, '})', ''].join('\n')
-}
-
-// The package name test files import Retest by, which the line's process resolves to this copy.
-function ownPackageName(): string {
-  const manifest: unknown = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
-  const name = isPlainObject(manifest) ? manifest['name'] : undefined
-  if (typeof name !== 'string') throw new Error('The Retest package.json has no name.')
-  return name
 }
 
 async function runInProcess(setup: LineSetup, folder: string, startedAt: number, signal: AbortSignal | undefined): Promise<LineAnswer> {

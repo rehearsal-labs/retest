@@ -23,7 +23,7 @@ type RouteMessage = Extract<ChildMessage, { type: 'route' }>
  * ends, and Retest removes nothing before then. A refused change is the parent's own failure, as a refused wait for a
  * file is, which fails the test whatever its process claims; so is a request whose route's answer the browser refused,
  * which the page failed in its place. A pattern is redacted whole before it is cut, so no part of a secret is left at
- * the cut. A page takes routes by Playwright's rules, of the page or of its browser context (C-041, C-042).
+ * the cut. A page takes routes by Playwright's rules, of the page or of its browser context.
  */
 export class TestRoutes {
   readonly #host: TestHost
@@ -120,7 +120,6 @@ export class TestRoutes {
 function stepOf(stepId: string | undefined): { stepId?: string } {
   return stepId === undefined ? {} : { stepId }
 }
-
 
 function answerOf(request: RouteRequest): { answer?: RouteAnswerSummary } {
   return request.kind === 'add' ? { answer: summarizeRouteAnswer(request.answer) } : {}

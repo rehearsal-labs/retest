@@ -30,7 +30,7 @@ import { artifactPath } from '../store/artifacts.ts'
 // itself in a run that updates them.
 
 /** The text chunk a baseline keeps its device scale factor in, so a picture taken at another scale fails by name. */
-export const scaleKeyword = 'retest:scale'
+const scaleKeyword = 'retest:scale'
 
 /** A look's command, as the test process sent it. */
 export type PictureCommand = Extract<PageCommand, { kind: 'observeScreenshot' }>
@@ -141,23 +141,23 @@ export class ScreenshotBaselines {
  * One app's page as a screenshot check takes pictures of it: the page, the web engine it runs on, and why none may be
  * taken, for a page Retest compares no pictures of.
  */
-export type PictureApp = { page: OwnedPage; engine: WebEngine | undefined; refusal?: string }
+type PictureApp = { page: OwnedPage; engine: WebEngine | undefined; refusal?: string }
 
 /**
  * A picture a look took, as the parent keeps it: its bytes, scale, clip and pixels, when the parent asked for it on the
  * monotonic clock, since when the check's pictures have been the same, from the first of the run of equal ones, and
- * whether Retest scrolled the element into view for this picture or one before it in its check (C-059).
+ * whether Retest scrolled the element into view for this picture or one before it in its check.
  */
 export type KeptPicture = { png: Uint8Array; scale?: number; clip?: LayoutBox; decoded?: PngPicture; askedAt: number; sameSince: number; scrolled?: true }
 
 /** What a look's picture came to: the look the test process is told of, the picture kept, and the page it looked at. */
-export type TakenLook = { ok: true; look: ScreenshotLook; picture?: KeptPicture; page?: PageFacts } | { ok: false; failure: Failure; refused?: true }
+type TakenLook = { ok: true; look: ScreenshotLook; picture?: KeptPicture; page?: PageFacts } | { ok: false; failure: Failure; refused?: true }
 
 /** What the parent does with a judged screenshot assertion: the files it left, and a failure that now stands in for it. */
-export type SettledAssertion = { attachments?: Attachment[]; failure?: Failure }
+type SettledAssertion = { attachments?: Attachment[]; failure?: Failure }
 
 /** A judged screenshot assertion, as the parent is about to write it. */
-export type JudgedPicture = {
+type JudgedPicture = {
   passed: boolean
   check: ScreenshotCheckRecord
   observationId: string
@@ -166,7 +166,7 @@ export type JudgedPicture = {
 }
 
 /** A look the parent served: its id, the app and command it answered, what the test process was told, and the picture. */
-export type ServedPicture = { observationId: string; app: string; command: PictureCommand; look: ScreenshotLook; picture: KeptPicture | undefined }
+type ServedPicture = { observationId: string; app: string; command: PictureCommand; look: ScreenshotLook; picture: KeptPicture | undefined }
 
 /**
  * What the running test asks of an attempt's screenshot checks. A look `take` refuses, with `refused`, is refused
@@ -184,13 +184,13 @@ export type ScreenshotAccess = {
  * An ARIA baseline as a check compares with it: where it is, and its text, read; or no text in a run that writes ARIA
  * baselines; or the failure of a baseline that is missing, empty or cannot be read.
  */
-export type AriaBaseline = { path: string; text?: string } | { failure: Failure }
+type AriaBaseline = { path: string; text?: string } | { failure: Failure }
 
 /** Where a baseline a passed check wrote came from: the app, the look it settled on, and the check's name, step and place. */
 export type BaselineSource = { app: string; name: string; path: string; observationId: string; stepId?: string | undefined; location?: SourceLocation | undefined }
 
 /** The tree a passed ARIA check settled on, to be written as its baseline. */
-export type AriaWritten = BaselineSource & { tree: string }
+type AriaWritten = BaselineSource & { tree: string }
 
 type Served = { app: string; key: string; command: PictureCommand; picture: KeptPicture | undefined; look: ScreenshotLook; followed: boolean }
 

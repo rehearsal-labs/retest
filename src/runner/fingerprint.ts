@@ -46,7 +46,7 @@ import { sha256Hex } from '../shared/sha256.ts'
 export type Requirement = { readonly version: string; readonly checks?: Readonly<Record<string, string>> }
 
 /** A host AI check's content, as `run.started` records it and as an attempt runs it. */
-export type EvaluationCheckContent = Pick<HostEvaluationRecord, 'id' | 'judge' | 'criteria' | 'context' | 'evidence' | 'timeoutMs'>
+type EvaluationCheckContent = Pick<HostEvaluationRecord, 'id' | 'judge' | 'criteria' | 'context' | 'evidence' | 'timeoutMs'>
 
 /** Hides every value the run has read in a string. */
 export type Redact = (text: string) => string
@@ -203,7 +203,7 @@ export function redactedRecord(record: ExecutionRecord, redact: Redact): Executi
 }
 
 /** What an attempt's execution record is built from, once its browsers are ready and before its first action. */
-export type ExecutionInput = {
+type ExecutionInput = {
   configuration: ConfigurationRecord
   modules: readonly ModuleRecord[] | undefined
   secretReferences: SecretDeclaration[]

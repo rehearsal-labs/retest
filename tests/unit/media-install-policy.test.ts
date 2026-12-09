@@ -67,7 +67,7 @@ describe('media discovery bounds and cancellation', () => {
         files: ['tests/one.retest.ts'],
         signal: controller.signal,
         startMedia: fake.start,
-        discoverMedia: (_given, _env, _timeoutMs, signal) => new Promise((resolve) => {
+        discoverMedia: (_env, _timeoutMs, signal) => new Promise((resolve) => {
           const stop = (): void => {
             cancelled = true
             clearTimeout(fallback)

@@ -30,12 +30,12 @@ export type InboxRead = { readonly answer: InboxAnswer; readonly messages: numbe
 export type InboxCodeFill = { kind: 'fill'; locator: LocatorRecipe; value: InboxCodeRef }
 
 /** Where a link from an inbox may open: the origins of the base URLs of the test's apps. */
-export type LinkContext = { readonly appOrigins: readonly string[] }
+type LinkContext = { readonly appOrigins: readonly string[] }
 
 /** A link resolved to its address, or why it may not open. */
 export type LinkResolution = { ok: true; url: string } | { ok: false; failure: Failure }
 
-export type AttemptInboxOptions = {
+type AttemptInboxOptions = {
   readonly inboxes: ReadonlyMap<string, LoadedInbox>
   readonly redactor: Redactor
   /** When the attempt started, in milliseconds since 1970. A message received before then is not the test's. */

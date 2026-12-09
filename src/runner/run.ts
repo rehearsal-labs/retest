@@ -43,14 +43,9 @@ export { RunFolderError } from '../store/run-store.ts'
  */
 export function runFiles(options: KeepingRunOptions, reporters: readonly Reporter[]): Promise<KeptRun>
 export function runFiles(options: RunOptions, reporters: readonly Reporter[]): Promise<RunResult>
-export function runFiles(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[], ...rest: readonly unknown[]): Promise<RunResult | KeptRun> {
-  // A JavaScript host written for 0.5.2 may still pass a browser launcher third, which no type stops; it is refused by
-  // name, never ignored, since the run would start browsers the host did not.
-  if (rest.some((argument) => argument !== undefined)) return Promise.reject(new TypeError(launcherRefused))
+export function runFiles(options: RunOptions | KeepingRunOptions, reporters: readonly Reporter[]): Promise<RunResult | KeptRun> {
   return runWith(options, reporters, undefined)
 }
-
-const launcherRefused = 'runFiles takes two arguments, the options and the reporters: Retest starts every browser through Playwright, and takes no browser launcher of your own since 0.6.0. Remove the third argument (docs/migrating-to-0.6.md).'
 
 /**
  * Runs as `runFiles` does, with each browser started by `launch` in the Playwright driver's place: Retest's own tests
