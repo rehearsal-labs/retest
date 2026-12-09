@@ -54,7 +54,7 @@ export async function runRetestOnPlaywrightFiles(
  * Judges a Retest run from its `events.jsonl`: the first `test.started` and the last `test.finished` bound the
  * tests phase, and every `test.finished` counts as passed or not. `missing` is the reason when there is no file.
  */
-export function outcomeFromEvents(events: string | undefined, run: RunFacts, expectedTests: number, missing: string): RunOutcome {
+function outcomeFromEvents(events: string | undefined, run: RunFacts, expectedTests: number, missing: string): RunOutcome {
   const timedOut = timedOutReason(run)
   if (timedOut !== undefined) return judge(undefined, { passed: 0, failed: 0, exitCode: run.code }, expectedTests, timedOut)
   if (events === undefined) return judge(undefined, { passed: 0, failed: 0, exitCode: run.code }, expectedTests, missing)

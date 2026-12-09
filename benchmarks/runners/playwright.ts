@@ -29,7 +29,7 @@ export async function runPlaywright(
  * Judges a Playwright run from its JSON report: `stats` gives the counts, and every result's start and duration
  * bound the tests phase.
  */
-export function outcomeFromReport(stdout: string, stderr: string, run: RunFacts, expectedTests: number): RunOutcome {
+function outcomeFromReport(stdout: string, stderr: string, run: RunFacts, expectedTests: number): RunOutcome {
   const timedOut = timedOutReason(run)
   if (timedOut !== undefined) return judge(undefined, { passed: 0, failed: 0, exitCode: run.code }, expectedTests, timedOut)
   const report = parseFirstObject(stdout)
