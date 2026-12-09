@@ -19,7 +19,7 @@ export type EngineName = 'chromium' | 'firefox' | 'webkit'
  * How a test launches an engine's browser: where its log goes, whether it shows, and how its output is redacted when a
  * test asks. The engine knows its executable.
  */
-export type EngineLaunch = Pick<LaunchOptions, 'logFile' | 'headless' | 'redact' | 'redactStream'>
+export type EngineLaunch = Pick<LaunchOptions, 'logFile' | 'headless' | 'redact'>
 
 /**
  * One engine as the integration tests use it. `launch` starts its browser for a test that drives the driver directly.

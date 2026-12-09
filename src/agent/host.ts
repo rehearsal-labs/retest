@@ -414,7 +414,7 @@ export class AgentHost {
     const launcher = 'channel' in target ? channelLauncher(target.channel) : (standIns.get(this)?.[engine] ?? driverLaunchers[engine])
     this.#logs += 1
     const logFile = join(this.#logFolder, `agent-${name}-${this.#logs}.log`)
-    const options = { executablePath: 'channel' in target ? target.channel : target.executablePath, logFile, headless: target.headless ?? true, hiddenVariables: this.#hidden, redact: (text: string) => this.#allValues.redact(text), redactStream: () => this.#allValues.stream() }
+    const options = { executablePath: 'channel' in target ? target.channel : target.executablePath, logFile, headless: target.headless ?? true, hiddenVariables: this.#hidden, redact: (text: string) => this.#allValues.redact(text) }
     let starting: Promise<OwnedBrowser>
     try {
       starting = Promise.resolve(launcher(options, timeoutMs))

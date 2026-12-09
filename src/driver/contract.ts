@@ -135,7 +135,7 @@ export type ObservationScope = { readonly sessionId: string; readonly generation
  * judges' credentials are read from; the browser inherits every other variable of this process.
  */
 export type OutputRedactor = { write(text: string): string; end(): string; cut?(): string }
-export type LaunchOptions = { executablePath: string; logFile: string; headless: boolean; hiddenVariables?: readonly string[]; redact?: (text: string) => string; redactStream?: () => OutputRedactor }
+export type LaunchOptions = { executablePath: string; logFile: string; headless: boolean; hiddenVariables?: readonly string[]; redact?: (text: string) => string }
 
 /**
  * A browser context's proxy: Chrome's proxy server, `scheme://host:port`, and its bypass rules. Loopback
@@ -262,10 +262,6 @@ export interface Session<Command> {
   dispatch(command: Command, timeoutMs: number, signal?: AbortSignal, commandToken?: number): Promise<DispatchedCommand>
   /** A PNG of what the session shows, within `timeoutMs`. Sends no input. */
   screenshot(timeoutMs: number): Promise<Uint8Array>
-  capture?(timeoutMs: number): Promise<{ readonly ok: true; readonly capture: SessionCapture } | { readonly ok: false; readonly failure: Failure }>
-  cancel?(reason: Failure): void
-  reconcile?(timeoutMs: number): Promise<readonly SessionUnknownOutcome[]>
-  readonly unknownOutcomes?: readonly SessionUnknownOutcome[]
   dispose(timeoutMs: number): Promise<void>
 }
 
@@ -643,7 +639,6 @@ export function webRuntimeIdentity(browser: Pick<OwnedBrowser, 'product' | 'vers
 /** A native app build to install or launch: the absolute path of its app bundle. */
 export type LaunchSpec = { readonly arguments: readonly string[]; readonly environment: Readonly<Record<string, string>> }
 
-export type SessionCapture = NativeCapture | { readonly png: Uint8Array; readonly source: 'chromium'; readonly reference: { readonly sessionId: string }; readonly capturedAt: string }
 export type SessionUnknownOutcome = UnknownOutcome | NativeUnknownOutcome
 
 export type AppBuild = { readonly appPath: string }
