@@ -66,6 +66,9 @@ export type {
   TagExpression,
 } from './contract.ts'
 export { collectFiles, runFiles, RunFolderError } from './run.ts'
+export { verifyFiles } from './verify.ts'
+export type { VerifyOptions } from './verify.ts'
+export type { VerifyMutant, VerifyMutantName, VerifyOutcome, VerifyResult, VerifyTest } from '../protocol/verify.ts'
 export type { HeldBrowser, HeldPage, HeldRoute, KeepingRunOptions, KeepPages, KeptRun } from './held-page.ts'
 export { runLine } from './run-line.ts'
 export type { LineAnswer, LineLook, LineOptions, LinePage, LineStep } from './run-line.ts'

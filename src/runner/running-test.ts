@@ -32,6 +32,7 @@ import type { KeptPicture, ScreenshotAccess } from './screenshot-baselines.ts'
 import type { BodyChecks } from './must-check.ts'
 import type { InboxCodeFill, InboxRead, InboxReadBudget, LinkResolution } from './inbox.ts'
 import type { PopupRegistry } from './popups.ts'
+import type { AttemptMutation } from './mutants.ts'
 import type { FillResolution, SecretFill } from './secrets.ts'
 import type { AttemptRaw } from './raw-access.ts'
 import type { AttemptFiles } from './files.ts'
@@ -156,6 +157,8 @@ export type RunningTestOptions = {
    * names the step by its event. Present in a run that records.
    */
   stepPictures?: (app: string, skipped: string | undefined) => Promise<(sequence: number) => void>
+  /** Verify's part in the attempt: told each input step, passed check and write request of the body, and the step a mutant skips. */
+  mutation?: AttemptMutation
 }
 
 /**
@@ -265,6 +268,8 @@ type InFlight = {
   answeredAt?: number
   /** Names the step's picture by the action's event. */
   named?: (sequence: number) => void
+  /** What a step a mutant skips answers, never sent to the page. */
+  skipped: CommandResult | undefined
 }
 
 // What a test file can do about a file picker nobody waited for, which the picker's failure ends with.
@@ -376,6 +381,7 @@ export class RunningTest {
   #downloaded = false
   /** The steps hooks and fixtures ran, and the steps inside them, by hook: their passed checks do not count for the test (R2). */
   readonly #hookSteps = new Map<string, StepHook>()
+  readonly #openHooks = new Set<string>()
   #graceExpired = false
   #timedOut = false
   #stopNavigation: (() => void)[] = []
@@ -426,6 +432,11 @@ export class RunningTest {
     this.#stopNavigation.push(...[...pages].map(([app, page]) => this.#dialogs.watch(app, page)))
     this.#stopNavigation.push(...[...pages].map(([app, page]) => this.#routes.watch(app, page)))
     for (const [app, page] of pages) this.#followAddress(app, page)
+    const { mutation } = this.#options
+    // Verify keeps the write requests sent while the body, not a hook, runs.
+    if (mutation !== undefined) this.#stopNavigation.push(...[...pages.values()].flatMap((page) => page.onWriteRequest?.((sent) => {
+      if (this.#openHooks.size === 0 && this.#report === undefined) mutation.wrote(sent)
+    }) ?? []))
     process.listen((event) => this.#receive(event))
     // A page whose driver tells its whole address hands it to the test's `page.url()`, redacted, which reads it at once.
     const told = [...pages].flatMap(([app, page]) => (page.address === undefined ? [] : [[app, this.#redact(page.address)] as const]))
@@ -634,6 +645,7 @@ export class RunningTest {
       respond,
       guard: undefined,
       touch: false,
+      skipped: isLook(message.command) || this.#hookSteps.has(message.stepId ?? '') ? undefined : this.#options.mutation?.skipped(message.command),
     }
     this.#inFlight.set(message.id, entry)
     void this.#execute(entry, timeoutMs).finally(() => entry.done.resolve())
@@ -738,6 +750,7 @@ export class RunningTest {
   // those checks never saw.
   async #run(entry: InFlight, budgetMs: number): Promise<CommandResult> {
     const { message, page, stop, commandToken } = entry
+    if (entry.skipped !== undefined) return entry.skipped
     // C-004: the config's test id attribute is written into every test id step of a command to a web page, so the
     // runner's checks, its look before an action and the driver read it. The test's own records keep the command as the
     // test wrote it, so a look and the assertion on it still name one locator. A native app's test ids are not attributes.
@@ -1063,6 +1076,8 @@ export class RunningTest {
     // R2: a step a hook or a fixture ran, and every step inside it, holds checks that are not the test's own.
     const hook = event.type === 'step.started' ? (event.hook ?? this.#hookSteps.get(event.parentStepId ?? '')) : undefined
     if (hook !== undefined && event.type === 'step.started') this.#hookSteps.set(event.stepId, hook)
+    if (hook !== undefined && event.type === 'step.started') this.#openHooks.add(event.stepId)
+    if (event.type === 'step.finished') this.#openHooks.delete(event.stepId)
     if (event.type !== 'assertion.passed' && event.type !== 'assertion.failed') return this.#options.emit(event, 'child')
     this.#writeAssertion(event, 'child')
   }
@@ -1262,6 +1277,7 @@ export class RunningTest {
     const owned = hook === undefined
     // A check of a value once a download reached the test checks the file the page gave, as a check of the page does.
     if (recorded.type === 'assertion.passed') this.#checks[recorded.judgedBy !== 'parent' && !this.#downloaded ? 'value' : owned ? 'page' : 'hooks']++
+    if (recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent') this.#options.mutation?.checked(recorded.durationMs, owned)
     if (owned && recorded.type === 'assertion.passed' && recorded.judgedBy === 'parent' && app !== undefined) {
       const page = this.#options.pages.get(app) ?? this.#popupPages.get(app)
       this.#passedChecks.push({ app, locator: recorded.locator, location: recorded.location, neverMatched: recorded.neverMatched === true, madeUpBy: page?.madeUpDocument?.() })

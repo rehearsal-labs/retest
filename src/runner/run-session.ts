@@ -96,6 +96,7 @@ import { declaredBackend, preparationsScopeProblem, preparationsShapeProblem, pr
 import { endedAfterFinishing, endedBeforeTest, fileProcessFailure, laterTestsReason, reportedErrors } from './process-failures.ts'
 import { AttemptFiles } from './files.ts'
 import { keepOptionProblem, PageKeeper } from './held-page.ts'
+import { AttemptMutation, mutationKey, type Mutant, type Mutation } from './mutants.ts'
 import { AttemptInbox } from './inbox.ts'
 import { contextSettingsFor } from './context-settings.ts'
 import { Redactor } from './redactor.ts'
@@ -134,6 +135,8 @@ export type RunSessionOptions = {
   discoverMedia?: DiscoverMedia
   /** Keeps the page the run's one test failed on open past the run's end, for `handOver` (`held-page.ts`). */
   keep?: KeepPages
+  /** Verify's part in the run: each attempt's facts are recorded, or each test's mutant is run (`verify.ts`). */
+  mutation?: Mutation
 }
 
 type ReadyTarget = WebReadyTarget | ReadyNativeTarget
@@ -410,6 +413,7 @@ export class RunSession {
   readonly #recording: RecordingSettings
   /** Keeps a page open past the run's end, in a run of one test that asks. */
   readonly #keeper: PageKeeper | undefined
+  readonly #mutation: Mutation | undefined
   readonly #retries: number
   readonly #pixels: ReadonlyMap<string, AppPixelRules>
   /** Whether any app of the run is recorded; only then is a media process ever started, or evidence written. */
@@ -437,9 +441,10 @@ export class RunSession {
   readonly #partialReferences: ArtifactReference[] = []
   #mediaReleased = false
 
-  constructor({ options, reporters, launch, store, launchElectron, native, startMedia, discoverMedia, keep }: RunSessionOptions) {
+  constructor({ options, reporters, launch, store, launchElectron, native, startMedia, discoverMedia, keep, mutation }: RunSessionOptions) {
     const { apps, timeouts } = options
     this.#options = options
+    this.#mutation = mutation
     this.#workers = options.workers ?? defaultWorkers()
     this.#collectionWorkers = collectionWorkers(options.workers)
     this.#browserCount = options.browsers ?? defaultBrowsers(this.#workers)
@@ -1651,6 +1656,12 @@ export class RunSession {
       }
       opened.value.identify?.(session)
       pages.push({ app, page: opened.value, browser, touch: runtime.kind === 'ios-simulator' || runtime.kind === 'android' || emulation?.touch === true, session })
+      const mutant = this.#mutantOf(described)
+      const failing = mutant?.name === 'network-fail' ? await (opened.value.failRequests?.(mutant.request, context.timeouts.setup) ?? { ok: false as const, failure: failure('setup_failed', 'This page cannot answer a request itself, so verify could not fail its write requests.') }) : undefined
+      if (failing !== undefined && !failing.ok) {
+        await disposePages(context, pages)
+        return failing
+      }
       if (browser instanceof NativeBrowserAdapter) {
         const native = { sessionId: session.sessionId, app, target: targetsName(described.targets, app), product: browser.product, identity: browser.identity.execution }
         this.#nativeStarts.push(native)
@@ -1727,7 +1738,9 @@ export class RunSession {
   // until the caller closes it, after the host checks.
   async #runBody(child: TestFileProcess, pages: readonly AppPage[], described: Described, config: RunConfig, evaluations: AttemptEvaluations, steps: AttemptSteps | undefined): Promise<{ report: BodyReport; running: RunningTest; popups: AttemptPopups }> {
     const { test, testId: id, attemptId, variant } = described
-    const timeouts = { ...this.#options.timeouts, ...(test.registered.timeout === undefined ? {} : { test: test.registered.timeout }) }
+    const mutant = this.#mutantOf(described)
+    const timeouts = { ...this.#options.timeouts, ...(test.registered.timeout === undefined ? {} : { test: test.registered.timeout }), ...(mutant === undefined ? {} : { assertion: mutant.checkWaitMs }) }
+    const mutation = this.#mutation === undefined ? undefined : new AttemptMutation(mutant)
     const appOrigins = test.apps.flatMap((app) => originOf(config.apps.get(app)?.baseUrl) ?? [])
     // An Electron app shows whatever origin it serves, so a fill on its window takes only the origins `secretOrigins` lists.
     // A window the app opened later, which page.popup() gave the test, is the app's as much as its first.
@@ -1786,6 +1799,7 @@ export class RunSession {
       ...(test.registered.raw === true ? { raw: new AttemptRaw(new Map(pages.map(({ app, browser }) => [app, browser])), (text) => this.#redactor.redact(text)) } : {}),
       ...this.#testIdAttribute(),
       ...(steps === undefined ? {} : { stepPictures: (app: string, skipped: string | undefined) => steps.take(app, skipped) }),
+      ...(mutation === undefined ? {} : { mutation }),
     })
     // The test is known as running only while its body runs, as before: a browser lost while it settles is the
     // next test's problem, not this one's.
@@ -1798,7 +1812,13 @@ export class RunSession {
       this.#running.delete(active)
     }
     await running.settle(this.#settleBudget())
+    if (mutation !== undefined && this.#mutation !== undefined && 'facts' in this.#mutation) this.#mutation.facts.set(mutationKey(id, variant), mutation.facts((text) => this.#redactor.redact(text)))
     return { report, running, popups }
+  }
+
+  // The mutant this attempt runs, in a run of verify's mutants.
+  #mutantOf({ testId: id, variant }: Described): Mutant | undefined {
+    return this.#mutation !== undefined && 'mutants' in this.#mutation ? this.#mutation.mutants.get(mutationKey(id, variant)) : undefined
   }
 
   // The attempt's reads of the config's inboxes, which bind a code and a link to the origins of the test's apps' base URLs

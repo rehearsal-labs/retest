@@ -1,5 +1,5 @@
 import type { DriverDeclaration } from '../capabilities.ts'
-import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession } from '../contract.ts'
+import type { AddedCommand, BrowserCommand, DispatchedCommand, ElementIdentity, FilesCapability, InputGuardFacts, KeyedLook, MadeUpDocument, KeyedReading, PageNavigation, PageReading, RequestResult, SessionIdentity, SessionOwner, TextQuery, WebSession, WriteRequest } from '../contract.ts'
 import type { DialogArming, DialogReply, UnwaitedDialog } from '../dialogs.ts'
 import type { PopupArming, PopupWaitOptions } from '../popups.ts'
 import type { RouteRefusal, RouteRemoval } from '../routes.ts'
@@ -43,7 +43,7 @@ import { dispatchPinned } from './finders-identity.ts'
 import { observe, observeKeyed, observePage, readElements } from './finders.ts'
 import { inputGuardFactsOf, installGuard } from './guard.ts'
 import { InputRequestTracker } from './input-requests.ts'
-import { addRouteIn, collectDiagnostics, followProxy, madeUpDocumentsOf, networkContextOptions, networkRefusal, onRouteRefused, removeRoutesIn, throughProxy } from './network.ts'
+import { addRouteIn, collectDiagnostics, failRequests, followProxy, madeUpDocumentsOf, networkContextOptions, networkRefusal, onRouteRefused, onWriteRequest, removeRoutesIn, throughProxy } from './network.ts'
 import { contextEvents, eventContextOptions, PageEvents } from './page-events.ts'
 import { browserWindows } from './page-events-windows.ts'
 import { captureState, contextOptionsFor, disposePage, goto, history, NavigationTracker, PageLoss, readPage, runtimeRefusal } from './runtime.ts'
@@ -343,6 +343,14 @@ export class PlaywrightPage implements WebSession, ElementIdentity {
   /** Takes away the routes of the page or of its browser context added with `pattern`, or every one of them. */
   removeRoutesIn(scope: RouteScope, pattern: RoutePattern | undefined, timeoutMs: number): Promise<RouteRemoval> {
     return removeRoutesIn(this.#session, scope, pattern, timeoutMs)
+  }
+
+  onWriteRequest(listener: (sent: WriteRequest) => void): () => void {
+    return onWriteRequest(this.#session, listener)
+  }
+
+  failRequests(request: WriteRequest, timeoutMs: number): Promise<RequestResult> {
+    return failRequests(this.#session, request, timeoutMs)
   }
 
   /**
