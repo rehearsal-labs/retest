@@ -1,5 +1,5 @@
 import type { LoadedApp, LoadedTarget } from '../config/loaded.ts'
-import type { LeasePart, LeaseRecord, ResourceKind } from '../protocol/events.ts'
+import type { DevicePlatform, LeasePart, LeaseRecord, ResourceKind } from '../protocol/events.ts'
 import type { SessionResource } from '../protocol/execution.ts'
 import type { Failure } from '../protocol/failures.ts'
 import type { Variant } from '../protocol/variant.ts'
@@ -16,7 +16,7 @@ import { platformPath, posixPath } from '../shared/posix-path.ts'
 import { bounded } from './bounded.ts'
 import { SharedLocks } from './locks.ts'
 import { sessionRefusal } from './sessions.ts'
-import { nativeRuntimeKey } from '../config/native-targets.ts'
+import { describeAndroidDevice, nativeRuntimeKey } from '../config/native-targets.ts'
 
 // What a test needs before it acts, and how it holds it. Every attempt acquires in one order: its locks, then the
 // interactive desktop, then simulator devices, then named Electron data folders, then its owner's sessions; within a
@@ -40,7 +40,7 @@ export const hostResources: SharedLocks = new SharedLocks()
  * it serves. Two apps on one desktop, one device or one data folder need it once. `count` is the number of sessions,
  * one for each app.
  */
-export type ResourceNeed = { readonly kind: ResourceKind; readonly name: string; readonly key: string; readonly apps: readonly string[]; readonly count?: number }
+export type ResourceNeed = { readonly kind: ResourceKind; readonly name: string; readonly key: string; readonly apps: readonly string[]; readonly count?: number; readonly platform?: DevicePlatform }
 
 /** What a test's needs are computed from: its apps and the target each runs on, the config's apps, its locks, the session owner when the run counts sessions, and the worker that runs it. */
 type NeedsSource = {
@@ -60,7 +60,7 @@ type NeedsSource = {
  * @example resourceNeeds({ apps: ['mac', 'web'], targets: { mac: 'macos', web: 'chrome' }, config, locks: ['inbox'] }).map((need) => need.kind) // ['lock', 'desktop']
  */
 export function resourceNeeds(source: NeedsSource): ResourceNeed[] {
-  const needs = new Map<string, { kind: ResourceKind; name: string; key: string; apps: string[] }>()
+  const needs = new Map<string, { kind: ResourceKind; name: string; key: string; apps: string[]; platform?: DevicePlatform }>()
   for (const lock of source.locks) needs.set(tableKey({ kind: 'lock', key: lock }), { kind: 'lock', name: lock, key: lock, apps: [] })
   for (const app of source.apps) {
     const target = targetOf(source, app)
@@ -132,7 +132,7 @@ function describeLeasePart(part: LeasePart, variant?: Variant): string {
     case 'desktop':
       return `the desktop${of}`
     case 'device':
-      return part.name.startsWith('android ') ? `the Android device with the ${part.name.slice('android '.length)}${of}` : `the simulator ${part.name}${of}`
+      return part.platform === 'android' ? `the Android device with the ${part.name}${of}` : `the simulator ${part.name}${of}`
     case 'data-folder':
       return `the data folder ${platformPath(part.name)}${of}`
     case 'sessions': {
@@ -417,7 +417,7 @@ export function recordedPart(part: LeasePart): LeasePart {
 
 /** A need as a part of a lease record. */
 export function leasePart(need: ResourceNeed): LeasePart {
-  return { kind: need.kind, name: need.name, ...(need.apps.length === 0 ? {} : { apps: [...need.apps] }), ...(need.count === undefined ? {} : { count: need.count }) }
+  return { kind: need.kind, name: need.name, ...(need.apps.length === 0 ? {} : { apps: [...need.apps] }), ...(need.count === undefined ? {} : { count: need.count }), ...(need.platform === undefined ? {} : { platform: need.platform }) }
 }
 
 // One stage: the needs of one table, taken all at once. A stage with no needs holds nothing.
@@ -478,11 +478,12 @@ function targetOf(source: NeedsSource, app: string): LoadedTarget | undefined {
 
 // The desktop is one, the Mac Retest runs on; an Android emulator or device is one by its name or serial; a data folder
 // is its real path. A simulator is one device and runtime for each worker, since each worker keeps a simulator of its own.
-function targetResource(target: LoadedTarget, worker: number | undefined): { kind: 'desktop' | 'device' | 'data-folder'; name: string; key: string } | undefined {
+function targetResource(target: LoadedTarget, worker: number | undefined): { kind: 'desktop' | 'device' | 'data-folder'; name: string; key: string; platform?: DevicePlatform } | undefined {
   if ('platform' in target) {
     if (target.platform === 'macos') return { kind: 'desktop', name: 'macos', key: 'macos' }
     const name = nativeRuntimeKey(target)
-    return { kind: 'device', name, key: target.platform === 'ios-simulator' && worker !== undefined ? `${name} #${worker}` : name }
+    if (target.platform === 'android') return { kind: 'device', name: describeAndroidDevice(target.device), key: name, platform: 'android' }
+    return { kind: 'device', name, key: worker !== undefined ? `${name} #${worker}` : name, platform: 'ios-simulator' }
   }
   if (target.browser === 'electron' && target.userDataDir !== undefined) return { kind: 'data-folder', name: target.userDataDir, key: folderKey(target.userDataDir) }
   return undefined

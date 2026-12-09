@@ -82,6 +82,7 @@ function app(name: string, ...targets: LoadedTarget[]): [string, LoadedApp] {
 
 const macos: LoadedTarget = { name: 'macos', platform: 'macos', appPath: '/Applications/TaskDesk.app' }
 const iphone: LoadedTarget = { name: 'ios', platform: 'ios-simulator', appPath: '/build/TaskPhone.app', device: 'iPhone 17', runtime: 'iOS 26.5' }
+const android: LoadedTarget = { name: 'android', platform: 'android', appPath: '/build/app-debug.apk', package: 'dev.retest.tasks', device: { serial: 'emulator-5554' }, driver: 'agent-device' }
 const chrome: LoadedTarget = { name: 'chrome', browser: 'chrome', channel: 'stable', headless: true }
 const folder = (path: string): LoadedTarget => ({ name: 'electron', browser: 'electron', executablePath: '/opt/Electron', appPath: '/work/desk', args: [], userDataDir: path })
 const ownFolder: LoadedTarget = { name: 'electron', browser: 'electron', executablePath: '/opt/Electron', appPath: '/work/desk', args: [] }
@@ -97,6 +98,7 @@ const config = new Map<string, LoadedApp>([
   app('admin', macos),
   app('phone', iphone),
   app('tablet', iphone),
+  app('droid', android),
   app('web', chrome),
   app('desk', folder(folderB)),
   app('notes', folder(folderA)),
@@ -180,6 +182,7 @@ describe('the acquisition order', () => {
 
   test('parts are described with the target of each app', () => {
     assert.equal(describeLeaseParts(needsOf(['mac', 'admin', 'desk'], ['inbox']).map(leasePart), { mac: 'macos', admin: 'macos', desk: 'electron' }), `lock inbox, the desktop of mac=macos and admin=macos and the data folder ${folderB} of desk=electron`)
+    assert.equal(describeLeaseParts(needsOf(['phone', 'droid']).map(leasePart), { phone: 'ios', droid: 'android' }), 'the Android device with the serial emulator-5554 of droid=android and the simulator iPhone 17 (iOS 26.5) of phone=ios')
   })
 
   test('a disk whose case rule cannot be read refuses the folder rather than guess', { skip: unreadableFolder }, () => {

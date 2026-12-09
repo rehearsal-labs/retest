@@ -135,12 +135,15 @@ export type TargetInfo = {
  */
 export type ResourceKind = 'lock' | 'desktop' | 'device' | 'data-folder' | 'sessions'
 
+/** The platform of a device a lease holds: an iOS simulator, or an Android emulator or device. */
+export type DevicePlatform = 'ios-simulator' | 'android'
+
 /**
  * One part of a lease: what it holds, by kind and name, and the apps it serves. A lock serves no app. The desktop's
- * name is `macos`, a device's its simulator and runtime, a data folder's its path, and sessions' their owner, with
- * `count` sessions, one for each app.
+ * name is `macos`, a device's its simulator and runtime or its Android name or serial, with its `platform`, a data
+ * folder's its path, and sessions' their owner, with `count` sessions, one for each app.
  */
-export type LeasePart = { kind: ResourceKind; name: string; apps?: string[]; count?: number }
+export type LeasePart = { kind: ResourceKind; name: string; apps?: string[]; count?: number; platform?: DevicePlatform }
 
 /**
  * What an attempt holds while it runs, once it holds all of it: each part in the order it was acquired, when it was
@@ -920,6 +923,7 @@ const leasePartSchema: Schema<LeasePart> = s.object({
   name: s.string(),
   apps: s.optional(s.array(s.string())),
   count: s.optional(s.number({ integer: true, min: 1 })),
+  platform: s.optional(s.enum(['ios-simulator', 'android'])),
 })
 const leaseRecordSchema: Schema<LeaseRecord> = s.object({ covers: s.array(leasePartSchema), takenAt: s.string(), releaseWithinMs: s.number({ integer: true, min: 1 }) })
 
