@@ -5,6 +5,7 @@ import type { TestResult } from '../../src/protocol/result.ts'
 import type { ServeOptions } from './browser-harness.ts'
 import type { DeclaredValue } from './engine-expectations.ts'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { FINDING_FRAME, FINDING_PAGE, TEST_ID_PAGE } from '../fixtures/task-app/finding-page.ts'
 import { ROW_COUNT } from '../fixtures/task-app/locators-page.ts'
@@ -821,3 +822,23 @@ test("getByTestId reads the config's attribute and takes a RegExp, and getByText
   const clicks = eventsOf(run.events, 'action.completed').filter((event) => event.command === 'click')
   assert.deepEqual(clicks.map((event) => event.locator), [{ by: 'testId', value: 'save' }])
 })
+
+test('a whole-text finder that finds nothing says what it found, and never a text that holds a secret (R9)', async (t) => {
+  // The secret's value is made for this run alone, so no file holds it.
+  const value = `v${randomBytes(6).toString('hex')}`
+  const page = `<!doctype html><title>Near</title><a href="#">Sign in to Acme</a><button>sign up</button><p>Welcome ${value} back</p><p>HELLO ${value.toUpperCase()}</p>`
+  const site = await servePages(t, { '/': page })
+  const finds = (name: string, text: string): string => `test(${JSON.stringify(name)}, async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByText(${JSON.stringify(text)})).toBeVisible({ timeout: 500 })\n})\n`
+  const root = await writeProject(t, {
+    'retest.config.ts': configSource(`{ apps: { web: ${engineUnderTest().target(`baseUrl: ${JSON.stringify(site.url)}`)} }, secrets: { password: env('RETEST_NEAR_SECRET') } }`),
+    'tests/near.retest.ts': `import { expect, test } from 'retest'\n${finds('part', 'Sign in')}${finds('case', 'Sign up')}${finds('secret', 'Welcome')}${finds('secret in capitals', 'hello')}`,
+  })
+  const run = await runProject(t, root, { reporter: 'human', env: { RETEST_NEAR_SECRET: value } })
+  assert.match(run.stdout, /\n {4}No element has the text "Sign in"\. Found "Sign in to Acme"\. Your text is a part of it\.\n/)
+  assert.match(run.stdout, /\n {4}No element has the text "Sign up"\. Found "sign up"\. It differs only in case\.\n/)
+  assert.match(run.stdout, /\n {4}getByText\('Welcome'\) matched no element\./)
+  assert.match(run.stdout, /\n {4}getByText\('hello'\) matched no element\./)
+  const written = `${run.stdout}${run.stderr}${JSON.stringify(run.events)}${JSON.stringify(run.result)}`
+  assert.equal(written.toLowerCase().includes(value.toLowerCase()), false, 'the secret is in no output')
+})
+

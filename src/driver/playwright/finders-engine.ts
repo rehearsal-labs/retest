@@ -138,7 +138,7 @@ export const lookEngineSource: string = String.raw`(() => {
     if (sought) for (const root of roots) for (const el of root.querySelectorAll('*')) {
       if (skipped.includes(el.localName) || ((el.localName === 'html' || el.localName === 'body') && el.children.length > 0)) continue
       const text = cleanNear(textOf(el)), exact = text.includes(sought)
-      if (!text || text.length <= sought.length || text.length > 500 || (!exact && !text.toLowerCase().includes(lower)) || !isVisible(el)) continue
+      if (!text || text.length < sought.length || text === sought || text.length > 500 || (!exact && !text.toLowerCase().includes(lower)) || !isVisible(el)) continue
       if (exact) { if (bestExact === undefined || text.length < bestExact.length) bestExact = text } else if (bestFold === undefined || text.length < bestFold.length) bestFold = text
     }
     return bestExact !== undefined ? [bestExact] : bestFold !== undefined ? [bestFold] : []
