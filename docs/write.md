@@ -232,7 +232,7 @@ Locator and page matchers retry in Retest's own process until they pass or time 
 - Page: `expect(page).toHaveURL(url | RegExp | URLPattern)`, `expect(page).toHaveTitle(title | RegExp)`.
 - Layout (checked on Chromium; Firefox and WebKit not yet checked): `not.toOverlap(other)`, `not.toOverflowViewport()`, `not.toHaveClippedText()`, `not.toScrollHorizontally()`, `not.toBeMisaligned(edge, { with? })`.
 - Screenshots: `expect(page).toHaveScreenshot('name')` and `expect(locator).toHaveScreenshot('name', { mask?, maxDiffPixels?, maxDiffPixelRatio?, threshold?, animations?, caret?, scale? })`. Update baselines with `retest run --update-screenshots`.
-- ARIA trees: `expect(locator).toMatchAriaSnapshot(tree | 'name')` and `expect(page).toMatchAriaSnapshot(tree | 'name')`. The whole tree must match. Write baselines with `retest run --update-snapshots`.
+- ARIA trees: `expect(locator).toMatchAriaSnapshot(tree | 'name')` and `expect(page).toMatchAriaSnapshot(tree | 'name')`. The whole tree must match. Write baselines with `retest run --update-snapshots`. A locator in a phone or Mac app takes it too, its tree built from the app's accessibility tree ([ARIA snapshots on phones and Mac apps](phones-and-desktop.md#aria-snapshots-on-phones-and-mac-apps)).
 - Values and polling: `toBe`, `toEqual`, `toStrictEqual`, `toContain`, `toContainEqual`, `toMatch`, `toMatchObject`, `toHaveLength`, `toHaveProperty`, `toBeGreaterThan`, `toBeCloseTo`, `toBeInstanceOf`, `toThrow`, and `expect.poll(fn)`.
 
 ```ts runnable

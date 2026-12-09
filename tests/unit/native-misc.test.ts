@@ -27,6 +27,7 @@ import { defaultDiagnosticsPolicy, policyFailure } from '../../src/diagnostics/p
 import { AttemptBudget } from '../../src/diagnostics/session-capture.ts'
 import { defaultEvaluationLimits } from '../../src/evaluation/budget.ts'
 import { freezeNativeScreenshot } from '../../src/evaluation/evidence.ts'
+import { nativeAriaRoles, nativeAriaSnapshot } from '../../src/native/aria-tree.ts'
 import { nativeCaptureTargetCheck, nativeFrameSource, sessionFrameSource, sessionRecordIdentity, simulatorDisplayFrameSource } from '../../src/native/capture.ts'
 import { grabSimulatorDisplay } from '../../src/native/capture/simulator-display.ts'
 import { folderChecksum } from '../../src/native/executors.ts'
@@ -38,6 +39,7 @@ import { decodePng, pngSize } from '../../src/native/png.ts'
 import { commandOf, endRecorded, listProcesses, OwnedProcess, processExists, systemTools } from '../../src/native/processes.ts'
 import { scopeSource } from '../../src/native/source-scope.ts'
 import { ariaRoles } from '../../src/protocol/aria-role.ts'
+import { ariaLines, ariaMatches } from '../../src/protocol/aria-snapshot.ts'
 import { defaultDiagnosticLimits, diagnosticRecordSchema } from '../../src/protocol/diagnostics.ts'
 import { isEvaluationPart } from '../../src/protocol/evaluation.ts'
 import { parse } from '../../src/protocol/schema.ts'
@@ -955,6 +957,59 @@ describe('native locators', () => {
     assert.equal(resolutionPlan(twins, twins.elements[1] ?? twins.root), undefined)
     const alone = macos(macElement('Button', { identifier: 'only' }))
     assert.deepEqual(resolutionPlan(alone, alone.elements[1] ?? alone.root), { keys: { type: 'Button', identifier: 'only' }, count: 1 })
+  })
+
+  test('an element\'s ARIA tree is written as the web\'s, each type under its platform\'s role, so the web\'s matcher reads it', () => {
+    // TaskDesk's sign-in form in the shape the Mac tests record, redacted as the session redacts it. Not yet checked on
+    // a real Mac app.
+    const desk = macos(redactNativeXml([
+      macElement('StaticText', { identifier: 'service-status', value: 'Connected to http://127.0.0.1:4310' }),
+      macElement('StaticText', { value: 'Account' }),
+      macElement('TextField', { identifier: 'account-field', value: 'grace-1906' }),
+      macElement('SecureTextField', { identifier: 'password-field', value: '••••••••' }),
+      macElement('CheckBox', { title: 'Remember me', value: '1' }),
+      macElement('Button', { identifier: 'sign-in-button', label: 'Sign in', enabled: 'false' }),
+      `<XCUIElementTypeGroup elementType="3" identifier="rows" label="" title="" x="30" y="70" width="50" height="20">${macElement('Image', { label: 'Logo' })}</XCUIElementTypeGroup>`,
+    ].join(''), (text) => text.replaceAll('grace-1906', '{{account}}')))
+    const shown = nativeAriaSnapshot(desk.root, 'macos')
+    assert.equal(shown, [
+      '- generic "TaskDesk":',
+      '  - text: Connected to http://127.0.0.1:4310',
+      '  - text: Account',
+      '  - textbox: {{account}}',
+      '  - textbox: •••',
+      '  - checkbox "Remember me" [checked]',
+      '  - button "Sign in" [disabled]',
+      '  - img "Logo"',
+    ].join('\n'))
+    assert.ok(ariaMatches(ariaLines(shown.replace('Connected to http://127.0.0.1:4310', String.raw`/Connected to .+:\d+/`)), ariaLines(shown)), 'a text written as a pattern matches by it')
+    const phone = ios([
+      `<XCUIElementTypeCell type="XCUIElementTypeCell" name="" label="" traits="Header" enabled="true" visible="true" x="0" y="0" width="10" height="10">${iosElement('StaticText', { name: 'title', label: 'Sign in', value: 'Sign in', traits: 'Header' })}</XCUIElementTypeCell>`,
+      `<XCUIElementTypeCollectionView type="XCUIElementTypeCollectionView" name="" label="" enabled="true" visible="true" x="0" y="0" width="10" height="10"><XCUIElementTypeCell type="XCUIElementTypeCell" name="" label="" enabled="true" visible="true" x="0" y="0" width="10" height="10">${iosElement('StaticText', { label: 'Apples', value: 'Apples' })}</XCUIElementTypeCell><XCUIElementTypeOther type="XCUIElementTypeOther" value="0%" name="Vertical scroll bar, 1 page" label="Vertical scroll bar, 1 page" enabled="true" visible="true" accessible="false" traits="Adjustable" x="0" y="0" width="10" height="10">${iosElement('Other', { accessible: 'false' })}</XCUIElementTypeOther></XCUIElementTypeCollectionView>`,
+      iosElement('Switch', { label: 'Wi-Fi', value: '1' }),
+      iosElement('Button', { label: 'Week', traits: 'Button, Selected' }),
+      iosElement('TextField', { name: 'note', label: 'Note', value: 'Note', placeholderValue: 'Note' }),
+      iosElement('Slider', { label: 'Volume', value: '50%' }),
+      iosElement('Other', { name: 'card', label: 'Total: 12' }),
+    ].join(''))
+    assert.equal(nativeAriaSnapshot(phone.root, 'ios-simulator'), [
+      '- generic "TaskPhone":',
+      '  - cell:',
+      '    - heading "Sign in"',
+      '  - list:',
+      '    - cell: Apples',
+      '  - switch "Wi-Fi" [checked]',
+      '  - button "Week" [selected]',
+      '  - textbox "Note"',
+      '  - slider "Volume": 50%',
+      `  - 'generic "Total: 12"'`,
+    ].join('\n'), 'a field whose value is its placeholder shows none, and a name holding ": " is quoted as Playwright quotes it')
+    // Each role is one getByRole finds its type by.
+    for (const platform of ['ios-simulator', 'macos', 'android'] as const) {
+      for (const [type, role] of Object.entries(nativeAriaRoles[platform])) {
+        assert.ok(role === 'text' || nativeRoleTypes[platform][role]?.includes(type), `${platform} ${type} is ${role}`)
+      }
+    }
   })
 
   test('an iOS field\'s value equal to its placeholder cannot be told from an empty field; a static text has no value', () => {

@@ -30,6 +30,8 @@ test('pays for a cart', async ({ page }) => {
 - Actions: `click`, `fill`, `press`, `select`, `check`, `uncheck`, `hover`, `scroll`, `goBack`.
 - Checks on a locator: `toBeVisible`, `toBeHidden`, `toHaveText`, `toContainText`, `toHaveValue`,
   `toHaveCount`, `toBeChecked`, `toBeEnabled`, `toBeDisabled`. On a page: `toHaveURL`, `toHaveTitle`.
+- `toMatchAriaSnapshot(tree | 'name')` compares the whole accessibility tree, on a page or a locator.
+  A locator in a phone or Mac app takes it too. `retest run --update-snapshots` writes a named one.
 - `secret('password')` names a secret the config defines. The test never holds its value.
 - A wait wraps the action that causes it: `page.dialog(() => …)`, `page.popup`, `page.fileChooser`, `page.download`.
 - `inbox(name)` reads an inbox the config declares, and hands on a code or link the test never holds:

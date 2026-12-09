@@ -452,7 +452,13 @@ interface NativeLocatorAssertions extends LocatorMatchers, NativeRefusals {
   readonly toHaveClippedText: RetestTypeError<Misplaced['layout']>
   readonly not: NativeNegatedLocatorAssertions
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
-  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['webOnly']>
+  /**
+   * Waits until exactly one element matches and its tree matches the snapshot, as on the web. The tree is the app's
+   * accessibility tree, each element type under the role Retest's table gives it, in the lines Playwright writes.
+   *
+   * @example await expect(phone.getByRole('list')).toMatchAriaSnapshot('sign-in')
+   */
+  toMatchAriaSnapshot(snapshot: string, options?: AssertionOptions): Promise<void>
 }
 interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals {
   readonly [misaligned]: RetestTypeError<Misplaced['layout']>
@@ -462,7 +468,7 @@ interface NativeNegatedLocatorAssertions extends LocatorMatchers, NativeRefusals
   readonly toHaveClippedText: RetestTypeError<Misplaced['layout']>
   readonly not: RetestTypeError<Misplaced['twice']>
   readonly toHaveScreenshot: RetestTypeError<Misplaced['screenshotNative']>
-  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['webOnly']>
+  readonly toMatchAriaSnapshot: RetestTypeError<Misplaced['ariaNot']>
 }
 
 export interface NegatedLocatorAssertions extends LocatorMatchers, WebLocatorMatchers, LayoutMatchers {
