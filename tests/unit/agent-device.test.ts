@@ -1263,6 +1263,7 @@ describe('agent-device Android runtime lifecycle', () => {
     gone.booted = false
     await lost.runtime.close(10_000)
     assert.equal(gone.sent('devices.list').length, 2, 'the close asked agent-device whether the device still runs')
+    assert.equal(lost.runtime.gone(), true, 'so a failed session close on it keeps no lease either')
     const again = await start(t, new StandInDaemon({ booted: true }), { serial: 'emulator-5554' })
     assert.ok(again.ok, again.ok ? '' : again.failure.message)
   })

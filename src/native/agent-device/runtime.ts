@@ -82,6 +82,7 @@ export class AgentDeviceRuntime {
   #stopped = false
   // Whether this runtime opened the app since its last install, so its close closes it.
   #opened = false
+  #gone = false
   // Whether a call went unanswered, so it may still be running in the daemon when the next test starts.
   #unsettled = false
   // Every call of this runtime and its interactions goes through here, so the runtime knows what each left behind.
@@ -188,11 +189,16 @@ export class AgentDeviceRuntime {
     return Promise.resolve({ ok: true, value: interaction })
   }
 
+  /** Whether its close found the Android device no longer running. */
+  gone(): boolean {
+    return this.#gone
+  }
+
   /**
    * Ends everything the runtime started within `timeoutMs`: agent-device's session, shutting down a simulator or an
-   * emulator it booted, its daemon, and on iOS the simulator, which is deleted, then checks that no process of that
-   * simulator is left. Rejects with a `NativeError` naming what is left; the lease then stays held. A second call waits for
-   * the first.
+   * emulator it booted, its daemon, and on iOS a simulator made for this runtime, which is deleted, then checks that no
+   * process of that simulator is left. A kept simulator is cleaned and stays on. Rejects with a `NativeError` naming what
+   * is left; the lease then stays held. A second call waits for the first.
    */
   close(timeoutMs: number): Promise<void> {
     this.#closing ??= this.#close(timeoutMs)
@@ -222,7 +228,8 @@ export class AgentDeviceRuntime {
     if (this.#platform.kind === 'android' && problems.length > 0) {
       const listed = await this.#host.port.call('devices.list', { platform: 'android' }, { timeoutMs: Math.min(deadline.commandTimeoutMs, 30_000) })
       const serial = this.#platform.serial
-      if (listed.status === 'answered' && !(Array.isArray(listed.value) ? listed.value.flatMap(readAndroidDevice) : []).some((device) => device.booted && device.serial === serial)) problems.length = 0
+      this.#gone = listed.status === 'answered' && !(Array.isArray(listed.value) ? listed.value.flatMap(readAndroidDevice) : []).some((device) => device.booted && device.serial === serial)
+      if (this.#gone) problems.length = 0
     }
     const host = await this.#host.close(deadline.commandTimeoutMs)
     if (!host.ok) problems.push(this.#options.redact(host.problem))
@@ -415,6 +422,7 @@ async function startIos(options: AgentDeviceRuntimeOptions, target: Extract<Agen
     xcode,
   }
   const session = `retest-${process.pid}-${randomBytes(4).toString('hex')}`
+  await kept?.made()
   return { ok: true, runtime: new AgentDeviceRuntime({ options, host, platform: { kind: 'ios', udid, folder, exitHook, kept }, session, bundle: bundle.bundle, execution }) }
 }
 
