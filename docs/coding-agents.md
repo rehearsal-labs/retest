@@ -72,7 +72,7 @@ npx retest guide docs/reference/cli  # print a reference page
 
 `retest mcp` serves the same session holder over MCP stdio with five tools (`run`, `open`, `look`, `try`, `close`), using the skill as server instructions and each skill topic as a markdown resource (`retest://guide`, `retest://guide/<topic>`).
 
-Two more tools run in the server itself and answer the JSON their command's `--json` prints. Call `verify` (`files`, `playwright`, `mutations`) after writing or editing a test, once `run` says it passed: a survivor means the test still passes with the app broken. It follows `retest verify`'s rule for the config and can take minutes. Call `score` (`url`) on a page before writing its tests, and again after changing the page. It reads no config, so it works in a folder without one.
+Two more tools run in the server itself and answer the JSON their command's `--json` prints. Call `verify` (`files`, `playwright`, `mutations`) after writing or editing a test, once `run` says it passed: a survivor means the test still passes with the app broken. It follows `retest verify`'s rule for the config and can take minutes. Call `score` (`url` or `files`) on a page before writing its tests, and again after changing the page. With `url` it reads no config, so it works in a folder without one. With `files` it grades the suite as `retest score` does with test files, and follows `retest verify`'s rule for the config.
 
 The MCP `run` tool's text starts with the run's outcome and exit code. Runs are strict by default unless the config sets `strict: false`; passing `strict: false` to `run` works as `--no-strict`.
 
