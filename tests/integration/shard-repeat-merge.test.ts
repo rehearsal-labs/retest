@@ -161,7 +161,7 @@ test('checks a different title', async ({ page }) => {
     }
   })
 
-  test('a file of setups alone is in no share, and an empty share runs no setup', async (t) => {
+  test('a file of setups alone is in no share, an empty share runs no setup, and the merge prints no server start', async (t) => {
     const port = await freePort()
     const url = `http://127.0.0.1:${port}`
     const opens = "  await page.goto('/')\n  await expect(page.getByRole('heading')).toHaveText('Served by the app server')\n"
@@ -174,10 +174,16 @@ test('checks a different title', async ({ page }) => {
     const first = await runProject(t, root, { args: ['--shard=1/2'], reporter: 'human', timeouts: budgets() })
     assert.equal(first.exit.code, 0, first.stderr)
     assert.deepEqual(first.result?.files.flatMap((file) => file.tests).map((item) => item.name).sort(), ['opened', 'starts from the opened page'])
+    assert.match(first.stdout, /web {2}started, /)
     const second = await runProject(t, root, { args: ['--shard=2/2'], reporter: 'human', timeouts: budgets() })
     assert.equal(second.exit.code, 0, second.stderr)
     assert.match(second.stdout, /Share 2\/2 has no tests to run\./)
     assert.deepEqual(second.result?.files, [])
+
+    const merged = await runCli(t, ['report', 'merge', first.output, second.output, '--output', join(root, 'merged')], { cwd: root })
+    assert.equal(merged.exit.code, 0, merged.stderr)
+    assert.match(merged.stdout, /starts from the opened page/)
+    assert.doesNotMatch(merged.stdout, /web {2}started/, 'the merge started no server')
   })
 
   test('test.only with three shares runs only what the whole run runs', async (t) => {
