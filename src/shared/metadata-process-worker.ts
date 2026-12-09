@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import type { MetadataProcessRequest } from './metadata-process.ts'
 import { spawn } from 'node:child_process'
+import { basename } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { parentPort } from 'node:worker_threads'
 import { errorCode } from './error-code.ts'
@@ -91,9 +92,12 @@ parentPort?.on('message', (request: MetadataProcessRequest) => {
   child.stderr?.on('error', () => { fail('The metadata process output could not be read.') })
   child.on('error', (error: Error) => {
     if (child.pid === undefined) release()
-    // The system's code says why, such as a program that is gone or a system out of room for another process.
+    // The system's code says why, such as a system out of room for another process. A program that is not there is
+    // named, and ps with the package that has it, as on a slim Linux image.
     const code = errorCode(error)
-    fail(code === undefined ? 'The metadata process could not run.' : `The metadata process could not run (${code}).`)
+    const advice = basename(request.command) === 'ps' ? ' On Debian and Ubuntu, install the procps package.' : ''
+    if (code === 'ENOENT') fail(`${request.command} is not installed.${advice}`)
+    else fail(code === undefined ? 'The metadata process could not run.' : `The metadata process could not run (${code}).`)
   })
   child.once('close', (code, signal) => {
     release()
