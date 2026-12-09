@@ -131,7 +131,7 @@ function noticesView(context: ReportContext): Markup {
   const stopped = result.status === 'interrupted' ? html`<div class="notice notice-error">The run was stopped before it finished. Tests it had not reached did not run.</div>` : undefined
   const incomplete = result.complete ? undefined : html`<div class="notice notice-error">The run is incomplete: it did not check everything it was asked to check.</div>`
   const narrowed = result.narrowed === undefined ? undefined : html`<div class="notice notice-error words">${describeNarrowed(result.narrowed)}</div>`
-  const baselines = result.baselinesWritten === undefined ? undefined : html`<div class="notice notice-error words">Baselines: ${describeBaselinesWritten(result.baselinesWritten)}, so their checks compared nothing.</div>`
+  const baselines = result.baselinesWritten === undefined ? undefined : html`<div class="notice notice-error words">Baselines: ${describeBaselinesWritten(result.baselinesWritten, context.record.started?.options)}, so their checks compared nothing.</div>`
   const tests = result.files.flatMap((file) => file.tests)
   const warned = countWarned(tests)
   const note = proofNote({ ruleWarned: countRuleWarned(tests), warned })

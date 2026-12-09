@@ -203,8 +203,9 @@ describe('ARIA snapshots', () => {
     assert.equal(missing?.message, `No baseline named "checkout" exists at ${checkout}. Run with --update-snapshots to save the tree as the baseline.`)
     assert.equal(existsSync(join(root, checkout)), false)
 
-    const updated = await run(t, root, 'the page matches its baseline', { args: ['--update-snapshots'] })
+    const updated = await run(t, root, 'the page matches its baseline', { args: ['--update-snapshots'], reporter: 'agent' })
     assert.equal(updated.exit.code, 0, updated.stdout + updated.stderr)
+    assert.match(updated.stdout, /^baselines: 1 written by --update-snapshots$/m)
     const inline = await run(t, root, '/fails with a line diff|writes no baseline/', { args: ['--update-snapshots'] })
     assert.equal(failed(inline, 'an inline snapshot fails with a line diff').failure.class, 'check_failed', '--update-snapshots still compares an inline snapshot')
     const empty = testNamed(inline, 'an empty tree writes no baseline').failure

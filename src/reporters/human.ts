@@ -42,6 +42,7 @@ import {
   testTitle,
   titleWithin,
   totalTests,
+  type BaselineFlags,
 } from './format.ts'
 import { countHostChecks } from './host-checks.ts'
 import { renderCard, saysAgain } from './human-card.ts'
@@ -206,7 +207,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
       write(warningBlock(result, targets, style))
       write(rawPassBlock(result, targets, style))
       if (result.shard !== undefined && totalTests(result.counts) === 0 && result.exitCode === 0) write(`\n  Share ${result.shard.current}/${result.shard.total} has no tests to run.\n`)
-      write(summaryLines(result, { checks, targets, runFolder, style }))
+      write(summaryLines(result, { checks, targets, runFolder, style, flags: record.started?.options }))
     },
   }
 }
@@ -368,7 +369,7 @@ function runFailureLines(result: RunResult, style: Style): string {
 /** How many of the run's checks passed and failed, as the events of its tests said. */
 type CheckCounts = { passed: number; failed: number }
 
-type SummaryContext = { checks: CheckCounts; targets: RunTargets; runFolder: string; style: Style }
+type SummaryContext = { checks: CheckCounts; targets: RunTargets; runFolder: string; style: Style; flags: BaselineFlags | undefined }
 
 function summaryLines(result: RunResult, context: SummaryContext): string {
   const { style } = context
@@ -386,7 +387,7 @@ function summaryLines(result: RunResult, context: SummaryContext): string {
   const files = fileProblemCounts(result)
   if (files.length > 0) rows.push(['Files', files.join(' · ')])
   if (result.evidenceStatus !== undefined) rows.push(['Evidence', describeEvidence(result.evidenceStatus)])
-  if (result.baselinesWritten !== undefined) rows.push(['Baselines', describeBaselinesWritten(result.baselinesWritten)])
+  if (result.baselinesWritten !== undefined) rows.push(['Baselines', describeBaselinesWritten(result.baselinesWritten, context.flags)])
   if (result.shard !== undefined) rows.push(['Share', `${result.shard.current}/${result.shard.total}`])
   rows.push(['Time', formatDuration(result.durationMs)], ['Output', context.runFolder])
   const notes = runNotes(result)
