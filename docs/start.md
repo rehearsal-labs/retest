@@ -6,6 +6,7 @@ After this page you can install Retest, configure your app and browser, verify t
 
 - Node.js 24.12 or later on macOS, Linux or Windows x64. Retest runs `.ts` test files with Node's own TypeScript transformer. TypeScript is only for type checking.
 - A browser installed through `retest install`, or Google Chrome or Microsoft Edge installed on your machine. Retest downloads nothing unless you ask.
+- On Linux, Retest reads the processes it starts with `/bin/ps`. Slim images such as `node:24-slim` leave it out: install the `procps` package on Debian and Ubuntu.
 - On Windows x64, Retest also needs its process supervisor (`retest install supervisor`), which requires Rust 1.88 or later and Visual Studio Build Tools.
 
 ## Initialize a project

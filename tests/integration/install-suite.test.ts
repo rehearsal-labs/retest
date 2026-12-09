@@ -13,7 +13,7 @@ describe('browser installs', () => {
     assert.equal(installed.stderr, '')
   })
 
-  test("a run and doctor that find no Chromium of Playwright's name retest install, and install nothing", { timeout: 120_000 }, async (t) => {
+  test("a run and doctor that find no Chromium of Playwright's name retest install and the folder they looked in, and install nothing", { timeout: 120_000 }, async (t) => {
     const browsers = await scratchFolder(t)
     const env = { NO_COLOR: '1', PLAYWRIGHT_BROWSERS_PATH: browsers }
     const root = await writeProject(t, {
@@ -22,10 +22,12 @@ describe('browser installs', () => {
     })
     const doctor = await runCli(t, ['doctor'], { cwd: root, env })
     assert.equal(doctor.exit.code, 2, doctor.stdout)
-    assert.match(doctor.stdout, /chromium\(\) +✗ Chromium did not start on the Playwright driver: .+ Install it with npx retest install chromium\.\n/)
+    const advice = `Install it with npx retest install chromium; Retest looked in ${browsers}, the folder PLAYWRIGHT_BROWSERS_PATH names.`
+    assert.match(doctor.stdout, /chromium\(\) +✗ Chromium did not start on the Playwright driver: /)
+    assert.ok(doctor.stdout.includes(`${advice}\n`), doctor.stdout)
     const run = await runCli(t, ['run', '--reporter', 'agent'], { cwd: root, env })
     assert.equal(run.exit.code, 2, `${run.stdout}\n${run.stderr}`)
-    assert.match(run.stdout, /Install it with npx retest install chromium\./)
+    assert.ok(run.stdout.includes(advice), run.stdout)
     assert.deepEqual(readdirSync(browsers), [], 'nothing was installed')
   })
 })

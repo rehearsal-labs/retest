@@ -53,9 +53,9 @@ Test honesty comes from verify. App testability is graded on the page each passi
 
 ## What each part measures
 
-Retest opens the page, waits for its `load` event, then up to 2 seconds for the network to go quiet, and reads the page as it stands then. A page that answers with a status of 400 or more is not graded: `retest score` stops with exit 2.
+Retest opens the page, waits for its `load` event, then up to 2 seconds for the network to go quiet, and reads the page as it stands then. A page that answers with a status of 400 or more is not graded, nor a document with no body or with no text and no control in it: `retest score` stops with exit 2.
 
-A control is an element the page shows with the role `button`, `link`, `textbox`, `combobox`, `checkbox`, `radio`, `switch`, `tab` or `menuitem`, as Playwright's accessibility snapshot gives it, the one `retest session look` reads. These are not counted: a frame's document, an element you can click that has none of these roles, an element a container with hidden overflow cuts off whole (a closed drawer or a collapsed panel), and an element that takes no pointer events (`pointer-events: none`), which Playwright gives no reference to read it by.
+A control is an element the page shows with the role `button`, `link`, `textbox`, `combobox`, `checkbox`, `radio`, `switch`, `tab` or `menuitem`, as Playwright's accessibility snapshot gives it, the one `retest session look` reads. These are not counted: a frame's document, an element you can click that has none of these roles, an element a container with hidden overflow cuts off whole (a closed drawer or a collapsed panel), an element in a fixed panel that lies wholly outside the viewport, and an element that takes no pointer events (`pointer-events: none`), which Playwright gives no reference to read it by.
 
 - **Named controls** counts the controls a test can find by name: those with an accessible name, or with a `data-testid`. An icon button with no label is the usual miss.
 - **Unique names** counts the named controls whose role and name no other control on the page has. Two buttons named "Delete" make `getByRole('button', { name: 'Delete' })` match twice.
@@ -90,6 +90,6 @@ Each line names the page, or a test by its file and line, what Retest counted, a
 - `--json`: print the result as one JSON document: `mode`, `score`, `parts` (each with `id`, `points`, `max` and `facts`), `pages`, `fixes` (each with `points`, `where` and `what`) and `exitCode`.
 - `--agent`: print the card for a coding agent, ending with the next step.
 
-Exit `0` once the page is graded, `1` when the score is below `--min-score`, `2` for a wrong command line, a page that did not open or a page that answered 400 or more, and `130` when interrupted. With test files, exit `2` also when the run failed, such as a config that did not load, or a page a test ended on could not be graded.
+Exit `0` once the page is graded, `1` when the score is below `--min-score`, `2` for a wrong command line, a page that did not open, answered 400 or more or had nothing to grade, and `130` when interrupted. With test files, exit `2` also when the run failed, such as a config that did not load, or a page a test ended on could not be graded.
 
 An address keeps its origin and path: its user name, password, query and any segment of its path that looks like a token are cut, each to `…`. Console and error lines, control names and tags print as the page wrote them, with each address in them cut the same way. An error or console line keeps its first line, up to 200 characters.

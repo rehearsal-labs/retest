@@ -416,17 +416,20 @@ const engineSource = String.raw`(() => {
     return style.visibility === 'visible' && each.checkVisibility?.({ opacityProperty: true }) !== false && box.width > 0 && box.height > 0 && box.right + scrollX > 0 && box.bottom + scrollY > 0
   }
   // A box a container with hidden overflow cuts off whole, as a closed drawer or a collapsed panel is. A fixed box
-  // escapes the containers around it.
+  // escapes the containers around it, and is off the canvas when it lies wholly outside the viewport.
   const cutOff = (each) => {
     const box = each.getBoundingClientRect()
-    for (let at = each; at.parentElement !== null && getComputedStyle(at).position !== 'fixed'; ) {
+    let at = each
+    while (at.parentElement !== null && getComputedStyle(at).position !== 'fixed') {
       at = at.parentElement
       const { overflowX, overflowY } = getComputedStyle(at)
       const outer = at.getBoundingClientRect()
       if (['hidden', 'clip'].includes(overflowX) && (box.right <= outer.left || box.left >= outer.right)) return true
       if (['hidden', 'clip'].includes(overflowY) && (box.bottom <= outer.top || box.top >= outer.bottom)) return true
     }
-    return false
+    const panel = at.getBoundingClientRect()
+    const { clientWidth, clientHeight } = each.ownerDocument.documentElement
+    return getComputedStyle(at).position === 'fixed' && (panel.right <= 0 || panel.bottom <= 0 || panel.left >= clientWidth || panel.top >= clientHeight)
   }
   // The start of an element's tag, with the attributes that find it in the source, in the source's order.
   const tagOf = (each) => '<' + each.localName + [...each.attributes].filter(({ name }) => ['id', 'class', 'type', 'name'].includes(name)).map(({ name, value }) => ' ' + name + '="' + value + '"').join('') + '>'

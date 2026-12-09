@@ -100,6 +100,17 @@ test('adds a note to a secret list', async ({ page }) => {
 })
 `
 
+// The last input step before the check fills a secret, and the check never reads it, so skip-action survives and the
+// subject is printed.
+const secretFillTests = `import { expect, secret, test } from 'retest'
+
+test('names a secret list, then reads the heading', async ({ page }) => {
+  await page.goto('/notes')
+  await page.getByLabel('List').fill(secret('token'))
+  await expect(page.getByRole('heading', { name: 'Notes' })).toBeVisible()
+})
+`
+
 const playwrightTests = `import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 
@@ -210,6 +221,7 @@ async function notesProject(t: TestContext): Promise<Project> {
     'tests/honest.retest.ts': honestTests,
     'tests/baseline.retest.ts': baselineTests,
     'tests/secret.retest.ts': secretTests,
+    'tests/secret-fill.retest.ts': secretFillTests,
     'tests/verdicts.retest.ts': verdictTests,
   })
   return { root, env: { ...engine.environment, RETEST_E2E_TOKEN: secretValue } }
@@ -362,6 +374,21 @@ test('a secret in a request path and in a step line is shown redacted, and kept 
   assert.match(run.stdout, /mutant: network-fail \(POST \/notes\/api\/\{\{token\}\} -> 500\)/)
   assert.match(run.stdout, /mutant: skip-action \(getByRole\('button', \{ name: 'Add to \{\{token\}\}' \}\)\.click\(\)\)/)
   assert.ok(!textHolds(run.stdout + run.stderr, secretValue))
+  assert.deepEqual(filesHolding(output, secretValue), [])
+})
+
+test('a skipped fill of a secret is named by the secret, never its value, in the card, the JSON and the run folder', async (t) => {
+  const project = await notesProject(t)
+  const output = join(await scratchFolder(t), 'run')
+  const printed = await verify(t, project, ['tests/secret-fill.retest.ts', '--mutations', 'skip-action', '--output', output])
+  const json = await verify(t, project, ['tests/secret-fill.retest.ts', '--mutations', 'skip-action', '--json'])
+  const subject = `getByLabel('List').fill(secret("token"))`
+
+  assert.equal(printed.exit.code, 1, printed.stderr)
+  assert.ok(printed.stdout.includes(`  mutant: skip-action (${subject})\n`), printed.stdout)
+  assert.equal(json.exit.code, 1, json.stderr)
+  assert.deepEqual(readVerify(json).tests.map(({ mutants }) => mutants.map(({ name, outcome, subject }) => ({ name, outcome, subject }))), [[{ name: 'skip-action', outcome: 'survived', subject }]])
+  assert.ok(!textHolds(printed.stdout + printed.stderr + json.stdout + json.stderr, secretValue))
   assert.deepEqual(filesHolding(output, secretValue), [])
 })
 
