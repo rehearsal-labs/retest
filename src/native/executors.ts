@@ -7,6 +7,7 @@ import { createReadStream } from 'node:fs'
 import { copyFile, lstat, mkdir, open, readdir, readFile, readlink, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join, relative } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { errorMessage } from '../protocol/failures.ts'
 import { parse, s } from '../protocol/schema.ts'
 import { readFileSha256, readRecordText } from '../shared/regular-file.ts'
@@ -273,7 +274,7 @@ export async function ensureExecutorBuild(options: EnsureBuildOptions): Promise<
   const key = pinKey(pin, pins.toolchain, architecture)
   const folder = join(options.cacheRoot ?? defaultExecutorCache(), `${pin.name}-${pin.version}-${key}`)
   await mkdir(folder, { recursive: true })
-  const lock = await takeBuildLock(folder, options.tools)
+  const lock = await takeBuildLock(folder, options)
   if (!lock.ok) return { ok: false, failure: lock.failure }
   try {
     const recorded = await readBuildRecord(folder)
@@ -612,9 +613,12 @@ async function readCodeDirectoryHash(app: string, tools: NativeTools): Promise<s
 
 // One build at a time per cache folder, across processes, held by the same kernel lock as the desktop: the kernel
 // lets it go when its holder ends in any way, so no taker judges whether a holder is alive and two never both build.
-async function takeBuildLock(folder: string, tools: NativeTools): Promise<{ readonly ok: true; release(): Promise<void> } | { readonly ok: false; readonly failure: Failure }> {
+// A taker waits for a holder within the build's time, since the holder may only be reading the build both need.
+async function takeBuildLock(folder: string, options: EnsureBuildOptions): Promise<{ readonly ok: true; release(): Promise<void> } | { readonly ok: false; readonly failure: Failure }> {
   const path = join(folder, lockFile)
-  const held = await holdKernelLock({ path, tools, name: 'build lock' })
+  const take = (): ReturnType<typeof holdKernelLock> => holdKernelLock({ path, tools: options.tools, name: 'build lock' })
+  let held = await take()
+  for (const until = performance.now() + options.timeoutMs; !held.ok && held.reason === 'held' && options.signal?.aborted !== true && performance.now() < until; ) held = await sleep(250).then(take)
   if (held.ok) return { ok: true, release: () => endHolder(held.holder) }
   if (held.reason === 'held') return refused(`Another process holds the build lock ${path}: it is building this executor into ${folder}.`)
   return refused(held.reason)
