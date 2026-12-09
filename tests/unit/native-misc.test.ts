@@ -894,12 +894,14 @@ describe('native locators', () => {
     assert.deepEqual(matched(mac, { by: 'label', text: 'Sign in' }), [], 'getByLabel finds labelled controls, as on the web, not buttons')
   })
 
-  test('text is a static text\'s value, or its label, or another element\'s name; a field has none, and the innermost match wins', () => {
+  test('text is a static text\'s value, or its label, or another element\'s name, read as the web reads it; a field has none, and the innermost match wins', () => {
     const phone = ios(`<XCUIElementTypeCell type="XCUIElementTypeCell" name="Open" label="Open" visible="true" x="0" y="0" width="300" height="40">${iosElement('StaticText', { name: 'task-state', label: 'Open', value: 'Open' })}</XCUIElementTypeCell>${iosElement('TextField', { name: 'title-field', value: 'Open', label: '' })}`)
     assert.deepEqual(matched(phone, { by: 'text', text: 'Open' }), ['StaticText:task-state'])
     assert.equal(textOf(phone.elements.find((element) => element.type === 'TextField') ?? phone.root, 'ios-simulator'), undefined)
     const mac = macos(macElement('StaticText', { identifier: 'task-state-1', value: 'Done' }))
     assert.deepEqual(matched(mac, { by: 'text', text: 'Done' }), ['StaticText:task-state-1'])
+    const hidden = macos(macElement('StaticText', { identifier: 'release', value: 'Re&#xAD;lease&#x200B;' }))
+    assert.deepEqual(matched(hidden, { by: 'text', text: 'Release' }), ['StaticText:release'], 'a soft hyphen and a zero-width space are dropped, as on the web')
   })
 
   test('a scoped locator finds descendants of what the step before kept, never those elements themselves', () => {

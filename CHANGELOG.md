@@ -81,6 +81,7 @@ One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the 
 
 ### Fixed
 
+- **Text on a phone or a Mac app is read as on the web.** A finder's text drops zero-width spaces and soft hyphens there too, so `getByText('Release')` finds `Re\u00adlease`. Checked on a parsed Mac app tree, not on a running app.
 - **Two iOS targets start side by side.** When two iOS targets started at once, in one run or in two, the second failed setup with `Another process holds the build lock`. Now it waits for the first to read the WebDriverAgent build ([Kept simulators](docs/phones-and-desktop.md#kept-simulators)).
 - **`doctor` tries a click in each browser.** It clicks a button and takes a picture on a blank page of its own, within the action timeout. A browser that starts but cannot click was `Ready`; now it is a problem, with another browser to try ([Check the setup](docs/start.md#check-the-setup-with-doctor)).
 - **Runs on Google Chrome end sooner.** Chrome on macOS sat idle for seconds before it exited, and Retest waited for it. Retest now gives Chrome, Edge and Chromium 500 ms to exit, then ends them. It removes the folder Chrome and Chromium keep in the temporary folder. On one Mac, a run of one raw test on `chrome()` took 4 s instead of 9.5 s.
