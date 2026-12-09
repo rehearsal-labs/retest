@@ -323,7 +323,7 @@ const ownUserAgent: Readonly<Record<'chromium' | 'firefox' | 'webkit', RegExp>> 
 test("C-083: browser.started names the product, version, build and user agent read from the browser, and the browser's process", async (t) => {
   const engine = engineUnderTest().name
   const app = await openApp(t)
-  const root = await writeProject(t, { 'tests/open.retest.ts': "import { test } from '@rehearsal-labs/retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n})\n" })
+  const root = await writeProject(t, { 'tests/open.retest.ts': "import { test } from 'retest'\n\ntest('opens', async ({ page }) => {\n  await page.goto('/')\n})\n" })
   const run = await runRetest(t, { files: ['tests/open.retest.ts'], cwd: root, baseUrl: app.url, timeouts: budgets(), args: ['--no-strict'] })
   assert.equal(run.exit.code, 0, run.stderr)
   const started = eventsOf(run.events, 'browser.started')
@@ -346,7 +346,7 @@ test("C-071: a run records the page an action went to, a baseline's scale, a fai
     '/second': '<!doctype html><title>Second page</title><h1 data-testid="heading">Second</h1>',
   })
   const root = await writeProject(t, {
-    'tests/records.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/records.retest.ts': `import { expect, test } from 'retest'
 
 test('records', async ({ page }) => {
   await page.goto('/')
@@ -405,7 +405,7 @@ const readNames = {
 } as const
 
 function readsTestSource(app: TaskApp): string {
-  return `import { expect, secret, test } from '@rehearsal-labs/retest'
+  return `import { expect, secret, test } from 'retest'
 
 const base = ${JSON.stringify(app.url)}
 
@@ -826,7 +826,7 @@ const checkNames = {
   lazyScrolled: 'a lazy image is judged once the page scrolls to it',
 } as const
 
-const checksTestSource = `import { expect, test } from '@rehearsal-labs/retest'
+const checksTestSource = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(checkNames.ambiguous)}, async ({ page }) => {
   await page.goto('/checks')

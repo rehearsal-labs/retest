@@ -2,9 +2,12 @@
 
 Retest publishes releases from `main` through the Promote workflow. Each entry names what a test can do that it could not before, and on which engines it was checked.
 
-## 0.7.0
+## 2.0.0
 
-Retest 0.7.0 makes strict runs the default and runs a file's targets side by side.
+`retest` 2.0.0 continues `@rehearsal-labs/retest`, whose last published version is 0.6.0, and retires that name.
+`retest` 1.x on npm was another library by another author. Install `retest`, and import from `retest` where tests imported `@rehearsal-labs/retest`.
+
+Retest 2.0.0 makes strict runs the default and runs a file's targets side by side.
 It adds retries with the unsteady outcome, block hooks, fixtures, shares, watch mode, a step viewer and CI reports.
 One recorder over Playwright's `ffmpeg` replaces the Rust recorder, cutting the package to 2.2 MB.
 

@@ -78,7 +78,7 @@ function logLines(output: string): string[] {
     .flatMap((path) => readFileSync(join(folder, path), 'utf8').split('\n'))
 }
 
-const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const tests = `import { expect, secret, test } from 'retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')
@@ -202,7 +202,7 @@ test('chromium: a raw test evaluates a script on its own browser and passes stam
 })
 
 test('chromium: a strict run, the default, starts a raw test, lists its pass as one with raw access and fails on its failure', { timeout: 120_000 }, async (t) => {
-  const { root } = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
+  const { root } = await project(t, 'chromium', `import { expect, test } from 'retest'
 
 test('reads the page through raw access', { raw: true }, async ({ page }) => {
   const raw = await page.raw()
@@ -218,7 +218,7 @@ test('reads the page through raw access', { raw: true }, async ({ page }) => {
   assert.match(run.stdout, /Raw access {2}1 test passed with raw access\.\n/)
   assert.match(run.stdout, /\n {2}Tests +1 passed with raw access\n/)
   assert.equal(run.exit.code, 0, run.stdout)
-  const failing = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
+  const failing = await project(t, 'chromium', `import { expect, test } from 'retest'
 
 test('finds no checkout through raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')
@@ -235,7 +235,7 @@ test('finds no checkout through raw access', { raw: true }, async ({ page }) => 
 })
 
 test('chromium: a run killed outright while a raw test holds its page leaves no raw browser behind', { timeout: 120_000 }, async (t) => {
-  const { root } = await project(t, 'chromium', `import { test } from '@rehearsal-labs/retest'
+  const { root } = await project(t, 'chromium', `import { test } from 'retest'
 
 test('holds the page', { raw: true }, async ({ page }) => {
   await page.goto('/')
@@ -267,7 +267,7 @@ test('holds the page', { raw: true }, async ({ page }) => {
 })
 
 test('chromium: a raw test with two apps gets a browser for each, and takes a window and a file picker itself', { timeout: 180_000 }, async (t) => {
-  const { root } = await project(t, 'chromium', `import { expect, test } from '@rehearsal-labs/retest'
+  const { root } = await project(t, 'chromium', `import { expect, test } from 'retest'
 
 test('two apps, each in a browser of its own', { apps: ['owner', 'member'], raw: true }, async ({ owner, member }) => {
   await owner.goto('/')
@@ -320,7 +320,7 @@ test('asks for the raw page of a window', { apps: ['owner'], raw: true }, async 
 })
 
 // Cross-engine smoke: verifies shared socket, guard handoff, stamp, bind cleanup, and R1 secret refusal on Firefox & WebKit.
-const crossEngineRawTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const crossEngineRawTests = `import { expect, secret, test } from 'retest'
 
 test('evaluates and types through raw access', { raw: true }, async ({ page }) => {
   await page.goto('/')

@@ -1,7 +1,8 @@
 {
-  "name": "@rehearsal-labs/retest",
+  "name": "retest",
   "version": "0.0.0",
-  "description": "One test across web, mobile and desktop. Built for software engineers and coding agents.",
+  "description": "The open-source deterministic verification engine for coding agents. End-to-end tests across web, mobile, and desktop that refuse to pass when your app is broken.",
+  "keywords": ["testing", "e2e", "playwright", "coding-agents", "claude-code", "cursor", "codex", "mcp", "mutation-testing", "verification", "mobile-testing", "electron"],
   "type": "module",
   "license": "Apache-2.0",
   "repository": {

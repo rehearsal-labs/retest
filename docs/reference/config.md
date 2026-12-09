@@ -30,7 +30,7 @@ Names for apps, targets, secrets, inboxes, tags, states and locks start with a l
 Register types once in `retest.config.ts`:
 
 ```ts
-declare module '@rehearsal-labs/retest' {
+declare module 'retest' {
   interface Register {
     config: typeof config
   }

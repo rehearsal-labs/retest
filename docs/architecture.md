@@ -113,5 +113,5 @@ are judged only from evidence Retest captured, and have an inconclusive outcome.
 ## 8. Open source and Rehearsal
 
 The library, the drivers, the checks, the protocol and the local reports are Apache-2.0. Rehearsal is a separate product
-that consumes Retest through its public entries (`@rehearsal-labs/retest/runner` and `/protocol`); Retest never imports
+that consumes Retest through its public entries (`retest/runner` and `/protocol`); Retest never imports
 Rehearsal's code.

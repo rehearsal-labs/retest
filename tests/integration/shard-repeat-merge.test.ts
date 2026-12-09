@@ -10,7 +10,7 @@ import { openApp } from './browser-harness.ts'
 import { budgets, configSource, runCli, runProject, writeProject } from './cli-harness.ts'
 
 describe('sharding, report merge and --repeat-each', () => {
-  const passTest = (name: string): string => `import { expect, test } from '@rehearsal-labs/retest'
+  const passTest = (name: string): string => `import { expect, test } from 'retest'
 
 test(${JSON.stringify(name)}, async ({ page }) => {
   await page.goto('/')
@@ -20,7 +20,7 @@ test(${JSON.stringify(name)}, async ({ page }) => {
 })
 `
 
-  const failTest = `import { expect, test } from '@rehearsal-labs/retest'
+  const failTest = `import { expect, test } from 'retest'
 
 test('checks a different title', async ({ page }) => {
   await page.goto('/')
@@ -63,7 +63,7 @@ test('checks a different title', async ({ page }) => {
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
       'tests/alpha.retest.ts': passTest('alpha saves'),
-      'tests/beta.retest.ts': `${passTest('beta saves')}\n${failTest.replace("import { expect, test } from '@rehearsal-labs/retest'\n\n", '')}`,
+      'tests/beta.retest.ts': `${passTest('beta saves')}\n${failTest.replace("import { expect, test } from 'retest'\n\n", '')}`,
       'tests/gamma.retest.ts': passTest('gamma saves'),
       'tests/delta.retest.ts': passTest('delta saves'),
     })
@@ -192,7 +192,7 @@ test('checks a different title', async ({ page }) => {
     const url = await flakyPage(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
-      'tests/repeat.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('stays ready')}`,
+      'tests/repeat.retest.ts': `import { expect, test } from 'retest'\n\n${readyTest('stays ready')}`,
     })
     const run = await runProject(t, root, { args: ['--repeat-each', '3'], reporter: 'agent', timeouts: budgets() })
     assert.equal(run.exit.code, 1, run.stderr)
@@ -214,7 +214,7 @@ test('checks a different title', async ({ page }) => {
     const url = await flakyPage(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
-      'tests/repeat.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('stays ready')}`,
+      'tests/repeat.retest.ts': `import { expect, test } from 'retest'\n\n${readyTest('stays ready')}`,
     })
     const run = await runProject(t, root, { args: ['--repeat-each', '3', '--retries', '1'], reporter: 'agent', timeouts: budgets() })
     assert.equal(run.exit.code, 0, run.stderr)
@@ -235,8 +235,8 @@ test('checks a different title', async ({ page }) => {
     const url = await flakyPage(t)
     const root = await writeProject(t, {
       'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(url)} }) } }`),
-      'tests/alpha.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('alpha first')}\n${readyTest('alpha second')}`,
-      'tests/beta.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\n${readyTest('beta')}`,
+      'tests/alpha.retest.ts': `import { expect, test } from 'retest'\n\n${readyTest('alpha first')}\n${readyTest('alpha second')}`,
+      'tests/beta.retest.ts': `import { expect, test } from 'retest'\n\n${readyTest('beta')}`,
     })
     const retried = await runProject(t, root, { args: ['--shard=1/2', '--retries', '1'], timeouts: budgets() })
     const plain = await runProject(t, root, { args: ['--shard=2/2'], timeouts: budgets() })

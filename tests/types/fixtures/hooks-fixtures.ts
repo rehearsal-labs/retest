@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@rehearsal-labs/retest'
+import { expect, test, type Page } from 'retest'
 
 // test.beforeAll, test.afterAll and test.extend(): a fixture is typed in every test and hook its `test` declares, and
 // may use the pages and the fixtures beside it.

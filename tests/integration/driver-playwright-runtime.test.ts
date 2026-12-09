@@ -459,9 +459,9 @@ test("chrome: a close ends Chrome soon after asking, leaves nothing of its group
 // --- 6. Outright SIGKILL cleanup (recorded runs on all 3 engines, raw run on Chromium, Electron) ---
 
 const killedFile = 'tests/killed.retest.ts'
-const waitingTest = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 20000)) })`
+const waitingTest = `import { test } from 'retest'; test('waits', async ({ page }) => { await page.goto('/'); await new Promise((resolve) => setTimeout(resolve, 20000)) })`
 const nextFile = 'tests/next.retest.ts'
-const nextTest = `import { test } from '@rehearsal-labs/retest'; test('opens', async ({ page }) => { await page.goto('/') })`
+const nextTest = `import { test } from 'retest'; test('opens', async ({ page }) => { await page.goto('/') })`
 const signedIn = { session: 'sess-Q7c2-Vn94-Kd31', remembered: 'keep-W5r8-Lp26-Tz07', stored: 'store-H3m6-Xb51-Jq84' }
 const signedInPage = `<!doctype html><title>Signed in</title><p>Signed in</p><script>
 document.cookie = 'session=${signedIn.session}; path=/'
@@ -578,7 +578,7 @@ for (const engine of engines) {
 }
 
 const rawFile = 'tests/raw.retest.ts'
-const rawWaiting = `import { test } from '@rehearsal-labs/retest'; test('holds the page', { raw: true }, async ({ page }) => { await page.goto('/'); const own = await page.raw(); await own.evaluate(() => document.title); await new Promise((resolve) => setTimeout(resolve, 30000)) })`
+const rawWaiting = `import { test } from 'retest'; test('holds the page', { raw: true }, async ({ page }) => { await page.goto('/'); const own = await page.raw(); await own.evaluate(() => document.title); await new Promise((resolve) => setTimeout(resolve, 30000)) })`
 
 function rawEnvironment(t: TestContext): Record<string, string> {
   if (process.platform !== 'darwin') return {}
@@ -645,7 +645,7 @@ app.whenReady().then(() => {
 })
 app.on('window-all-closed', () => app.quit())
 `
-const waitingInElectron = `import { test } from '@rehearsal-labs/retest'; test('waits', async ({ page }) => { await page.getByTestId('status').click(); await new Promise((resolve) => setTimeout(resolve, 20000)) })`
+const waitingInElectron = `import { test } from 'retest'; test('waits', async ({ page }) => { await page.getByTestId('status').click(); await new Promise((resolve) => setTimeout(resolve, 20000)) })`
 
 function listeningPorts(pid: number): number[] {
   const printed =
@@ -673,7 +673,7 @@ test('electron: a run killed outright with an Electron app open leaves none of i
     'app/index.html': '<!doctype html><meta charset="utf-8"><title>Desk</title><p data-testid="status">Ready</p>',
     [killedFile]: waitingInElectron,
   })
-  await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from '@rehearsal-labs/retest'\n\nexport default defineConfig({ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(root, 'app'))} }) } })\n` })
+  await writeFiles(root, { 'retest.config.ts': `import { defineConfig, electron } from 'retest'\n\nexport default defineConfig({ apps: { desk: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(join(root, 'app'))} }) } })\n` })
   if (launchesHeldByJob) heldLaunches()?.prepare()
   const started = await startRun(t, { cwd: root, browser: false, files: [killedFile], timeouts: budgets({ test: 60_000 }) })
   const run = holdRunGroup(started.retest.pid)

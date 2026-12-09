@@ -79,7 +79,7 @@ const FILE = 'tests/member-saves-a-task.retest.ts';
 // The first lines of the test a saved flow becomes: imports from Retest and
 // nothing else, the participant declared as an app of its own, each action in
 // a step, and the password typed from a secret the file never holds.
-const SOURCE = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const SOURCE = `import { expect, secret, test } from 'retest'
 
 test('Member saves a task', { apps: ['member'] }, async ({ member }) => {
   await test.step('Sign in', async () => {

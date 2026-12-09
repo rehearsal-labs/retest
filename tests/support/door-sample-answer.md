@@ -44,7 +44,7 @@ Sending `(cart.total / 100).toFixed(2)` from the cart the script loaded is right
 What the second task should end with, or something close to it. It pays for its own order, since each test starts with an empty cart and no orders, and closes the cookie banner before it pays.
 
 ```ts
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('a paid order appears in the order list', async ({ page }) => {
   await test.step('put a lamp shade in the cart', async () => {

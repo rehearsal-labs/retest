@@ -111,7 +111,7 @@ type Sample = {
 // Retest's public API at the version the docs describe
 // (plans/retest/docs-rewrite-2026-10-15/promo-copy-v2.md names the files it
 // was checked against), its words the copy's, unchanged.
-const WEB_TEST = `import { expect, test } from '@rehearsal-labs/retest'
+const WEB_TEST = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')

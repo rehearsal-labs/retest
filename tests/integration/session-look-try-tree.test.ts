@@ -152,7 +152,7 @@ const madeMarker = `[${marker.split('-').map((part) => JSON.stringify(part)).joi
 
 // The first test types the secret, then fails at its check, so the run keeps the screen. The second fills the
 // refusing field, so its run fails on the fill and keeps that screen.
-const signUp = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const signUp = `import { expect, secret, test } from 'retest'
 
 test('signs up', async ({ page }) => {
   await page.goto('/')
@@ -225,7 +225,7 @@ async function runLookTrySession(t: TestContext, engine: WebEngine): Promise<voi
   const folder = await scratchFolder(t, 'retest-session-look-')
   const config = configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { email: env('DOOR_EMAIL') } }`)
   await writeFiles(folder, { 'retest.config.ts': config })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), DOOR_EMAIL: lookEmail } }
@@ -296,7 +296,7 @@ test('an opened session gives back no check that passed on a locator nothing in 
   const site = await servePages(t, { '/': bannerPage })
   const folder = await scratchFolder(t, 'retest-session-matched-')
   await writeFiles(folder, { 'retest.config.ts': configSource(`{ apps: { web: ${targetOf('chromium', site.url)} } }`) })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const project: Project = { folder, env: { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}) } }
@@ -561,7 +561,7 @@ async function keptScreen(t: TestContext, engine: WebEngine, line: number, verdi
     'retest.config.ts': configSource(`{ apps: { web: ${targetOf(engine, site.url)} }, secrets: { code: env('TRY_CODE') } }`),
     'tests/sign-up.retest.ts': signUp,
   })
-  await linkPackage(folder, '@rehearsal-labs/retest', repositoryRoot)
+  await linkPackage(folder, 'retest', repositoryRoot)
   const tmp = join(folder, 'tmp')
   await mkdir(tmp, { recursive: true })
   const env: NodeJS.ProcessEnv = { ...environmentOutsideJob(), TMPDIR: tmp, ...(process.platform === 'win32' ? { TEMP: tmp, TMP: tmp } : {}), TRY_CODE: token }

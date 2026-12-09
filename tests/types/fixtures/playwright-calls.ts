@@ -1,4 +1,4 @@
-import { expect, secret, test, type ElectronPage } from '@rehearsal-labs/retest'
+import { expect, secret, test, type ElectronPage } from 'retest'
 
 // Part 4 of 0.7: page.mouse, page.clock and page.request take Playwright's own arguments, and the page and locator reads
 // Retest had refused. A secret goes in a request's headers, form or query parameters, and an Electron app's page has

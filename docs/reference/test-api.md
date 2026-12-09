@@ -24,7 +24,7 @@ Both take no arguments.
 Passing a parameter fails collection and points to `test.beforeEach()` or `test.afterEach()`.
 
 ```ts runnable
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 let seeded = ''
 
@@ -65,7 +65,7 @@ Retest sets up a fixture the first time a test or hook names it in `{ ... }`.
 Code after `await use(value)` runs after `afterEach` hooks, last set up first, even when a test fails.
 
 ```ts runnable
-import { expect, test as base } from '@rehearsal-labs/retest'
+import { expect, test as base } from 'retest'
 
 type TaskForm = { save(title: string): Promise<void> }
 

@@ -25,7 +25,7 @@ function eachFourSignedIn(): string {
     .join('\n')
 }
 
-const fourTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const fourTests = `import { expect, secret, test } from 'retest'
 
 ${Object.entries(fourAccounts)
   .map(([app, account]) => signInSetup(`${app}-signed-in`, app, account))
@@ -112,7 +112,7 @@ const refTitle = 'Quarterly report'
 const refVariable = 'RETEST_E2E_PARTICIPANTS_PASSWORD'
 
 const refTests = `import { randomUUID } from 'node:crypto'
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 ${signInSetup('owner-account', 'owner', refAccounts.owner)}
 
@@ -207,7 +207,7 @@ test('${letter} holds with two apps', { apps: ['web', 'admin'] }, async ({ web, 
   await expect(admin.getByTestId('held-name')).toHaveText('${name}')
 })`
     : ''
-  return `import { expect, test } from '@rehearsal-labs/retest'
+  return `import { expect, test } from 'retest'
 
 test('${letter} holds with one app', async ({ page }) => {
   await page.goto('${hold}')
@@ -239,7 +239,7 @@ test('under workers, concurrent attempts never hold more sessions than the confi
   assert.ok((await holders(app.url, 'unlimited')).most >= 3, 'without limits, three or more pages held at once')
 
   const options = `workers: 4,
-    sessions: { owner: 'agent-1', budget: new (await import('@rehearsal-labs/retest/runner')).SessionBudget({ perOwner: 2, host: 2 }), waitMs: 30000 },`
+    sessions: { owner: 'agent-1', budget: new (await import('retest/runner')).SessionBudget({ perOwner: 2, host: 2 }), waitMs: 30000 },`
   const root = await writeProject(t, { 'package.json': '{ "type": "module" }\n', 'host.ts': hostScript({ config: limitAppsConfig(app.url), files: limitFiles, options }), ...holdingFiles('limited') })
   const run = await runHost(t, { cwd: root, command: [process.execPath, '--conditions=retest-source', 'host.ts'] })
   assert.equal(run.exit.code, 0, run.stderr)
@@ -259,8 +259,8 @@ test('under workers, concurrent attempts never hold more sessions than the confi
 })
 
 function twoOwnersProgram(url: string): string {
-  return `import { chrome, defineConfig } from '@rehearsal-labs/retest'
-import { resolveSecrets, runFiles, SessionBudget, validateConfig } from '@rehearsal-labs/retest/runner'
+  return `import { chrome, defineConfig } from 'retest'
+import { resolveSecrets, runFiles, SessionBudget, validateConfig } from 'retest/runner'
 import { join } from 'node:path'
 
 const folder = process.argv.at(-1) ?? ''
@@ -283,7 +283,7 @@ process.stdout.write(JSON.stringify({ exitCodes: results.map((result) => result.
 }
 
 function ownerFile(owner: string, index: number): string {
-  return `import { expect, test } from '@rehearsal-labs/retest'
+  return `import { expect, test } from 'retest'
 
 test('${owner} ${index} holds', async ({ page }) => {
   await page.goto('/holders/hold?name=host-wide&ms=${holdMs}')
@@ -324,8 +324,8 @@ test('two owners share one host budget without oversubscribing it, and both get 
 })
 
 function cancelProgram(url: string): string {
-  return `import { chrome, defineConfig } from '@rehearsal-labs/retest'
-import { resolveSecrets, runFiles, SessionBudget, validateConfig } from '@rehearsal-labs/retest/runner'
+  return `import { chrome, defineConfig } from 'retest'
+import { resolveSecrets, runFiles, SessionBudget, validateConfig } from 'retest/runner'
 import { join } from 'node:path'
 
 const folder = process.argv.at(-1) ?? ''
@@ -385,7 +385,7 @@ process.stdout.write(JSON.stringify({ stopped: stopped.exitCode, waitingWhenStop
 
 test('cancelling a run gives back the sessions it held and the ones it was waiting for, within a bounded time', async (t) => {
   const app = await openApp(t)
-  const long = (letter: string): string => `import { expect, test } from '@rehearsal-labs/retest'
+  const long = (letter: string): string => `import { expect, test } from 'retest'
 
 test('${letter} holds for long', async ({ page }) => {
   await page.goto('/holders/hold?name=cancelled&release=1')
@@ -398,7 +398,7 @@ test('${letter} holds for long', async ({ page }) => {
     'tests/a.retest.ts': long('a'),
     'tests/b.retest.ts': long('b'),
     'tests/c.retest.ts': long('c'),
-    'tests/quick.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('runs at once', async ({ page }) => {\n  await page.goto('/holders/hold?name=next&ms=0')\n  await expect(page.getByTestId('held-name')).toHaveText('next')\n})\n`,
+    'tests/quick.retest.ts': `import { expect, test } from 'retest'\n\ntest('runs at once', async ({ page }) => {\n  await page.goto('/holders/hold?name=next&ms=0')\n  await expect(page.getByTestId('held-name')).toHaveText('next')\n})\n`,
   })
   const hosted = await runHostProgram(t, root, 'host.ts', ['stopped', 'next'])
   assert.equal(hosted.code, 0, hosted.stderr)
@@ -418,8 +418,8 @@ test('${letter} holds for long', async ({ page }) => {
 })
 
 function abortedOwnerProgram(url: string): string {
-  return `import { chrome, defineConfig } from '@rehearsal-labs/retest'
-import { resolveSecrets, runFiles, SessionBudget, validateConfig } from '@rehearsal-labs/retest/runner'
+  return `import { chrome, defineConfig } from 'retest'
+import { resolveSecrets, runFiles, SessionBudget, validateConfig } from 'retest/runner'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -497,8 +497,8 @@ test('a stopped owner gives its session to the next only once its context is clo
   const root = await writeProject(t, {
     'package.json': '{ "type": "module" }\n',
     'host.ts': abortedOwnerProgram(app.url),
-    'tests/a.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('a holds the only session', async ({ page }) => {\n  await page.goto('/shared/holding?name=one-at-a-time&ms=9500')\n  await expect(page.getByTestId('holding')).toBeVisible()\n  await expect(page.getByTestId('never-shown')).toBeVisible({ timeout: 9000 })\n})\n`,
-    'tests/b.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('b waits for it', async ({ page }) => {\n  await page.goto('/holders/hold?name=one-at-a-time&ms=500')\n  await expect(page.getByTestId('held-name')).toHaveText('one-at-a-time')\n})\n`,
+    'tests/a.retest.ts': `import { expect, test } from 'retest'\n\ntest('a holds the only session', async ({ page }) => {\n  await page.goto('/shared/holding?name=one-at-a-time&ms=9500')\n  await expect(page.getByTestId('holding')).toBeVisible()\n  await expect(page.getByTestId('never-shown')).toBeVisible({ timeout: 9000 })\n})\n`,
+    'tests/b.retest.ts': `import { expect, test } from 'retest'\n\ntest('b waits for it', async ({ page }) => {\n  await page.goto('/holders/hold?name=one-at-a-time&ms=500')\n  await expect(page.getByTestId('held-name')).toHaveText('one-at-a-time')\n})\n`,
   })
   const hosted = await runHostProgram(t, root, 'host.ts', ['owner-a', 'owner-b'])
   assert.equal(hosted.code, 0, hosted.stderr)

@@ -768,7 +768,7 @@ describe("Retest's Playwright compatibility layer", () => {
 describe("the project resolver's Playwright mapping and imports without an extension", () => {
   const own = 'file:///opt/retest/dist/loader/project.js'
   const ownFolderUrl = 'file:///opt/retest/dist/'
-  const compatibility = '@rehearsal-labs/retest/playwright'
+  const compatibility = 'retest/playwright'
   const context: ResolveHookContext = { conditions: ['node', 'import'], importAttributes: {}, parentURL: pathToFileURL(resolve('/work/tests/tasks.spec.ts')).href }
   const resolvedFolder = `${pathToFileURL(resolve('/resolved')).href}/`
 

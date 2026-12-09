@@ -1,4 +1,4 @@
-import { test } from '@rehearsal-labs/retest'
+import { test } from 'retest'
 
 // A test process that speaks the protocol itself and reports a pass the runner never judged: it ends its test as
 // passed with three assertions before the test's own code returns, and sends no assertion at all.

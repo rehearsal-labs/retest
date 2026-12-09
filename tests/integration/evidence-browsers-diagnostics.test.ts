@@ -19,7 +19,7 @@ import { recordingSkip, withoutPlaywrightFfmpeg } from './recording-harness.ts'
 const browserSource = (observed: string | undefined): string => `import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const observed = ${JSON.stringify(observed ?? null)}
 const shades = new Map()
@@ -109,7 +109,7 @@ test(`recorded evidence on real ${engineUnderTest().label}, a secret fill keeps 
   t.diagnostic(`on/off verdicts for ${engine.label}; ${results.length} on verdicts match off; ${eventsOf(run.events, 'media.started').length} media process; recordings ${results.map((result) => result.recordings?.[0]?.status).join(', ')}`)
 })
 
-const floodSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const floodSource = `import { expect, secret, test } from 'retest'
 test('bounded secret diagnostics while recording', async ({ page }) => {
  await page.goto('/')
  await expect(page.getByTestId('state')).toHaveText('Before')

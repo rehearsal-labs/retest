@@ -7,7 +7,7 @@ After this page you can run Retest in GitHub Actions, configure Ubuntu's Chromiu
 Generate a starter workflow with `init`:
 
 ```sh
-npx @rehearsal-labs/retest init --ci github
+npx retest init --ci github
 ```
 
 This writes `.github/workflows/retest.yml`. It checks out the repository, sets up Node `^24.12`, runs `npm ci`, and installs the browsers the config's targets run with `npx retest install --with-deps <browser>...` (Chromium, Firefox and WebKit when it cannot read the config). For Chromium, it adds an AppArmor step after the install. Then it runs `npm run typecheck:e2e` and `npm run test:e2e`, naming each `env()` variable `retest.config.ts` reads (for secrets and judges' credentials) as commented `env:` lines, or writing one example line when no readable config exists. Finally it uploads `.retest/runs`. The generated file has not yet been run on GitHub.
@@ -90,13 +90,13 @@ Build the image, then run the tests:
 ```sh
 docker build --tag my-tests .
 docker run --rm --init --cap-drop ALL \
-  --security-opt seccomp=node_modules/@rehearsal-labs/retest/docker/linux/chromium-seccomp.json \
+  --security-opt seccomp=node_modules/retest/docker/linux/chromium-seccomp.json \
   --user node \
   my-tests npx retest run
 ```
 
 - `--user node` runs the tests as `node`. Chrome refuses to start its sandbox as root.
-- Docker's default seccomp profile blocks the user-namespace calls Chrome's sandbox makes. Retest's package ships a profile at `node_modules/@rehearsal-labs/retest/docker/linux/chromium-seccomp.json` ([source](../docker/linux/chromium-seccomp.json)). It is Docker's default profile plus the five namespace and chroot rules Chromium's sandbox needs, so you can still pass `--cap-drop ALL`.
+- Docker's default seccomp profile blocks the user-namespace calls Chrome's sandbox makes. Retest's package ships a profile at `node_modules/retest/docker/linux/chromium-seccomp.json` ([source](../docker/linux/chromium-seccomp.json)). It is Docker's default profile plus the five namespace and chroot rules Chromium's sandbox needs, so you can still pass `--cap-drop ALL`.
 - Docker reads the profile on the machine that runs `docker run`. Run `npm ci` there first, or copy the file into your repository and name that path.
 - `--init` reaps zombie processes left when a browser exits.
 

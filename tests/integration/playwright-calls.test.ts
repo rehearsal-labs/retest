@@ -54,7 +54,7 @@ const page = String.raw`<!doctype html><meta charset="utf-8"><title>Calls</title
   document.addEventListener('pointerdown', () => fetch('/api/heard' + location.search, { method: 'POST' }))
 </script>`
 
-const tests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const tests = `import { expect, secret, test } from 'retest'
 
 test('moves and presses the mouse at points and turns its wheel', async ({ page }) => {
   await page.goto('/')

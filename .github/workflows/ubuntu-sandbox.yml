@@ -65,7 +65,7 @@ jobs:
           npm install --no-audit --no-fund "$RUNNER_TEMP"/pack/*.tgz
           npx retest install --with-deps chromium
           cat > retest.config.ts <<'CONFIG'
-          import { chromium, defineConfig } from '@rehearsal-labs/retest'
+          import { chromium, defineConfig } from 'retest'
 
           export default defineConfig({ apps: { web: chromium({ baseUrl: 'http://127.0.0.1:4173' }) } })
           CONFIG
@@ -79,7 +79,7 @@ jobs:
           SERVE
           cat > tests/sandbox.retest.ts <<'TEST'
           import { readdirSync, readFileSync } from 'node:fs'
-          import { expect, test } from '@rehearsal-labs/retest'
+          import { expect, test } from 'retest'
 
           type Seen = { args: string[]; status: string }
 

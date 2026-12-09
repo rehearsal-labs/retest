@@ -89,7 +89,7 @@ const allEngines: readonly WebEngine[] = ['chromium', 'firefox', 'webkit']
 const httpAccount = { username: 'ada', password: 'Basic-Pass 7Qx2-Lm9w' }
 
 function browsersConfig(body: string): string {
-  return `import { chrome, chromium, defineConfig, env, firefox, webkit } from '@rehearsal-labs/retest'\n\nexport default defineConfig(${body})\n`
+  return `import { chrome, chromium, defineConfig, env, firefox, webkit } from 'retest'\n\nexport default defineConfig(${body})\n`
 }
 
 test("chromium: a password from a secret signs in on the app's own origin, and no file of the run holds it (C-082, R1)", async (t) => {
@@ -99,7 +99,7 @@ test("chromium: a password from a secret signs in on the app's own origin, and n
   apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)}, locale: 'de-DE', httpCredentials: { username: 'ada', password: { secret: 'basic' } } }) },
   secrets: { basic: env('RETEST_BASIC_PASSWORD') },
 }`),
-    'tests/private.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/private.retest.ts': `import { expect, test } from 'retest'
 
 test('signs in with HTTP credentials', async ({ page }) => {
   await page.goto('/private')
@@ -123,7 +123,7 @@ test('credentials whose secret may not go to their origin fail the page by name,
   apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)}, httpCredentials: { username: 'ada', password: { secret: 'basic' }, origin: 'https://elsewhere.example' } }) },
   secrets: { basic: env('RETEST_BASIC_PASSWORD') },
 }`),
-    'tests/private.retest.ts': `import { test } from '@rehearsal-labs/retest'\n\ntest('opens the private page', async ({ page }) => {\n  await page.goto('/private')\n})\n`,
+    'tests/private.retest.ts': `import { test } from 'retest'\n\ntest('opens the private page', async ({ page }) => {\n  await page.goto('/private')\n})\n`,
   })
   const run = await runProject(t, root, { env: { RETEST_BASIC_PASSWORD: httpAccount.password } })
   const refused = testNamed(run, 'opens the private page')
@@ -137,7 +137,7 @@ test("a device of Playwright's by name sets the page's screen (C-076)", async (t
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': browsersConfig(`{ apps: { phone: chrome({ baseUrl: ${JSON.stringify(site.url)}, emulate: 'Pixel 7' }) } }`),
-    'tests/screen.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/screen.retest.ts': `import { expect, test } from 'retest'
 
 test('reads the screen of a Pixel 7', async ({ page }) => {
   await page.goto('/probe')
@@ -158,7 +158,7 @@ test('page.setViewportSize changes the open page and is recorded as a step (C-16
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': browsersConfig(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }) } }`),
-    'tests/viewport.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/viewport.retest.ts': `import { expect, test } from 'retest'
 
 test('narrows the page', async ({ page }) => {
   await page.goto('/probe')
@@ -185,7 +185,7 @@ test('a setup keeps IndexedDB in its state, the test that needs it starts with i
   const site = await serveBrowsersSite(t)
   const root = await writeProject(t, {
     'retest.config.ts': browsersConfig(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(site.url)} }) }, states: ['stored'] }`),
-    'tests/stored.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/stored.retest.ts': `import { expect, test } from 'retest'
 
 test.setup('stored', async ({ page }) => {
   await page.goto('/store')
@@ -215,7 +215,7 @@ for (const engine of allEngines) {
   test(`--browser ${engine} runs the files in ${engine} with no config (C-128)`, async (t) => {
     const site = await serveBrowsersSite(t)
     const root = await writeProject(t, {
-      'tests/home.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('opens the home page', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('home')).toHaveText('Home')\n})\n`,
+      'tests/home.retest.ts': `import { expect, test } from 'retest'\n\ntest('opens the home page', async ({ page }) => {\n  await page.goto('/')\n  await expect(page.getByTestId('home')).toHaveText('Home')\n})\n`,
     })
     const run = await runRetest(t, { files: ['tests/home.retest.ts'], cwd: root, browser: engine, baseUrl: site.url })
     const home = testNamed(run, 'opens the home page')
@@ -235,7 +235,7 @@ const contextRouteNames = {
   unknown: 'unroute of a pattern no route of the context was added with fails',
 } as const
 
-const contextRouteTests = `import { expect, test } from '@rehearsal-labs/retest'
+const contextRouteTests = `import { expect, test } from 'retest'
 
 test(${JSON.stringify(contextRouteNames.popups)}, async ({ page }) => {
   await page.route('/popups/help', { contentType: 'text/html', body: '<p data-testid="help-text">From the page</p>' })
@@ -327,7 +327,7 @@ const waitNames = {
 } as const
 
 const waitTests = `import { readFile } from 'node:fs/promises'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test(${JSON.stringify(waitNames.dialog)}, async ({ page }) => {
   await page.goto('/dialogs')
@@ -450,7 +450,7 @@ const uploadHtml = `<!doctype html><meta charset="utf-8"><title>Upload</title>
   })
 </script>`
 
-const uploadTests = `import { expect, test } from '@rehearsal-labs/retest'
+const uploadTests = `import { expect, test } from 'retest'
 
 test('a file given in memory as a buffer reaches the page', async ({ page }) => {
   await page.goto('/')

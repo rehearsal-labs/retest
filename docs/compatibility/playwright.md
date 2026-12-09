@@ -9,7 +9,7 @@ Any count here describes this corpus only.
 | | |
 | --- | --- |
 | Playwright | `@playwright/test` 1.63.0 (`sha512-oxMK4vllB9RK5NQ2l1pq1IfOf2AvnEuj/vYGDj0H2nMtmtZpKtCwt/l00GEO6xjGfpBNAvjovvYdCm50dRQkpQ==`), `playwright` 1.63.0 (`sha512-+7ziBLidS4NaNCdt57SUDT+wYmmd5fmiQejUic/kb+YsYSCPyOOE9sebzMjNmQrsnNpDJqd4WHvV/8lfKfUDUg==`), `playwright-core` 1.63.0 (`sha512-rYCsBF/M5HjUch52bbtVONEFjv6Xu8sm8h72dNlR5bzIE1fvC/bxgspzkjSfU+MweEMmPM8KJebG6nnyxo5mCg==`), packed from the registry into a folder outside the repository (Apache-2.0) |
-| Retest | `@rehearsal-labs/retest` 0.0.0 from source at commit `306d06a2` |
+| Retest | `retest` 0.0.0 from source at commit `306d06a2` |
 | Browser | Chrome 158.0.8127.88, the same executable for both runners, headless |
 | Node.js | v24.22.3 |
 | App | `tests/fixtures/task-app`, a fresh one for each runner |

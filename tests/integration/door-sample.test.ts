@@ -53,7 +53,7 @@ function onEngine(files: Files): Files {
   if (engine.name === 'chromium') return files
   const settings = 'baseUrl, viewport: { width: 1280, height: 800 }, start: { command: `node server.ts --port ${port}`, ready: `${baseUrl}/` }'
   const config = [
-    "import { defineConfig } from '@rehearsal-labs/retest'",
+    "import { defineConfig } from 'retest'",
     '',
     "const port = process.env['SHOP_PORT'] ?? '4310'",
     'const baseUrl = `http://127.0.0.1:${port}`',
@@ -168,7 +168,7 @@ function orderAnswers(records: readonly DiagnosticRecord[]): number[] {
   return answers(records).filter(({ method, path }) => method === 'POST' && path === '/orders').map(({ status }) => status)
 }
 
-const bannerTest = `import { expect, test } from '@rehearsal-labs/retest'
+const bannerTest = `import { expect, test } from 'retest'
 
 test('pays with the cookie banner open', async ({ page }) => {
   await page.goto('/')

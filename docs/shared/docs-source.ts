@@ -643,7 +643,7 @@ export function getLlmsIndex(): string {
   return [
     `# Retest (${site.version})`,
     '> Open-source test runner for browsers, iOS simulators, macOS apps and Electron.',
-    `Retest is \`@rehearsal-labs/retest\` under the Apache-2.0 licence. It runs on Node.js ${site.nodeVersion} or later with Playwright ${site.playwrightVersion}. Docs live at ${SITE_ORIGIN}.`,
+    `Retest is \`retest\` under the Apache-2.0 licence. It runs on Node.js ${site.nodeVersion} or later with Playwright ${site.playwrightVersion}. Docs live at ${SITE_ORIGIN}.`,
     ...sections,
   ].join('\n\n') + '\n';
 }

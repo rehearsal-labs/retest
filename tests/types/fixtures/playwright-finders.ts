@@ -1,6 +1,6 @@
-import type { Page, PlaywrightFixtures } from '@rehearsal-labs/retest/playwright'
+import type { Page, PlaywrightFixtures } from 'retest/playwright'
 
-// Finders as `@rehearsal-labs/retest/playwright` types them for a Playwright test file. A table row by name type-checks,
+// Finders as `retest/playwright` types them for a Playwright test file. A table row by name type-checks,
 // as a row by position, a cell by name and a role held in a variable do: the Playwright driver finds a row by its
 // cells' text (D163), and Retest's own drivers refuse it by name when it runs.
 export async function rows(page: Page, role: 'row' | 'cell'): Promise<void> {

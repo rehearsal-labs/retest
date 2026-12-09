@@ -719,7 +719,7 @@ const testIdCases: readonly FindingCase[] = [
 ]
 
 function findingTestFile(path: string, chosen: readonly FindingCase[]): string {
-  return `import { expect, test } from '@rehearsal-labs/retest'
+  return `import { expect, test } from 'retest'
 
 test.beforeEach(async ({ page }) => {
   await page.goto(${JSON.stringify(path)})

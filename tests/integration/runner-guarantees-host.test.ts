@@ -79,7 +79,7 @@ test('outcomes stay honest: a pass exits 0, a failed check 1, and a target whose
     'retest.config.ts': configSource(`{
   apps: { web: app({ baseUrl: ${JSON.stringify(app.url)}, targets: { chrome: chrome(), missing: chromium({ executablePath: '/nonexistent/chromium' }) } }) },
 }`),
-    'tests/tasks.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('saves a task', ${savesTask})\n`,
+    'tests/tasks.retest.ts': `import { expect, test } from 'retest'\n\ntest('saves a task', ${savesTask})\n`,
   })
 
   const passing = await runProject(t, root, { args: ['--target', 'web=chrome'] })
@@ -105,7 +105,7 @@ test('a test that runs out of time ends its file process, the rest of the file d
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: chrome({ baseUrl: ${JSON.stringify(app.url)} }) } }`),
     'tests/a-waits.retest.ts': `import { writeSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 writeSync(1, \`pid \${process.pid}\\n\`)
 
@@ -116,7 +116,7 @@ test('waits forever', { timeout: 800 }, async ({ page }) => {
 
 test('comes after it', ${savesTask})
 `,
-    'tests/b-next.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'\n\ntest('runs in the next file', ${savesTask})\n`,
+    'tests/b-next.retest.ts': `import { expect, test } from 'retest'\n\ntest('runs in the next file', ${savesTask})\n`,
   })
   const run = await runProject(t, root)
 
@@ -142,7 +142,7 @@ test('a lost browser during click fails honestly as outcome_unknown, later tests
   },
   defaultApp: 'web',
 }`),
-    'tests/lost.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/lost.retest.ts': `import { expect, test } from 'retest'
 
 test('clicks a button that freezes the page', { apps: ['frozen'] }, async ({ frozen }) => {
   await frozen.goto('/')
@@ -220,7 +220,7 @@ async function waitingProject(t: TestContext): Promise<{ root: string; port: num
   apps: { web: chrome({ baseUrl: ${JSON.stringify(url)}, start: { command: ${JSON.stringify(appServerCommand(port))}, ready: ${JSON.stringify(url)} } }) },
   states: ['visited'],
 }`),
-    'tests/waits.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/waits.retest.ts': `import { expect, test } from 'retest'
 
 test.setup('visited', async ({ page }) => {
   await page.goto('/')
@@ -293,7 +293,7 @@ test('inspect reads a run from a config that was killed, keeping each variant, a
   defaultApp: 'web',
   states: ['visited'],
 }`),
-    'tests/killed.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/killed.retest.ts': `import { expect, test } from 'retest'
 
 test.setup('visited', async ({ page }) => {
   await page.goto('/')
@@ -456,7 +456,7 @@ const concurrentRuns = ['alpha', 'bravo'] as const
 type ConcurrentName = (typeof concurrentRuns)[number]
 const concurrentNotes: Record<ConcurrentName, string> = { alpha: 'alpha-note-4471', bravo: 'bravo-note-8823' }
 
-const concurrentTestSource = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const concurrentTestSource = `import { expect, secret, test } from 'retest'
 
 test('saves a note', async ({ page }) => {
   await page.goto('/')
@@ -466,10 +466,10 @@ test('saves a note', async ({ page }) => {
 })
 `
 
-const concurrentHostSource = `import type { Reporter } from '@rehearsal-labs/retest/runner'
+const concurrentHostSource = `import type { Reporter } from 'retest/runner'
 import { join } from 'node:path'
-import { chrome, defineConfig } from '@rehearsal-labs/retest'
-import { resolveSecrets, runFiles, validateConfig } from '@rehearsal-labs/retest/runner'
+import { chrome, defineConfig } from 'retest'
+import { resolveSecrets, runFiles, validateConfig } from 'retest/runner'
 
 const [alphaUrl = '', bravoUrl = '', alphaOutput = '', bravoOutput = ''] = process.argv.slice(2)
 const notes = ${JSON.stringify(concurrentNotes)}
@@ -567,7 +567,7 @@ test('two runs at once in one process both pass, each folder holds only its own 
 const hostSignInFile = 'tests/sign-in.retest.ts'
 const hostTasksFile = 'tests/tasks.retest.ts'
 
-const hostSignInTests = `import { expect, secret, test } from '@rehearsal-labs/retest'
+const hostSignInTests = `import { expect, secret, test } from 'retest'
 
 test.setup('signed-in', async ({ page }) => {
   await page.goto('/login')
@@ -583,7 +583,7 @@ test('shows the account', { state: 'signed-in' }, async ({ page }) => {
 })
 `
 
-const hostTaskTests = `import { expect, test } from '@rehearsal-labs/retest'
+const hostTaskTests = `import { expect, test } from 'retest'
 
 test('saves a task', async ({ page }) => {
   await page.goto('/')

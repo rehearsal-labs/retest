@@ -214,7 +214,7 @@ eachEngine('batched conformance: every record kind, cross-origin travel, two app
   const exp = expectationFor(engine)
   const root = await writeProject(t, {
     'retest.config.ts': configSource(`{ apps: { web: ${target}, owner: ${target}, member: ${target} }, secrets: { password: env('RETEST_DIAGNOSTICS_SECRET'), token: env('RETEST_DIAGNOSTICS_TOKEN') } }`),
-    'tests/conformance.retest.ts': `import { expect, secret, test } from '@rehearsal-labs/retest'
+    'tests/conformance.retest.ts': `import { expect, secret, test } from 'retest'
 
 test('emits every record', { apps: ['web'] }, async ({ web: page }) => {
   await page.goto('/diagnostics')
@@ -445,7 +445,7 @@ test('leaks a secret everywhere a page can', { apps: ['web'] }, async ({ web: pa
   })
 })
 
-const mainTest = `import { expect, test } from '@rehearsal-labs/retest'
+const mainTest = `import { expect, test } from 'retest'
 
 test('emits every record', async ({ page }) => {
   await page.goto('/diagnostics')
@@ -454,7 +454,7 @@ test('emits every record', async ({ page }) => {
 })
 `
 
-const markerTest = (names: readonly string[]): string => `import { expect, test } from '@rehearsal-labs/retest'
+const markerTest = (names: readonly string[]): string => `import { expect, test } from 'retest'
 ${names.map((name) => `
 test('marks ${name}', async ({ page }) => {
   await page.goto('/diagnostics/marker/${name}')
@@ -463,7 +463,7 @@ test('marks ${name}', async ({ page }) => {
 `).join('')}`
 
 eachEngine('strict policy fails a passing test, keeps a failing test failure first, isolates siblings and prints no page words', async (t, engine) => {
-  const failing = `import { expect, test } from '@rehearsal-labs/retest'
+  const failing = `import { expect, test } from 'retest'
 
 test('fails its own check', async ({ page }) => {
   await page.goto('/diagnostics')
@@ -537,7 +537,7 @@ test('floods the console', async ({ page }) => {
 
 eachEngine('a run stopped while a request hangs keeps what it captured, marks the request interrupted, ends the artifact and exits 130', async (t, engine) => {
   const { root } = await project(t, engine, {
-    'tests/pending.retest.ts': `import { expect, test } from '@rehearsal-labs/retest'
+    'tests/pending.retest.ts': `import { expect, test } from 'retest'
 
 test('waits on a request that never ends', async ({ page }) => {
   await page.goto('/diagnostics/pending')

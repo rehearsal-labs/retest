@@ -18,7 +18,7 @@ After this page you can configure and run tests for iOS simulator apps, macOS ap
 Declare web, phone and desktop targets in `retest.config.ts` and list `{ apps: ['phone', 'web', 'desk'] }` on a test. See [tests/fixtures/cross-platform/tests/reference-flow.retest.ts](https://github.com/rehearsal-labs/retest/blob/main/fixtures/cross-platform/tests/reference-flow.retest.ts) for the full checked flow.
 
 ```ts
-import { chrome, defineConfig, env } from '@rehearsal-labs/retest'
+import { chrome, defineConfig, env } from 'retest'
 
 const config = defineConfig({
   apps: {
@@ -95,7 +95,7 @@ Retest does not install Electron. Point `executablePath` at your app's own Elect
 - On Windows, pass `electron.exe`, such as `./node_modules/electron/dist/electron.exe`.
 
 ```ts
-import { defineConfig, electron } from '@rehearsal-labs/retest'
+import { defineConfig, electron } from 'retest'
 
 export default defineConfig({
   apps: {

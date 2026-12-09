@@ -88,7 +88,7 @@ const popupNames = {
   goto: 'goto in a popup window is refused by name',
 } as const
 
-const popupConfig = `import { defineConfig, electron, env } from '@rehearsal-labs/retest'
+const popupConfig = `import { defineConfig, electron, env } from 'retest'
 
 export default defineConfig({
   apps: { desktop: electron({ executablePath: ${JSON.stringify(electronBinary)}, appPath: ${JSON.stringify(windowsFixtureApp)} }) },
@@ -97,7 +97,7 @@ export default defineConfig({
 `
 
 const popupTests = `import { setTimeout as sleep } from 'node:timers/promises'
-import { expect, secret, test } from '@rehearsal-labs/retest'
+import { expect, secret, test } from 'retest'
 
 test(${JSON.stringify(popupNames.opened)}, async ({ page }) => {
   const notes = await page.popup(() => page.getByRole('button', { name: 'Open notes' }).click())
@@ -332,7 +332,7 @@ const downloadNames = {
   partition: 'a window in a session of its own is refused page.download() by name',
 } as const
 
-const downloadConfig = (files: string, saveDir: string): string => `import { defineConfig, electron, env } from '@rehearsal-labs/retest'
+const downloadConfig = (files: string, saveDir: string): string => `import { defineConfig, electron, env } from 'retest'
 
 export default defineConfig({
   apps: {
@@ -344,7 +344,7 @@ export default defineConfig({
 `
 
 const downloadTests = `import { readFile } from 'node:fs/promises'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const csv = ${JSON.stringify(csv)}
 

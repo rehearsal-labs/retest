@@ -156,7 +156,7 @@ Both take a whole number from `0` to `100`.
 
 ```ts
 // retest.config.ts
-import { chrome, defineConfig } from '@rehearsal-labs/retest'
+import { chrome, defineConfig } from 'retest'
 
 export default defineConfig({
   apps: { web: chrome({ baseUrl: 'http://127.0.0.1:4310' }) },

@@ -31,7 +31,7 @@ const page = `<!doctype html>
 
 // Each test counts its attempts in a file of its own beside this one.
 const retriedTests = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 function attempt(name: string): number {
   const counter = new URL(\`./\${name}.count\`, import.meta.url)
@@ -137,7 +137,7 @@ test(`--retries 0 turns the config's retries off, and --retries takes a whole nu
 })
 
 const setupTests = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 function attempt(name: string): number {
   const counter = new URL(\`./\${name}.count\`, import.meta.url)
@@ -170,7 +170,7 @@ test('starts from the signed setup', { state: 'signed' }, async ({ page }) => {
 })
 `
 
-const slowTests = `import { test } from '@rehearsal-labs/retest'
+const slowTests = `import { test } from 'retest'
 
 test('runs out of time', { timeout: 1000 }, async ({ page }) => {
   await page.goto('/')
@@ -229,7 +229,7 @@ test(`a run that keeps a screen runs no retry, a test whose cleanup failed is no
 // A block whose test passes on its second attempt, and one whose beforeAll fails. Each hook writes its name to a file
 // of its block beside the test file each time it runs.
 const steadyBlock = `import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const hooks = new URL('./steady.log', import.meta.url)
 
@@ -248,7 +248,7 @@ test.describe('steady', (test) => {
 `
 
 const unseededBlock = `import { appendFileSync } from 'node:fs'
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 const hooks = new URL('./unseeded.log', import.meta.url)
 

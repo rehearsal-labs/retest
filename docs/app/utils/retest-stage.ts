@@ -14,7 +14,7 @@ export const STAGE_FILE = 'tests/sync.retest.ts';
 // platforms", at Retest 8d70825), nothing added. It typechecks against Retest's
 // public types with the README's own config
 // (plans/retest/docs-rewrite-2026-10-15/stage-proof).
-export const STAGE_SOURCE = `import { expect, secret, test } from '@rehearsal-labs/retest'
+export const STAGE_SOURCE = `import { expect, secret, test } from 'retest'
 
 test('a task made on the phone shows up done on the desk', { apps: ['phone', 'web', 'desk'] }, async ({ phone, web, desk }) => {
   await phone.getByTestId('account-field').fill('ada')

@@ -71,7 +71,7 @@ const FILE = 'tests/saved-title.retest.ts';
 // (plans/retest/docs-rewrite-2026-10-15/promo-copy-v2.md names the files it
 // was checked against). The words are the copy's, unchanged. The text check
 // says what the page holds; the AI check asks how it looks.
-const SOURCE = `import { expect, test } from '@rehearsal-labs/retest'
+const SOURCE = `import { expect, test } from 'retest'
 
 test('shows the saved title clearly', async ({ page }) => {
   await page.goto('/')

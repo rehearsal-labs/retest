@@ -1,4 +1,4 @@
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 test('acts and checks nothing', async ({ page }) => {
   await page.goto('/')

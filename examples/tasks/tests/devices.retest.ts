@@ -1,4 +1,4 @@
-import { expect, test } from '@rehearsal-labs/retest'
+import { expect, test } from 'retest'
 
 // Runs once on each target of desktop: Google Chrome, then Playwright's Chromium.
 test('saves a task in each desktop browser', { apps: ['desktop'], tags: ['browsers'], locks: ['saves'] }, async ({ desktop }) => {
