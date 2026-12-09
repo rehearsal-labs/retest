@@ -55,7 +55,7 @@ describe('agent-device doctor checks and screenshot sources', () => {
     assert.deepEqual(rows.map((row) => row.text), [
       `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists emulator-5554 as running`,
       `agent-device ${agentDeviceVersion} is installed, the APK is there, and agent-device lists proof35 as an emulator a run boots`,
-      'agent-device finds no Android emulator or device with the serial emulator-5600: it lists Pixel_9 (emulator-5554), proof35 (proof35).',
+      'agent-device finds no Android emulator or device with the serial emulator-5600: it lists Pixel_9 (emulator-5554), proof35 (not running).',
     ])
     assert.deepEqual(rows.map((row) => row.ok), [true, true, false])
     const other = await checkAgentDeviceTarget(subject, ios, loader('0.20.0'))

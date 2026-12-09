@@ -521,7 +521,7 @@ async function findAndroidDevice(host: AgentDeviceHost, wanted: Extract<AgentDev
   const listed = Array.isArray(answer.value) ? answer.value.flatMap((entry) => readAndroidDevice(entry)) : []
   const matches = listed.filter((device) => ('serial' in wanted ? device.serial === wanted.serial : device.name === wanted.name))
   const [device, ...others] = matches
-  const seen = listed.length === 0 ? 'it lists none' : `it lists ${listed.map((entry) => `${entry.name} (${entry.serial === '' ? 'not running' : entry.serial})`).join(', ')}`
+  const seen = listed.length === 0 ? 'it lists none' : `it lists ${listed.map((entry) => `${entry.name} (${entry.booted ? entry.serial : 'not running'})`).join(', ')}`
   if (device === undefined) return { ok: false, problem: `agent-device finds no Android emulator or device with the ${describeAndroidDevice(wanted)}: ${seen}.` }
   if (others.length > 0) return { ok: false, problem: `agent-device lists ${matches.length} Android devices with the ${describeAndroidDevice(wanted)}. Name the one to use by its serial.` }
   return { ok: true, device }

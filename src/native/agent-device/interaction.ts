@@ -28,11 +28,12 @@ import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
 import { nativeSecretField, notSent, secureReadBack, worst } from '../input.ts'
 import { coveringKeyboard } from '../keyboard.ts'
-import { attribute, describeElement, enabledReading, fieldTypes, locate, platformName, valueReading, visibilityReading } from '../locators.ts'
+import { attribute, describeElement, enabledReading, fieldTypes, locate, nameOf, platformName, valueReading, visibilityReading } from '../locators.ts'
 import { redactNativeFailure } from '../output.ts'
 import { pngSize } from '../png.ts'
 import { NativeError, SerialLane, stopFailure } from '../session.ts'
 import { buildTree, ownNodes, readSnapshot } from './tree.ts'
+import { nearText, nearTextFact } from '../../shared/near-match.ts'
 import { declares, notSupported } from '../../driver/capabilities.ts'
 
 // A native session whose app agent-device drives. Retest keeps everything a test relies on: its locators read the tree
@@ -356,9 +357,10 @@ export class AgentDeviceInteraction implements NativeInteraction {
         const [element, ...others] = located.matches
         if (others.length > 0) return { ok: false, failure: { class: 'ambiguous', message: `Could not ${verb} ${subject}: it matches ${located.matches.length} elements, and a locator must match exactly one. Retest did not ${verb} any of them.`, details: { count: located.matches.length } } }
         if (element === undefined) {
-          const step = located.emptyStep === undefined ? '' : ` ${describeEmptyStep(locator, located.emptyStep)}`
+          const described = located.emptyStep === undefined ? undefined : describeEmptyStep(locator, located.emptyStep)
+          const step = described === undefined ? '' : ` ${described}`
           const unverified = located.unverified === undefined ? '' : ` ${unverifiedSentence(located.unverified, this.platform)}`
-          last = { kind: 'missing', detail: `${step}${unverified}${overSentence(tree)}` }
+          last = { kind: 'missing', detail: `${step}${unverified}${nearSentence(tree, locator)}${overSentence(tree)}` }
           still = undefined
         } else {
           const blocked = this.#blocked(element, looked.read, enabled)
@@ -697,6 +699,16 @@ export class AgentDeviceInteraction implements NativeInteraction {
   #redact(text: string): string {
     return this.#options.redact(text)
   }
+}
+
+// An element whose name holds the words sought, or differs only in case, as a web page's not-found names one. Android
+// draws a Material button's label in capitals.
+function nearSentence(tree: NativeTree, locator: LocatorRecipe): string {
+  if (locator.by !== 'role' && locator.by !== 'text' && locator.by !== 'label') return ''
+  const sought = locator.by === 'role' ? locator.name : locator.text
+  if (typeof sought !== 'string' || locator.exact === false || (locator.within?.length ?? 0) > 0) return ''
+  const found = nearText(sought, tree.elements.map((element) => nameOf(element, tree.platform)), locator.ignoreCase === true)
+  return found === undefined ? '' : ` An element named ${quoteText(found)} is on screen. ${nearTextFact(sought, found, locator.ignoreCase === true)}`
 }
 
 // An Android field's label is its hint while it is empty and its text once filled, so a field found by its hint is
