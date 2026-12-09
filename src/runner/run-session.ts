@@ -2098,6 +2098,7 @@ export class RunSession {
       attemptId: described.attemptId,
       variant: described.variant,
       named: described.variant !== undefined,
+      namedTargets: namedTargets(described),
     })
   }
 
@@ -2146,6 +2147,7 @@ export class RunSession {
       connected: (browser) => this.#connected(browser),
       release: (work) => void this.#releases.push(work.catch(() => undefined)),
       named: described.variant !== undefined,
+      namedTargets: namedTargets(described),
       emit: (body) => this.#emitFor(described, body),
       redact: (text) => this.#redactor.redact(text),
       testId: described.testId,
@@ -2472,6 +2474,11 @@ function describePath(test: PlannedTest): { describePath?: string[] } {
 
 function setupMark(test: PlannedTest): { setup?: true } {
   return test.registered.setup === true ? { setup: true } : {}
+}
+
+// A file name carries an app's target only when the test runs on more than one of that app's targets.
+function namedTargets({ test, variant = {} }: Described): ReadonlyMap<string, string> {
+  return new Map(Object.entries(variant).filter(([app]) => new Set(test.variants.map((each) => each[app])).size > 1))
 }
 
 // Base URLs keep their credentials for the browser; everything recorded or printed goes without them.

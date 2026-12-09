@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { mapRecordText } from '../diagnostics/artifact.ts'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { slug } from '../protocol/run-folder.ts'
+import { attemptStem, slug } from '../protocol/run-folder.ts'
 
 /**
  * What an attempt's capture of one app has kept so far: its session, each part's capture state with why when it is
@@ -109,7 +109,7 @@ export function gatherDiagnostics(options: DiagnosticsOptions): GatheredDiagnost
  * @example evaluationDiagnosticsFile('a.retest.ts > saves', 'k3v9q0x2mb', 'web', 'evaluation-1', 'e2')
  */
 export function evaluationDiagnosticsFile(testId: string, attemptId: string, app: string, checkId: string, evidenceId: string): string {
-  return `artifacts/${slug(testId, 40)}-${slug(attemptId, 24)}-${slug(app, 24)}-${slug(checkId, 32)}-${slug(evidenceId, 20)}-diagnostics.json`
+  return `artifacts/${attemptStem(testId, attemptId, app)}-${slug(checkId, 32)}-${slug(evidenceId, 20)}-diagnostics.json`
 }
 
 type PartStates = Partial<Record<DiagnosticsPart, DiagnosticsPartRecord>>

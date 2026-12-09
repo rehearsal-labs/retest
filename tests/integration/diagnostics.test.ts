@@ -628,7 +628,7 @@ test('cuts an oversized message', { apps: ['owner'] }, async ({ owner }) => {
   assert.deepEqual(result.diagnostics?.map((summary) => [summary.app, summary.sessionId]), [['owner', `${result.attemptId}:owner`], ['member', `${result.attemptId}:member`]])
   for (const [name, marker] of [['owner', 'alpha'], ['member', 'bravo']] as const) {
     const summary = result.diagnostics?.find((entry) => entry.app === name)
-    assert.ok(summary?.path?.endsWith('.jsonl') === true && summary.path.includes(`-${name}-`), summary?.path)
+    assert.ok(summary?.path === `diagnostics/two-apps-at-once-${result.attemptId}-${name}.jsonl`, summary?.path)
     const reading = parseArtifact(readFileSync(join(run.output, summary.path), 'utf8'), summary.path)
     assert.ok(reading.ok)
     const texts = records(reading.lines).flatMap((line) => (line.type === 'console' ? [line.text.text] : []))

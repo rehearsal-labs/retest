@@ -30,8 +30,8 @@ When a test fails, Retest prints one card with:
     › 7 │   await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
       8 │ })
 
-    Screenshot       .retest/runs/2026-12-07T03-56-25.240Z/artifacts/tests-tasks-retest-ts-save-0tbqrmr0qfa7z-430ufox32d-web-1fszmh3anyupd-failure.png
-    Diagnostics      web: console empty · network 1 request · .retest/runs/2026-12-07T03-56-25.240Z/diagnostics/tests-tasks-retest-ts-save-0tbqrmr0qfa7z-430ufox32d-web-1fszmh3anyupd.jsonl
+    Screenshot       .retest/runs/2026-12-07T03-56-25.240Z/artifacts/saves-a-task-430ufox32d-web-failure.png
+    Diagnostics      web: console empty · network 1 request · .retest/runs/2026-12-07T03-56-25.240Z/diagnostics/saves-a-task-430ufox32d-web.jsonl
     Rerun            npx retest run tests/tasks.retest.ts:3
     Inspect          npx retest inspect .retest/runs/2026-12-07T03-56-25.240Z --test "tests/tasks.retest.ts > saves a task"
 ```
@@ -197,12 +197,12 @@ Default output folder: `.retest/runs/<time>/`.
 <run>/logs/<file-slug>.log                             test file stdout and stderr
 <run>/logs/browser-<target>.log                        browser output (logs/browser.log without config)
 <run>/logs/app-<name>.log                              app server output
-<run>/artifacts/<test-slug>-<attempt>[-<app>]-failure.png  failure screenshots
-<run>/artifacts/<test-slug>-<attempt>-steps/steps.json step viewer index for failed recorded attempts (`1.png`, ...)
+<run>/artifacts/<title>-<attempt>[-<app>[_<target>]]-failure.png  failure screenshots
+<run>/artifacts/<title>-<attempt>-steps/steps.json     step viewer index for failed recorded attempts (`1.png`, ...)
 <run>/artifacts/<attempt>/<app>/recording-1.webm       VP9 WebM recordings
 <run>/artifacts/<attempt>/<app>/downloads/<name>       saved downloads
 <run>/artifacts/<attempt>/<app>/<name>-<look>-diff.png failed screenshot baseline diffs
-<run>/diagnostics/<test-slug>-<attempt>[-<app>].jsonl  console and network records per session
+<run>/diagnostics/<title>-<attempt>[-<app>[_<target>]].jsonl  console and network records per session
 .retest/last-run.json                                  failures and unsteady tests for --last-failed
 ```
 

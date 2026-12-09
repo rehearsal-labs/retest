@@ -33,6 +33,8 @@ export type AttemptDiagnosticsOptions = {
   variant: Variant | undefined
   /** Whether results name their app, as in a run from a config. */
   named: boolean
+  /** The target of each app the test runs on more than one of, which its file names carry. */
+  namedTargets?: ReadonlyMap<string, string>
   /** Milliseconds since the epoch. */
   clock?: () => number
 }
@@ -229,7 +231,8 @@ export class AttemptDiagnostics {
     if (finished.console.state === 'disabled' && finished.network.state === 'disabled') return { ...head, console: finished.console, network: finished.network }
     const redact = (text: string): string => this.#options.redactor.redact(text)
     const records = finished.records.map((record) => mapRecordText(record, redact))
-    const path = diagnosticsFile(this.#options.testId, this.#options.attemptId, this.#options.named ? entry.app : undefined)
+    const { testId, attemptId, named, namedTargets } = this.#options
+    const path = named ? diagnosticsFile(testId, attemptId, entry.app, namedTargets?.get(entry.app)) : diagnosticsFile(testId, attemptId)
     const markers = { startedAt: finished.startedAt, endedAt: finished.endedAt }
     // The policy judges what the page did, which an artifact that could not be saved does not change.
     kept.push(...records)

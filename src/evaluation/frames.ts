@@ -7,7 +7,7 @@ import type { EvaluationLimits } from './budget.ts'
 import { createHash } from 'node:crypto'
 import { formatSessionId } from '../protocol/evidence.ts'
 import { errorMessage } from '../protocol/failures.ts'
-import { slug } from '../protocol/run-folder.ts'
+import { attemptStem, slug } from '../protocol/run-folder.ts'
 import { bounded } from '../runner/bounded.ts'
 import { markMessage } from '../media/policy.ts'
 import { mediaFramesCap } from './budget.ts'
@@ -131,7 +131,7 @@ export async function gatherFrames(options: FramesOptions): Promise<GatheredFram
  * @example evaluationFrameFile('a.retest.ts > saves', 'k3v9q0x2mb', 'web', 'evaluation-1', 'e2', 0, 'jpeg')
  */
 export function evaluationFrameFile(testId: string, attemptId: string, app: string, checkId: string, evidenceId: string, index: number, format: 'png' | 'jpeg'): string {
-  return `artifacts/${slug(testId, 40)}-${slug(attemptId, 24)}-${slug(app, 24)}-${slug(checkId, 32)}-${slug(evidenceId, 20)}-frame-${String(index + 1).padStart(3, '0')}.${format === 'png' ? 'png' : 'jpg'}`
+  return `artifacts/${attemptStem(testId, attemptId, app)}-${slug(checkId, 32)}-${slug(evidenceId, 20)}-frame-${String(index + 1).padStart(3, '0')}.${format === 'png' ? 'png' : 'jpg'}`
 }
 
 type Interval = { fromUs: number; toUs: number }

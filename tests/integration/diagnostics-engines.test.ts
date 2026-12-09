@@ -396,7 +396,7 @@ test('leaks a secret everywhere a page can', { apps: ['web'] }, async ({ web: pa
     assert.deepEqual(result.diagnostics?.map((summary) => [summary.app, summary.sessionId]), [['owner', `${result.attemptId}:owner`], ['member', `${result.attemptId}:member`]])
     for (const [name, marker] of [['owner', 'alpha'], ['member', 'bravo']] as const) {
       const summary: DiagnosticsSummary | undefined = result.diagnostics?.find((entry) => entry.app === name)
-      assert.ok(summary !== undefined && summary.path?.endsWith('.jsonl') === true && summary.path.includes(`-${name}-`), summary?.path)
+      assert.ok(summary !== undefined && summary.path === `diagnostics/two-apps-at-once-${result.attemptId}-${name}.jsonl`, summary?.path)
       assert.equal(summary.network.state, 'complete')
       assert.equal(summary.console.state, 'complete')
       const reading = parseArtifact(readFileSync(join(finished.output, summary.path), 'utf8'), summary.path)
