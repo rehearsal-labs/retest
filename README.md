@@ -11,12 +11,12 @@ End-to-end tests for web, phone and desktop apps, held to rules that refuse a pa
 
 ```sh
 npx retest score http://localhost:3000
-npx retest verify --playwright
+npx retest verify --playwright --browser chromium --base-url http://localhost:3000
 npx retest init
 ```
 
 - `score` rates how testable a web page is, out of 100, and lists the fixes worth the most points.
-- `verify` runs each passing browser test again with its last write request failing, then with its last input step skipped, and names every test that still passes. It reads the app from `retest.config.ts`, or from `--base-url` and `--browser`.
+- `verify` runs each passing browser test again with its last write request failing, then with its last input step skipped, and names every test that still passes. With a `retest.config.ts` it needs neither flag.
 - `init` writes a config, an example test, and the skill that teaches Claude Code, Codex and Cursor to use Retest.
 
 ## What Retest refuses to pass

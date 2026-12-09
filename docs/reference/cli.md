@@ -14,13 +14,13 @@ Run as `npx retest <command> [options]`. Before installation, `npx --yes retest 
 | `retest licences [engine]` | Print verified licence notices kept with installed pinned builds |
 | `retest list [files...]` | Collect and list tests from files or folders with lines, tags, apps and targets without opening a browser |
 | `retest run [files...]` | Run `.retest.ts` files or folders (or `.spec.*` with `--playwright`) |
-| `retest verify [files...]` | Prove that each passing test fails when the app breaks, with the `network-fail` and `skip-action` mutants ([Verify tests](https://github.com/rehearsal-labs/retest/blob/main/docs/verify.md)) |
+| `retest verify [files...]` | Prove that each passing test fails when the app breaks, with the `network-fail` and `skip-action` mutants ([Verify tests](../verify.md)) |
 | `retest inspect <run-folder>` | Inspect a run folder or one test's timeline without running anything |
 | `retest report <run-folder>` | Write self-contained `report.html` into a run folder, or merge the run folders of a run's shares with `report merge <folder>...` |
 | `retest guide [topic]` | Print the coding-agent skill, a skill topic, or a documentation page |
 | `retest session <action> [id]` | Drive a persistent browser session (`open`, `look`, `try`, `close`, `list`) |
 | `retest mcp [options]` | Run the MCP stdio server exposing `run`, `open`, `look`, `try` and `close` |
-| `retest score <url>` | Grade how testable one page is, from 0 to 100, with a ranked fix list, without a config ([Score a page](https://github.com/rehearsal-labs/retest/blob/main/docs/score.md)) |
+| `retest score <url>` | Grade how testable one page is, from 0 to 100, with a ranked fix list, without a config ([Score a page](../score.md)) |
 | `retest help [command]` | Show help for any command |
 
 ## `retest init` options

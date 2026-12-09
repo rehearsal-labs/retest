@@ -23,6 +23,8 @@ const USER_PAGE_ORDER = [
   'start',
   'write',
   'run',
+  'verify',
+  'score',
   'fix',
   'ci',
   'rules',
