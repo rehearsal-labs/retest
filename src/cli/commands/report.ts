@@ -75,7 +75,7 @@ async function mergeCommand(folders: readonly string[], outputOption: string | u
     for (const warning of merged.warnings) dependencies.stderr.write(`warning: ${warning}\n`)
     const store = RunStore.create(directory)
     try { writeMergedRun(store, merged) } finally { store.close() }
-    const human = createHumanReporter({ stdout: dependencies.stdout, stderr: dependencies.stderr, color: shouldUseColor(dependencies.stdout, dependencies.env), marks: terminalMarks(dependencies.stdout, dependencies.env), runFolder: shown })
+    const human = createHumanReporter({ stdout: dependencies.stdout, stderr: dependencies.stderr, color: shouldUseColor(dependencies.stdout, dependencies.env), marks: terminalMarks(dependencies.stdout, dependencies.env), runFolder: shown, merged: true })
     // The merge started no server, so it prints no server's start line.
     for (const event of merged.events) if (event.type !== 'app.started' && event.type !== 'app.reused') human.onEvent(event)
     human.onRunEnd(merged.result)

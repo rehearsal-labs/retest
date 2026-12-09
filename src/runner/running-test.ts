@@ -1268,8 +1268,10 @@ export class RunningTest {
     if (native !== undefined && event.check !== undefined && !isPageCheck(event.check) && !isLayoutCheck(event.check) && !isScreenshotCheck(event.check) && event.locator !== undefined) {
       const rule = locatorCheck(event.check)
       const unsupported = native.page.native.checkReference(native.look.reference) ?? unsupportedCheck(event.check, native.look.matches, event.locator, native.look.tree.platform)
-      // A look that matched nothing agrees with the process's not_found, whose words say so, and it stands as on a browser.
-      const agreed = event.type === 'assertion.failed' && event.failure.class === 'not_found' && native.look.observation.count === 0
+      // A look that matched nothing agrees with the process's not_found, and one that matched several with its ambiguous.
+      // The process's words say so, and they stand as on a browser.
+      const { count } = native.look.observation
+      const agreed = event.type === 'assertion.failed' && ((event.failure.class === 'not_found' && count === 0) || (event.failure.class === 'ambiguous' && count > 1))
       if (unsupported !== undefined || (!agreed && !rule.passes(native.look.observation))) {
         const element = native.look.matches[0]
         const description = element === undefined ? undefined : describeElement(element, native.look.tree.platform)

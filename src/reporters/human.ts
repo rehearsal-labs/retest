@@ -70,6 +70,8 @@ export type HumanReporterOptions = {
   marks?: Marks
   /** The run folder as the person gave it, used in printed paths and commands. */
   runFolder: string
+  /** A merge replays the shares' events and starts no browser, so it prints no browser's start line. */
+  merged?: boolean
 }
 
 /** The terminal report for a person. It also echoes the test files' own output. */
@@ -125,7 +127,7 @@ export function createHumanReporter(options: HumanReporterOptions): HumanReporte
           if (event.instance !== undefined) return
           const inHeader = !headed && event.app === undefined
           head()
-          if (!inHeader) write(`  ${style.dim(browserLine(event))}\n`)
+          if (!inHeader && options.merged !== true) write(`  ${style.dim(browserLine(event))}\n`)
           return
         }
         case 'app.started':
