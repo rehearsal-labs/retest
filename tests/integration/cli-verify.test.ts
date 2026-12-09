@@ -444,6 +444,9 @@ test('a test whose only check is toHaveSent is a real check, and network-fail fa
     'sends the note': ['network-fail: survived', 'skip-action: killed'],
     'sends the note and the server keeps it': ['network-fail: killed', 'skip-action: killed'],
   })
+  // The survivor's next step, as `retest verify` prints it after `next:`.
+  const hints = Object.fromEntries(readVerify(run).tests.map(({ name, mutants }) => [name, mutants.flatMap(({ message }) => message ?? [])]))
+  assert.deepEqual(hints, { 'sends the note': ["add status to toHaveSent(), so the check waits for the server's answer"], 'sends the note and the server keeps it': [] })
 })
 
 test('toHaveSent matches a secret by its value, and a miss lists the closest requests with the secret hidden', async (t) => {
