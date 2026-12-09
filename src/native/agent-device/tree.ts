@@ -39,8 +39,11 @@ export type SnapshotNode = {
   readonly covered?: boolean
 }
 
-/** A snapshot as Retest reads it: its nodes, the app it read, the generation its refs belong to, and whether it is whole. */
-export type Snapshot = { readonly nodes: readonly SnapshotNode[]; readonly appBundleId?: string; readonly refsGeneration?: number; readonly truncated: boolean }
+/**
+ * A snapshot as Retest reads it: its nodes, the app it read, the generation its refs belong to, whether it is whole,
+ * and the packages of other windows over the app once `ownNodes` has dropped their nodes.
+ */
+export type Snapshot = { readonly nodes: readonly SnapshotNode[]; readonly appBundleId?: string; readonly refsGeneration?: number; readonly truncated: boolean; readonly over?: readonly string[] }
 
 /**
  * Reads agent-device's snapshot answer, or says why it cannot: a value that is not a snapshot, or one with no nodes.
@@ -65,13 +68,14 @@ export function readSnapshot(value: unknown): { readonly ok: true; readonly snap
 
 /**
  * Keeps an Android snapshot to the nodes of the app with package `app`. agent-device lists the status bar and any window
- * over the app beside them, each node naming its package.
+ * over the app beside them, each node naming its package; the packages of those windows are kept, the status bar's not.
  *
- * @example ownNodes({ nodes: [{ index: 0, bundleId: 'com.android.systemui' }], truncated: false }, 'dev.retest.tasks').nodes // []
+ * @example ownNodes({ nodes: [{ index: 0, bundleId: 'com.android.systemui' }], truncated: false }, 'dev.retest.tasks').over // ['com.android.systemui']
  */
 export function ownNodes(snapshot: Snapshot, app: string): Snapshot {
   const foreign = (node: SnapshotNode): boolean => node.systemBar !== undefined || (node.bundleId !== undefined && node.bundleId !== app)
-  return { ...snapshot, nodes: snapshot.nodes.filter((node) => !foreign(node)) }
+  const over = [...new Set(snapshot.nodes.flatMap((node) => foreign(node) && node.systemBar === undefined && node.bundleId !== undefined ? [node.bundleId] : []))]
+  return { ...snapshot, nodes: snapshot.nodes.filter((node) => !foreign(node)), ...(over.length === 0 ? {} : { over }) }
 }
 
 function readNode(item: unknown): SnapshotNode | undefined {
@@ -203,7 +207,7 @@ export function buildTree(snapshot: Snapshot, platform: Exclude<NativeKind, 'mac
     for (const child of element.children) visit(child)
   }
   visit(root)
-  const tree: NativeTree = { platform, root, elements }
+  const tree: NativeTree = { platform, root, elements, ...(snapshot.over === undefined ? {} : { over: snapshot.over }) }
   return { tree, refs, rawValues, covered, focused }
 }
 

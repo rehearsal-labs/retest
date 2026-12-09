@@ -23,7 +23,7 @@ import { describeEmptyStep, describeLocator } from '../../protocol/locator.ts'
 import { secretPlaceholder } from '../../protocol/secret.ts'
 import { quoteText } from '../../protocol/text.ts'
 import { maxTimeout } from '../../protocol/timeouts.ts'
-import { describeFrame, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
+import { describeFrame, overSentence, sameFrame, steadyFrameGapMs, unverifiedSentence } from '../actionability.ts'
 import { nativeCapabilities } from '../capabilities.ts'
 import { observeTree } from '../assertions.ts'
 import { nativeSecretField, notSent, secureReadBack, worst } from '../input.ts'
@@ -358,7 +358,7 @@ export class AgentDeviceInteraction implements NativeInteraction {
         if (element === undefined) {
           const step = located.emptyStep === undefined ? '' : ` ${describeEmptyStep(locator, located.emptyStep)}`
           const unverified = located.unverified === undefined ? '' : ` ${unverifiedSentence(located.unverified, this.platform)}`
-          last = { kind: 'missing', detail: `${step}${unverified}` }
+          last = { kind: 'missing', detail: `${step}${unverified}${overSentence(tree)}` }
           still = undefined
         } else {
           const blocked = this.#blocked(element, looked.read, enabled)

@@ -14,7 +14,7 @@ import { truncateText } from '../protocol/failures.ts'
 import { locatorCheck, oneLabelNote } from '../protocol/locator-checks.ts'
 import { describeEmptyStep, describeLocator } from '../protocol/locator.ts'
 import { quoteText } from '../protocol/text.ts'
-import { unverifiedSentence } from './actionability.ts'
+import { overSentence, unverifiedSentence } from './actionability.ts'
 import { checkedReading, describeElement, enabledReading, fieldTypes, labelAsText, locate, platformName, readValue, selectedReading, textReading, valueReading, visibilityReading } from './locators.ts'
 import { nullableText } from '../assertions/check-loop.ts'
 
@@ -295,7 +295,8 @@ function lookedTooLong(check: LocatorCheck, recipe: LocatorRecipe, last: NativeL
     const step = observation?.emptyStep === undefined ? undefined : describeEmptyStep(recipe, observation.emptyStep)
     const located = last === undefined ? undefined : locate(last.tree, recipe)
     const unverified = located?.ok === true && located.unverified !== undefined ? ` ${unverifiedSentence(located.unverified, platform)}` : ''
-    return { class: 'not_found', message: `${locator} matched no element.${step === undefined ? '' : ` ${step}`}${unverified} ${looked}`, details }
+    const over = last === undefined ? '' : overSentence(last.tree)
+    return { class: 'not_found', message: `${locator} matched no element.${step === undefined ? '' : ` ${step}`}${unverified}${over} ${looked}`, details }
   }
   if (check.single && observation.count > 1) return { class: 'ambiguous', message: `${locator} matched ${observation.count} elements, and ${check.matcher} needs exactly one. ${looked}`, details }
   const [element] = last?.matches ?? []

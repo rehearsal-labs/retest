@@ -661,7 +661,7 @@ describe('agent-device interaction sessions', () => {
     assert.deepEqual(session.unknownOutcomes, [])
   })
 
-  test("on Android only the app's own nodes are searched: the status bar is left out", async () => {
+  test("on Android only the app's own nodes are searched: the status bar is left out, and a window over the app is named when nothing matches", async () => {
     const app = 'dev.retest.tasks'
     const clock: SnapshotNode = { index: 0, type: 'android.widget.TextView', label: '3:21', bundleId: 'com.android.systemui', systemBar: 'status', rect: { x: 47, y: 47, width: 104, height: 43 }, enabled: true, visibleToUser: true, ref: 'e1' }
     const add: SnapshotNode = { index: 1, type: 'android.widget.Button', label: 'ADD TASK', bundleId: app, rect: { x: 0, y: 594, width: 237, height: 126 }, enabled: true, visibleToUser: true, ref: 'e2' }
@@ -672,6 +672,10 @@ describe('agent-device interaction sessions', () => {
     const missed = onClock.result.ok ? '' : onClock.result.failure.message
     assert.ok(missed.startsWith("Could not tap getByText('3:21'): no element matched within 300 ms.") && !missed.includes('window'), missed)
     assert.ok((await session.dispatch({ kind: 'tap', locator: { by: 'role', role: 'button', name: 'ADD TASK' } }, 5000)).result.ok)
+    device.screen = [clock, { index: 2, type: 'android.widget.FrameLayout', bundleId: 'com.android.systemui', rect: { x: 0, y: 0, width: 1080, height: 2400 }, enabled: true, visibleToUser: true, ref: 'e3' }]
+    const covered = await session.dispatch({ kind: 'tap', locator: { by: 'role', role: 'button', name: 'ADD TASK' } }, 300)
+    const named = covered.result.ok ? '' : covered.result.failure.message
+    assert.ok(named.endsWith(" A window of com.android.systemui is over the app, and Retest searches only the app's own elements."), named)
   })
 
   test('a press agent-device refused unsent because the screen moved on is looked for again and sent once more; nothing else repeats', async () => {

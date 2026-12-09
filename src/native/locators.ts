@@ -149,8 +149,8 @@ export type NativeElement = {
   readonly testIds?: TestIdReading
 }
 
-/** A scoped tree, parsed: its root and every element in document order. */
-export type NativeTree = { readonly platform: NativeKind; readonly root: NativeElement; readonly elements: readonly NativeElement[] }
+/** A scoped tree, parsed: its root, every element in document order, and the packages of other windows over the app. */
+export type NativeTree = { readonly platform: NativeKind; readonly root: NativeElement; readonly elements: readonly NativeElement[]; readonly over?: readonly string[] }
 
 type BuildingElement = { index: number; type: string; attributes: Record<string, string>; frame: Rect | undefined; parent: BuildingElement | undefined; children: BuildingElement[] }
 
