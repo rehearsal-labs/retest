@@ -217,6 +217,21 @@ test('text with exact: false matches a part in its case, with ignoreCase: true i
   assert.deepEqual(await texts(page, byText('Welcome', true)), [])
 })
 
+test('a soft hyphen or a zero-width space in the text changes none of the four ways to match it (R9)', async (t) => {
+  const site = await servePages(t, { '/': '<p>Re&shy;lease notes</p><p>Data&#8203;base admin</p>' })
+  const page = await openPage(t, browser(), site.url)
+  assertOk(await goto(page, '/'))
+  for (const [whole, part] of [['Release notes', 'Release'], ['Database admin', 'Database']] as const) {
+    const ways: LocatorRecipe[] = [
+      { by: 'text', text: whole },
+      { by: 'text', text: whole.toLowerCase(), ignoreCase: true },
+      { by: 'text', text: part, exact: false },
+      { by: 'text', text: part.toLowerCase(), exact: false, ignoreCase: true },
+    ]
+    for (const way of ways) assert.equal((await observe(page, way)).count, 1, JSON.stringify(way))
+  }
+})
+
 test('text finds hidden elements too, and reports them as not visible', async (t) => {
   const page = await locatorsPage(t)
   assert.deepEqual(await observe(page, byText('Hidden note')), observationOf([{ text: 'Hidden note', visible: false }]))
