@@ -1009,7 +1009,7 @@ async function navigationFailure(session: PageSession, error: unknown, verb: str
 function nothingAnswers(errorText: string, address: string, baseUrl: string | undefined): string {
   const origin = URL.parse(address)?.origin
   if (!connectionRefused(errorText) || origin === undefined || origin !== URL.parse(baseUrl ?? '')?.origin) return ''
-  return `\nNothing answers at ${origin}. Start the app there, or set start in retest.config.ts so Retest starts it. See docs/start.md#starting-the-app-server.`
+  return `\nNothing answers at ${origin}. Start the app there, or set start in retest.config.ts so Retest starts it. Run npx retest guide start for help.`
 }
 
 // Whether the browser named a reason of its own for a navigation it had an answer to: a Chromium code other than its

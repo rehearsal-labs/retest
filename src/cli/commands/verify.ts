@@ -51,7 +51,7 @@ export const verifyCommand: Command = {
       },
     }
     const result = await verifyFiles({ ...plan.options, ...(mutations === undefined ? {} : { mutations }) }, [keep])
-    dependencies.stdout.write(parsed.flag('json') ? `${JSON.stringify(result)}\n` : verifyText(result, { baseline, runFolder: plan.runFolder }))
+    dependencies.stdout.write(parsed.flag('json') ? `${JSON.stringify(result)}\n` : verifyText(result, { baseline, runFolder: plan.runFolder, playwright: parsed.flag('playwright') }))
     // The baseline's own failure and each file that could not load, which no test explains, as `run` prints them; a
     // warned test's is printed with the test.
     const own = [baseline?.failure, ...(baseline?.files.map((file) => (file.collection === 'failed' ? file.failure : undefined)) ?? [])]
@@ -68,19 +68,20 @@ function readMutations(text: string | undefined): VerifyMutantName[] | undefined
   return verifyMutantNames.filter((name) => names.includes(name))
 }
 
-type Shown = { baseline: RunResult | undefined; runFolder: string }
+type Shown = { baseline: RunResult | undefined; runFolder: string; playwright: boolean }
 
 // The report for people and coding agents alike: the counts, then each survivor with its next step, each mutant with no
 // verdict and why, and each test whose baseline did not pass cleanly.
-function verifyText(result: VerifyResult, { baseline, runFolder }: Shown): string {
+function verifyText(result: VerifyResult, { baseline, runFolder, playwright }: Shown): string {
   const { survived, killed, notApplicable, error, tests } = result.totals
+  const flag = playwright ? ' --playwright' : ''
   const counts = [`${survived} survived`, `${killed} killed`, ...(notApplicable === 0 ? [] : [`${notApplicable} not applicable`]), ...(error === 0 ? [] : [`${error} ${error === 1 ? 'error' : 'errors'}`])].join(', ')
   const lines = [`retest verify: ${counts} (${plural(tests, 'test')}) in ${formatDuration(result.durationMs)}, exit ${result.exitCode}`]
   for (const test of result.tests) {
     const place = `${formatLine(test.location)} ${testTitle(test.name, test.describePath)}`
     for (const mutant of test.mutants) if (mutant.outcome === 'survived') lines.push(`survived ${place}`, ...survivorLines(mutant))
     for (const mutant of test.mutants) if (mutant.outcome === 'error') lines.push(`error ${place}`, `  mutant: ${mutant.name} (${mutant.subject ?? ''})`, `  no verdict: ${mutant.message ?? ''}`, `  next: ${retestCommand} inspect ${runFolder}/mutants/${mutant.name}, then verify again`)
-    if (test.baseline !== 'passed') lines.push(`${test.baseline} ${place}`, `  baseline: ${baselineWhy(test, baseline)}`, `  next: ${retestCommand} run ${formatLine(test.location)}, then verify again`)
+    if (test.baseline !== 'passed') lines.push(`${test.baseline} ${place}`, `  baseline: ${baselineWhy(test, baseline)}`, `  next: ${retestCommand} run${flag} ${formatLine(test.location)}, then verify again`)
   }
   return `${lines.join('\n')}\n`
 }

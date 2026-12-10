@@ -4,5 +4,5 @@ export type { FilterOptions, Finders, Keyboard, Locator, LocatorOptions, Page, R
 export { defineConfig, devices } from './config.ts'
 export { expect } from './expect.ts'
 export type { PlaywrightExpect, PlaywrightMatcherOptions, PlaywrightMatchers } from './expect.ts'
-export { test } from './test.ts'
+export { test, test as default } from './test.ts'
 export type { PlaywrightFixtures, PlaywrightTest } from './test.ts'

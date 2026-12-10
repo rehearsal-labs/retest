@@ -41,7 +41,7 @@ export function mcpCommandWith(parts: McpCommandParts): Command {
   return {
     name: 'mcp',
     usage: '[options]',
-    summary: 'Serve the session commands to a coding agent over MCP',
+    summary: 'Serve run, session, verify and score tools to a coding agent over MCP',
     description: [
       'Serves run, open, look, try, close, verify and score to a coding agent, as an MCP server on standard input and output.',
       'Each tool makes the same call as the command of its name, and answers with the same text.',

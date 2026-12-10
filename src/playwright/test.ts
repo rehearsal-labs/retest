@@ -4,7 +4,7 @@ import { withPlaywrightRules } from '../api/app-page.ts'
 import { declareDescribe, declareHook, declareTest } from '../api/declare.ts'
 import { extendFixtures, withFixtures as withExtended } from '../api/fixtures.ts'
 import { test as retestTest } from '../api/test.ts'
-import { guard, notYet } from './not-yet.ts'
+import { guard, notYet, unguarded } from './not-yet.ts'
 
 /** What a Playwright test function is handed: Retest's page for the run's app, under Playwright's names, and its `request`. */
 export type PlaywrightFixtures = { readonly page: Page; readonly request: Page['request'] }
@@ -43,11 +43,13 @@ export function fixturesOf(context: unknown): unknown {
     {
       get(_fixtures, property) {
         if (typeof property === 'symbol') return Reflect.get(context, property, context)
-        if (property === 'request' && 'page' in context) return Reflect.get(Object(Reflect.get(context, 'page', context)), 'request')
+        if (property === 'request' && 'page' in context) return Reflect.get(Object(unguarded(Reflect.get(context, 'page', context))), 'request')
         if (!(property in context)) throw notYet(`The ${property} fixture`)
         const value: unknown = Reflect.get(context, property, context)
         if (property !== 'page' || typeof value !== 'object' || value === null) return value
-        page ??= guard(withPlaywrightRules(value), 'page')
+        const raw = unguarded(value)
+        if (typeof raw !== 'object' || raw === null) return value
+        page ??= guard(withPlaywrightRules(raw), 'page')
         return page
       },
       has: (_fixtures, property) => property in context,

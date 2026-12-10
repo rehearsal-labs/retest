@@ -10,6 +10,7 @@ import { runChecks } from '../../src/cli/doctor/checks.ts'
 import { chromium } from '../../src/config/define.ts'
 import { LaunchError } from '../../src/driver/contract.ts'
 import { meetsMinimum, minimumNodeVersion, probeTransformer, testProcessFlags } from '../../src/loader/node.ts'
+import { elidePlaywrightTypeImports } from '../../src/loader/project.ts'
 import { matchAlias, projectResolver } from '../../src/loader/resolve.ts'
 import { parseJsonWithComments, readTsconfig } from '../../src/loader/tsconfig.ts'
 import { defaultTimeouts } from '../../src/protocol/timeouts.ts'
@@ -468,6 +469,27 @@ describe('loader tsconfig', () => {
         const root = project({ 'tsconfig.json': JSON.stringify(json) })
         assert.equal(failureOf(root), `${join(root, 'tsconfig.json')}: ${problem}`)
       }
+    })
+  })
+
+  describe('elidePlaywrightTypeImports', () => {
+    test('drops unreferenced non-runtime named imports from @playwright/test while preserving line numbers and runtime refs', () => {
+      const mixed = "import { test, expect, Page, APIRequestContext as Req } from '@playwright/test'\n// @param {Page} page\ntest('ok', async ({ page }) => { await expect(page).toBeVisible() })\n"
+      const elided = elidePlaywrightTypeImports(mixed)
+      assert.equal(elided.split('\n').length, mixed.split('\n').length)
+      assert.match(elided, /import \{ test, expect \} from '@playwright\/test'/)
+      assert.doesNotMatch(elided, /APIRequestContext/)
+
+      const typeOnly = "import { Page, Locator } from '@playwright/test';\nexport const label = 'hi'\n"
+      const blanked = elidePlaywrightTypeImports(typeOnly)
+      assert.equal(blanked.split('\n').length, typeOnly.split('\n').length)
+      assert.doesNotMatch(blanked, /@playwright\/test/)
+
+      const defaultAndType = "import test, { Page } from '@playwright/test'\ntest('ok', () => {})\n"
+      assert.match(elidePlaywrightTypeImports(defaultAndType), /^import test from '@playwright\/test'\n/)
+
+      const runtimeUsed = "import { test, chromium } from '@playwright/test'\nchromium.launch()\n"
+      assert.equal(elidePlaywrightTypeImports(runtimeUsed), runtimeUsed, 'keeps referenced non-runtime imports so Node reports them honestly')
     })
   })
 })

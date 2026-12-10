@@ -170,7 +170,7 @@ test('an app address nobody answers says to start the app there, or to set start
   await closed.close()
   const page = await openPage(t, browser(), closed.url)
   const failure = failureOf(await goto(page, '/tasks'))
-  assert.equal(failure.message.split('\n')[1], `Nothing answers at ${closed.url}. Start the app there, or set start in retest.config.ts so Retest starts it. See docs/start.md#starting-the-app-server.`)
+  assert.equal(failure.message.split('\n')[1], `Nothing answers at ${closed.url}. Start the app there, or set start in retest.config.ts so Retest starts it. Run npx retest guide start for help.`)
 })
 
 test('the error page of a failed navigation can be captured at once', async (t) => {

@@ -49,9 +49,9 @@ export function scorePage(audit: PageAudit, minScore?: number): ScoreResult {
  * passing test ended on, averaged over the pages and worth 0.4 of their points in a page's score. With no page to grade,
  * as when every test ends on a phone or a Mac app, the two honesty parts alone make the 100, still 25 to 35.
  */
-export function scoreSuite(tests: readonly VerifyTest[], pages: readonly PageAudit[], minScore?: number): ScoreResult {
+export function scoreSuite(tests: readonly VerifyTest[], pages: readonly PageAudit[], minScore?: number, playwright = false): ScoreResult {
   const graded = pages.length > 0
-  return scored('suite', [strict(tests, graded ? 25 : 42), killRate(tests, graded ? 35 : 58), ...(graded ? appParts(pages, 0.4) : [])], pages.length, minScore)
+  return scored('suite', [strict(tests, graded ? 25 : 42, playwright), killRate(tests, graded ? 35 : 58, playwright), ...(graded ? appParts(pages, 0.4) : [])], pages.length, minScore)
 }
 
 function scored(mode: ScoreResult['mode'], measured: readonly Measured[], pages: number, minScore: number | undefined): ScoreResult {
@@ -67,7 +67,7 @@ function appParts(pages: readonly PageAudit[], scale: number): Measured[] {
 
 function naming(pages: readonly PageAudit[], max: number): Measured {
   const unnamed = pages.map(({ controls }) => controls.filter((control) => control.name.trim() === '' && control.testId === null))
-  const problems = pages.flatMap(({ url, controls }, page) => [...Map.groupBy(unnamed[page] ?? [], (control) => control.role)].map(([role, each]) => ({ share: each.length / controls.length / pages.length, where: url, what: `${counted(each.length, role)} ${each.length === 1 ? 'has' : 'have'} no name: ${listWords(each.slice(0, 3).map(({ tag }) => short(tag)), 'and')}. Give ${each.length === 1 ? 'it' : 'each'} a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find ${each.length === 1 ? 'it' : 'them'}.` })))
+  const problems = pages.flatMap(({ url, controls }, page) => [...Map.groupBy(unnamed[page] ?? [], (control) => control.role)].map(([role, each]) => ({ share: each.length / controls.length / pages.length, where: url, what: `${counted(each.length, role)} ${each.length === 1 ? 'has' : 'have'} no name: ${listWords(each.slice(0, 3).map(({ tag }) => shortTag(tag)), 'and')}. Give ${each.length === 1 ? 'it' : 'each'} a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find ${each.length === 1 ? 'it' : 'them'}.` })))
   const total = sum(pages.map(({ controls }) => controls.length))
   return { id: 'naming', max, problems, facts: total === 0 ? '0 controls' : `${total - sum(unnamed.map((each) => each.length))} of ${counted(total, 'control')} named` }
 }
@@ -97,16 +97,17 @@ function runtime(pages: readonly PageAudit[], max: number): Measured {
 }
 
 // Tests that passed cleanly, with no rule's warning, no stale_check and no raw access, over the tests verify reported.
-function strict(tests: readonly VerifyTest[], max: number): Measured {
+function strict(tests: readonly VerifyTest[], max: number, playwright: boolean): Measured {
+  const flag = playwright ? ' --playwright' : ''
   const isFailed = (test: VerifyTest): boolean => test.baseline === 'failed' || test.baseline === 'error'
   const loose = tests.filter((test) => isFailed(test) || test.warning !== undefined || test.raw === true)
   const failed = tests.filter(isFailed).length
   const problems = loose.map((test) => {
     const where = formatLine(test.location)
     const what = [
-      ...(test.baseline === 'failed' ? [`The test failed its baseline run. Run it with retest run ${where} to see why, and fix it.`] : []),
-      ...(test.baseline === 'error' ? [`The test ended in an error on its baseline run. Run it with retest run ${where} to see why, and fix it.`] : []),
-      ...(test.warning === undefined ? [] : [`The test passed with the warning ${test.warning}. Run it with retest run to read why, and fix it.`]),
+      ...(test.baseline === 'failed' ? [`The test failed its baseline run. Run it with retest run${flag} ${where} to see why, and fix it.`] : []),
+      ...(test.baseline === 'error' ? [`The test ended in an error on its baseline run. Run it with retest run${flag} ${where} to see why, and fix it.`] : []),
+      ...(test.warning === undefined ? [] : [`The test passed with the warning ${test.warning}. Run it with retest run${flag} to read why, and fix it.`]),
       ...(test.raw === true ? ['The test uses { raw: true }, so no rule checks its steps. Write them with the test API.'] : []),
     ].join(' ')
     return { share: 1 / tests.length, where, what }
@@ -116,11 +117,12 @@ function strict(tests: readonly VerifyTest[], max: number): Measured {
 
 // Killed mutants over the mutants that acted, killed or survived. One that was not applicable or ended in an error, or
 // any outcome the score does not know, proves nothing: it is no part of the rate, and an error is a fix line of no points.
-function killRate(tests: readonly VerifyTest[], max: number): Measured {
+function killRate(tests: readonly VerifyTest[], max: number, playwright: boolean): Measured {
+  const flag = playwright ? ' --playwright' : ''
   const mutants = tests.flatMap((test) => test.mutants.map((mutant) => ({ where: formatLine(test.location), mutant })))
   const acted = mutants.filter(({ mutant }) => mutant.outcome === 'killed' || mutant.outcome === 'survived')
   const survivors = acted.filter(({ mutant }) => mutant.outcome === 'survived').map(({ where, mutant }) => ({ share: 1 / acted.length, where, what: survivedLine(mutant) }))
-  const notes = mutants.filter(({ mutant }) => !['killed', 'survived', 'not_applicable'].includes(mutant.outcome)).map(({ where, mutant }) => ({ share: 0, where, what: `The ${mutant.name} mutant ended in an error, so it proved nothing. Run retest verify ${where} to read why.` }))
+  const notes = mutants.filter(({ mutant }) => !['killed', 'survived', 'not_applicable'].includes(mutant.outcome)).map(({ where, mutant }) => ({ share: 0, where, what: `The ${mutant.name} mutant ended in an error, so it proved nothing. Run retest verify${flag} ${where} to read why.` }))
   const ended = notes.length === 0 ? '' : `, ${notes.length} ended in an error`
   if (acted.length === 0) return { id: 'kill-rate', max, problems: [{ share: 1, where: 'the suite', what: 'No mutant could act, since no test sends a write request or checks the page after an input step. Add a test that saves something and checks it.' }, ...notes], facts: `nothing could be proven: no mutant acted${ended}` }
   return { id: 'kill-rate', max, problems: [...survivors, ...notes], facts: `${acted.length - survivors.length} of ${counted(acted.length, 'mutant')} killed${ended}` }
@@ -160,11 +162,26 @@ function counted(amount: number, noun: string): string {
 // Where each of the first three controls is, when the tree gives a landmark or a heading for any.
 function places(controls: readonly Control[]): string {
   const known = controls.slice(0, 3).flatMap(({ place }) => (place === undefined ? [] : [place]))
-  return known.length === 0 ? '' : `, ${listWords(known, 'and')}`
+  if (known.length === 0) return ''
+  const grouped = [...Map.groupBy(known, (place) => place)].map(([place, each]) => {
+    if (each.length === 1) return place
+    if (each.length === known.length && known.length === controls.length) return `${each.length === 2 ? 'both' : `all ${each.length}`} ${place}`
+    return `${each.length} ${place}`
+  })
+  return `, ${listWords(grouped, 'and')}`
 }
 
 // A page's text cut to a length a fix line can hold, once it is clean.
 const short = (text: string): string => (text.length > 60 ? `${text.slice(0, 59)}…` : text)
+
+// An HTML opening tag cut cleanly so truncated class lists still end with `>`.
+function shortTag(tag: string): string {
+  if (tag.length <= 60) return tag
+  if (!tag.startsWith('<') || !tag.endsWith('>')) return short(tag)
+  const slice = tag.slice(0, 57)
+  const openQuote = (slice.match(/"/g)?.length ?? 0) % 2 === 1
+  return openQuote ? `${slice}…">` : `${slice}…>`
+}
 
 function roles(list: readonly string[]): string {
   return listWords([...Map.groupBy(list, (role) => role)].map(([role, each]) => counted(each.length, role)), 'and')

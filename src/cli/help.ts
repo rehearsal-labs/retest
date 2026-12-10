@@ -13,7 +13,7 @@ export function generalHelp(commands: readonly Command[], version: string): stri
   return [
     `retest ${version}`,
     '',
-    'Runs browser tests from .retest.ts files and reports what happened.',
+    'Runs web, phone and desktop tests from .retest.ts and Playwright .spec.ts files.',
     '',
     'Usage',
     '  retest <command> [options]',

@@ -91,7 +91,7 @@ export async function scoreFiles(options: VerifyOptions, reporters: readonly Rep
   const [failure] = failures
   if (failure !== undefined) return { ok: false, message: failure }
   const passed = new Set(verified.tests.filter(({ baseline }) => baseline === 'passed' || baseline === 'warned').map(({ testId, variant }) => mutationKey(testId, variant)))
-  const result = scoreSuite(verified.tests, [...audits.values()].filter(({ test }) => passed.has(test)).map(({ audit }) => audit), minScore)
+  const result = scoreSuite(verified.tests, [...audits.values()].filter(({ test }) => passed.has(test)).map(({ audit }) => audit), minScore, options.playwright === true)
   // Once every secret of the run is known, the text is redacted again.
   return { ok: true, result: { ...result, parts: result.parts.map((part) => ({ ...part, facts: redact(part.facts) })), fixes: result.fixes.map((fix) => ({ ...fix, where: redact(fix.where), what: redact(fix.what) })) } }
 }

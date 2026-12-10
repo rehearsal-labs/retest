@@ -9,7 +9,7 @@ import type { ParseResult } from '../../src/protocol/schema.ts'
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { ariaLines, ariaMatches, ariaShown, ariaSnapshotProblem, quoteAriaBaseline } from '../../src/protocol/aria-snapshot.ts'
-import { commandResultSchema, pageCommandSchema } from '../../src/protocol/commands.ts'
+import { commandResultSchema, describeMatches, pageCommandSchema } from '../../src/protocol/commands.ts'
 import { retestEventSchema } from '../../src/protocol/events.ts'
 import {
   hostCheckActualSchema,
@@ -791,5 +791,10 @@ describe('ARIA snapshots', () => {
       ['- main:', '  - paragraph: "/api/"', '  - button "Pay $59"'].join('\n'),
       'a diff keeps an unchanged quoted literal line equal to the baseline',
     )
+  })
+
+  test('describeMatches omits the sentence when every match has empty text', () => {
+    assert.equal(describeMatches([{ text: '', visible: true }, { text: '   ', visible: true }]), '')
+    assert.equal(describeMatches([{ text: '', visible: true }, { text: 'Save', visible: true }]), ' Their texts are "" and "Save".')
   })
 })

@@ -277,5 +277,24 @@ describe('retest score grading of a suite', () => {
       '  3. (+14 pts) tests/tasks.retest.ts:15: The test failed its baseline run. Run it with retest run tests/tasks.retest.ts:15 to see why, and fix it.',
       '',
     ].join('\n'))
+
+    const pw = scoreSuite([verified(15, [], { baseline: 'failed' })], [], undefined, true)
+    assert.match(pw.fixes.find((f) => f.where === 'tests/tasks.retest.ts:15')?.what ?? '', /Run it with retest run --playwright tests\/tasks\.retest\.ts:15/)
+
+    const repeated = scorePage({
+      ...clean,
+      controls: [
+        control('button', 'Delete', null, 'under heading "Tasks"'),
+        control('button', 'Delete', null, 'under heading "Tasks"'),
+        { role: 'link', name: '', testId: null, tag: '<a class="flex flex-col items-start justify-center -mx-2 px-4 py-2 text-sm">' },
+      ],
+    })
+    assert.match(repeated.fixes.find((f) => f.what.includes('Delete'))?.what ?? '', /both under heading "Tasks"\./)
+    assert.match(repeated.fixes.find((f) => f.what.includes('no name'))?.what ?? '', /…">\. Give it/)
+    assert.match(card({ ...cleanResultOnePt(), fixes: [{ points: 1, where: url, what: 'fix one' }] }, false, { url }), /\(\+1 pt\)/)
   })
 })
+
+function cleanResultOnePt(): ScoreResult {
+  return { mode: 'url', score: 99, parts: [], pages: 1, fixes: [], exitCode: 0 }
+}

@@ -716,6 +716,12 @@ test('checks a transformed value', async () => {
     const [file] = suite.result.files
     assert.deepEqual([suite.result.exitCode, file?.collection, file?.failure?.class], [2, 'failed', 'collection_failed'])
     assert.match(file?.failure?.message ?? '', /^Could not load tests\/suite\.retest\.ts\. Error: tests\/suite\.retest\.ts uses require\(\), so Node loads it as CommonJS\./)
+
+    const cjsPkgEsmTs = await run(project({
+      'package.json': '{ "type": "commonjs" }',
+      'tests/esm.retest.ts': `import { expect, test } from 'retest'\n\ntest('loads ESM ts in commonjs package', async () => {\n  expect(1).toBe(1)\n})\n`,
+    }), ['tests/esm.retest.ts'])
+    assert.deepEqual([cjsPkgEsmTs.result.exitCode, cjsPkgEsmTs.result.files[0]?.tests.map((entry) => entry.status)], [0, ['passed']])
   })
 
   test('a tsconfig that cannot be read fails each file as a usage problem naming it, and no test runs', async () => {

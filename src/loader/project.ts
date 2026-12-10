@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { errorCode } from '../shared/error-code.ts'
 import { relativePosixPath } from '../shared/posix-path.ts'
 import { sha256Hex } from '../shared/sha256.ts'
-import { projectResolver } from './resolve.ts'
+import { playwrightSpecifiers, projectResolver } from './resolve.ts'
 import { decoratorHint, transformTypeScript } from './transform.ts'
 import { readTsconfig, tsconfigFileName } from './tsconfig.ts'
 
@@ -32,10 +32,13 @@ const commonJsFormats = new Set(['commonjs', 'commonjs-typescript'])
 const commonJsName = /\brequire\s*\(|\bmodule\.exports\b|\bexports\.[A-Za-z_$][\w$]*|\b__dirname\b|\b__filename\b/
 const moduleSyntax = /^[ \t]*(?:import|export)\b/m
 const missingExport = /The requested module '([^']+)' does not provide an export named '([^']+)'/
+const playwrightRuntimeExports = new Set(['test', 'expect', 'defineConfig', 'devices'])
+const playwrightNamedImport = /((?:^|;|\n)[ \t]*import\s+)((?:[\p{ID_Start}$_][\p{ID_Continue}$]*\s*,\s*)?)\{([^}]*)\}(\s*from\s*(['"])([^'"]+)\5[ \t]*;?)/gu
 
 type NextLoad = Parameters<LoadHookSync>[2]
 
 let resolveImport: ResolveHookSync | undefined
+let playwrightMode = false
 let rootFolder = ''
 let entryUrl = ''
 // The project module last handed to Node. Node compiles each module as soon as it loads, so a compile error with no
@@ -68,6 +71,7 @@ export function useProject(options: ProjectOptions): ProjectUse {
   resolvedFiles.clear()
   loadedSources.clear()
   resolveImport = projectResolver({ ownUrl: import.meta.url, ownFolderUrl, rootFolder: folder, tsconfigFor, ...playwright })
+  playwrightMode = options.playwright !== undefined
   rootFolder = folder
   entryUrl = pathToFileURL(entry).href
   lastModule = undefined
@@ -133,14 +137,17 @@ const loadModule: LoadHookSync = (url, context, nextLoad) => {
   // A CommonJS JavaScript helper loads as Node loads it, by its own interop; a test file, the config and TypeScript do not.
   const mustBeModule = typeScriptExtensions.has(extension) || url === entryUrl
   const readAsCommonJs = formatGuessed || commonJsFormats.has(loaded.format ?? '')
-  const commonJs = mustBeModule && readAsCommonJs ? commonJsConstruct(extension, sourceText(loaded.source), formatGuessed) : undefined
+  const rawText = loaded.source === undefined ? undefined : sourceText(loaded.source)
+  const commonJs = mustBeModule && readAsCommonJs && rawText !== undefined ? commonJsConstruct(extension, rawText, formatGuessed) : undefined
   if (commonJs !== undefined) throw commonJsRefusal(path, commonJs)
   if (loaded.source !== undefined) loadedSources.set(path, sha256Hex(sourceBytes(loaded.source)))
-  if (loaded.format !== 'module-typescript' || process.features.typescript === 'transform' || loaded.source === undefined) {
+  const commonJsModuleTs = loaded.format === 'commonjs-typescript' && rawText !== undefined && moduleSyntax.test(rawText)
+  if ((!commonJsModuleTs && (loaded.format !== 'module-typescript' || process.features.typescript === 'transform')) || rawText === undefined) {
     lastModule = url
     return loaded
   }
-  const source = transformTypeScript(sourceText(loaded.source), url, shownPath(path))
+  const stripped = transformTypeScript(rawText, url, shownPath(path))
+  const source = playwrightMode ? elidePlaywrightTypeImports(stripped) : stripped
   lastModule = url
   return { format: 'module', source, shortCircuit: true }
 }
@@ -243,4 +250,62 @@ function sourceBytes(source: ModuleSource): string | Uint8Array {
 function sourceText(source: ModuleSource | undefined): string {
   if (source === undefined) return ''
   return typeof source === 'string' ? source : new TextDecoder().decode(source)
+}
+
+const blankPreservingLines = (text: string): string => text.replaceAll(/[^\n\r]/g, ' ')
+
+const stripComments = (code: string): string =>
+  code.replaceAll(/(["'`])(?:\\[\s\S]|(?!\1)[\s\S])*\1|\/\*[\s\S]*?\*\/|\/\/.*/g, (found) => (found.startsWith('/') ? ' ' : found))
+
+/**
+ * Drops unused non-runtime named imports from `@playwright/test` once TypeScript types are stripped, matching
+ * Playwright's own loader so files that write `import { test, Page } from '@playwright/test'` without `import type`
+ * still load. Preserves every newline so stack trace line numbers stay exact.
+ */
+export function elidePlaywrightTypeImports(source: string): string {
+  if (!source.includes('playwright/test')) return source
+  const matches = [...source.matchAll(playwrightNamedImport)].filter((match) => playwrightSpecifiers.has(match[6] ?? ''))
+  if (matches.length === 0) return source
+  let body = source
+  for (const match of matches) {
+    const start = match.index
+    body = `${body.slice(0, start)}${blankPreservingLines(match[0])}${body.slice(start + match[0].length)}`
+  }
+  const runtimeCode = stripComments(body)
+  let result = source
+  for (const match of matches.toReversed()) {
+    const full = match[0]
+    const prefix = match[1] ?? ''
+    const defaultPart = match[2] ?? ''
+    const namedBody = match[3] ?? ''
+    const suffix = match[4] ?? ''
+    const specifiers = namedBody.split(',').map((item) => item.trim()).filter((item) => item !== '')
+    const kept: string[] = []
+    let changed = false
+    for (const spec of specifiers) {
+      const parsed = /^([\p{ID_Start}$_][\p{ID_Continue}$]*)(?:\s+as\s+([\p{ID_Start}$_][\p{ID_Continue}$]*))?$/u.exec(spec)
+      if (parsed === null) {
+        kept.push(spec)
+        continue
+      }
+      const imported = parsed[1] ?? ''
+      const local = parsed[2] ?? imported
+      const used = playwrightRuntimeExports.has(imported) || new RegExp(`(?<![\\p{ID_Continue}$])${local.replaceAll('$', '\\$')}(?![\\p{ID_Continue}$])`, 'u').test(runtimeCode)
+      if (used) kept.push(spec)
+      else changed = true
+    }
+    if (!changed) continue
+    const innerNewlines = namedBody.match(/\r?\n/g)?.join('') ?? ''
+    let replacement: string
+    if (kept.length === 0 && defaultPart === '') {
+      replacement = blankPreservingLines(full)
+    } else if (kept.length === 0) {
+      replacement = `${prefix}${defaultPart.replace(/,\s*$/, '')}${innerNewlines}${suffix}`
+    } else {
+      replacement = `${prefix}${defaultPart}{ ${kept.join(', ')}${innerNewlines} }${suffix}`
+    }
+    const start = match.index
+    result = `${result.slice(0, start)}${replacement}${result.slice(start + full.length)}`
+  }
+  return result
 }

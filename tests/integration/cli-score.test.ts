@@ -246,5 +246,9 @@ describe('retest score [files...]', () => {
     const both = await runCli(t, ['score', 'tests/suite.retest.ts', app.url], { cwd: root, env })
     assert.equal(both.exit.code, 2)
     assert.match(both.stderr, /retest score grades a page or test files, not both, so give it an address or files\./)
+
+    const bareHost = await runCli(t, ['score', 'localhost:3000'], { cwd: root, env })
+    assert.equal(bareHost.exit.code, 2)
+    assert.match(bareHost.stderr, /Include http:\/\/ or https:\/\/ in the address, such as http:\/\/localhost:3000\./)
   })
 })

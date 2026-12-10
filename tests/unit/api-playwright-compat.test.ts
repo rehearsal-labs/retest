@@ -13,7 +13,7 @@ import { isLeftOut, leftOutMembers, leftOutMessage, leftOutOptionMessage, leftOu
 import { validateConfig } from '../../src/config/validate.ts'
 import { test as retestTest } from '../../src/index.ts'
 import { playwrightSpecifiers, projectResolver } from '../../src/loader/resolve.ts'
-import { expect as playwrightExpect, test as playwrightTest } from '../../src/playwright/index.ts'
+import defaultPlaywrightTest, { expect as playwrightExpect, test as playwrightTest } from '../../src/playwright/index.ts'
 import { guard, unguarded } from '../../src/playwright/not-yet.ts'
 import { fixturesOf } from '../../src/playwright/test.ts'
 import { gotoSchemeRefusal, leftOutSentence } from '../../src/protocol/left-out.ts'
@@ -827,5 +827,17 @@ describe("the project resolver's Playwright mapping and imports without an exten
     const broken = resolving([], 'ERR_INVALID_MODULE_SPECIFIER')
     assert.throws(() => hook('./helper', context, broken.next), /Cannot find module \.\/helper/)
     assert.equal(broken.asked.length, 1)
+  })
+
+  check('default export matches test, and overriding the built-in page fixture unwraps an already-guarded page', async () => {
+    assert.equal(defaultPlaywrightTest, playwrightTest)
+    const { runPage } = inProcessRun(file, releaseChecklistPage)
+    const verdict = await runPage(({ page }) => {
+      const first = (fixturesOf({ page }) as { page: object }).page
+      const second = fixturesOf({ page: first }) as { page: object; request: object }
+      assert.ok(second.page !== undefined)
+      assert.ok(second.request !== undefined)
+    })
+    assert.equal(verdict.failure, undefined)
   })
 })

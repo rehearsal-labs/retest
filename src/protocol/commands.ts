@@ -182,8 +182,9 @@ export type ObservedItem = { text: string; visible: boolean }
  * @example describeMatches([{ text: 'Tasks', visible: true }, { text: 'Saved tasks', visible: true }]) // ' Their texts are "Tasks" and "Saved tasks".'
  */
 export function describeMatches(items: readonly ObservedItem[]): string {
-  const shown = items.slice(0, 3).map(({ text }) => truncateText(normalizeText(text), 40)).map(({ text, truncated }) => `${JSON.stringify(text)}${truncated ? '…' : ''}`)
-  if (shown.length < 2) return ''
+  const trimmed = items.slice(0, 3).map(({ text }) => truncateText(normalizeText(text), 40))
+  if (trimmed.length < 2 || trimmed.every(({ text }) => text === '')) return ''
+  const shown = trimmed.map(({ text, truncated }) => `${JSON.stringify(text)}${truncated ? '…' : ''}`)
   return ` ${items.length > 3 ? 'The first three texts are' : 'Their texts are'} ${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}.`
 }
 

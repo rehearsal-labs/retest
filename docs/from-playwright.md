@@ -42,7 +42,7 @@ See [Playwright compatibility](compatibility/playwright.md) for the case-by-case
 - Actions: `click`, `dblclick`, `hover`, `fill`, `clear`, `press`, `pressSequentially`, `check`, `uncheck`, `selectOption`, `focus`, `blur`, `scrollIntoViewIfNeeded`, pointer options (`button`, `modifiers`, `position`, `clickCount`, `delay`), and `page.keyboard.press/down/up/type/insertText`.
 - Mouse, clock and requests: `page.mouse` (`move`, `down`, `up`, `click`, `dblclick`, `wheel`), `page.clock` (`install`, `fastForward`, `runFor`, `pauseAt`, `resume`, `setFixedTime`, `setSystemTime`), and `page.request` (`get`, `post`, `put`, `patch`, `delete`, `head`, `fetch`).
 - Reads: element reads (`textContent`, `innerText`, `inputValue`, `getAttribute`, `count`, `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `boundingBox`, `all`, `allTextContents`, `allInnerTexts`) and page reads by selector (`page.textContent(selector)` and the other nine).
-- Assertions: all Retest locator, page and value matchers, `.not`, `expect.soft` and `expect.poll`.
+- Assertions: all Retest locator, page and value matchers, `.not`, `expect.soft` and `expect.poll`. (`toMatchAriaSnapshot()` compares the whole ARIA tree line by line rather than matching a partial subtree template.)
 
 ```ts runnable playwright
 import { expect, test } from '@playwright/test'

@@ -3,6 +3,8 @@ import type { RunResult } from '../../protocol/result.ts'
 import type { ScorePart, ScoreResult } from '../../runner/score.ts'
 import type { CliDependencies, Command } from '../command.ts'
 import type { RunPlan } from './run.ts'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { sanitizeUrl } from '../../diagnostics/sanitize.ts'
 import { plural, printable } from '../../reporters/format.ts'
 import { interruptedExitCode } from '../../runner/outcome.ts'
@@ -27,7 +29,7 @@ const labels: Readonly<Record<ScorePart['id'], string>> = { naming: 'Named contr
 
 export const scoreCommand: Command = {
   name: 'score',
-  usage: '<url> | [files...] [options]',
+  usage: '<url|files...> [options]',
   summary: 'Grade how testable a page is, or how honest a suite is, from 0 to 100',
   description: [
     'Opens the page at <url> in a headless browser and grades how testable it is, from 0 to 100. It reads no config.',
@@ -36,7 +38,7 @@ export const scoreCommand: Command = {
     'Given test files instead, it runs retest verify on them, with the files, config and selection retest run takes.',
     'Strict tests give 25 points and killed mutants 35. The pages the passing tests end on give the four parts above, at 0.4 of their points.',
     'App testability is graded on browser pages and Electron windows only. With none, as when every test ends on a phone or a Mac app, strict tests give 42 and killed mutants 58.',
-    'Every lost point is on a line of "Fix next".',
+    'Fix next ranks the fixes with the most points (up to five for one page).',
   ].join('\n'),
   options,
   notes: 'Exit codes: 0 graded, 1 the score is below --min-score, 2 the command line is wrong, the run failed or a page could not be graded, 130 interrupted.',
@@ -51,7 +53,12 @@ export const scoreCommand: Command = {
     const minScore = minimum === undefined ? undefined : Number(minimum)
     const [url] = urls
     const shown = { json: parsed.flag('json'), agent: parsed.flag('agent') }
-    if (url === undefined) return scoreTests(await planRun(parsed, dependencies), minScore, shown, dependencies)
+    if (url === undefined) {
+      if (parsed.positionals.length === 1 && looksLikeAddressWithoutScheme(parsed.positionals[0] ?? '', dependencies.cwd)) {
+        throw new UsageError(`Include http:// or https:// in the address, such as http://${parsed.positionals[0]}.`)
+      }
+      return scoreTests(await planRun(parsed, dependencies), minScore, shown, dependencies)
+    }
     // A page takes only its own options.
     parseArguments(pageOptions, args)
     const browser = browserChoice(parsed.value('browser') ?? 'chromium', dependencies.cwd)
@@ -101,9 +108,17 @@ export function card(result: ScoreResult, agent: boolean, { url, minScore }: { u
   const width = Math.max(...result.parts.map(({ id }) => labels[id].length)) + 2
   const groups: Partial<Record<ScorePart['id'], string>> = result.mode === 'url' ? {} : { strict: 'Test honesty', naming: `App testability (${plural(result.pages, 'page')})` }
   const parts = result.parts.flatMap(({ id, points, max, facts }) => [...(groups[id] === undefined ? [] : ['', groups[id]]), `  ${labels[id].padEnd(width)}${`${points}/${max}`.padEnd(7)}${facts}`])
-  const fixes = result.fixes.length === 0 ? ['  Nothing: every part has full points.'] : result.fixes.map(({ points, where, what }, index) => `  ${index + 1}. (+${points} pts) ${where}: ${what}`)
+  const fixes = result.fixes.length === 0 ? ['  Nothing: every part has full points.'] : result.fixes.map(({ points, where, what }, index) => `  ${index + 1}. (+${points} ${points === 1 ? 'pt' : 'pts'}) ${where}: ${what}`)
   const next = agent && result.fixes.length > 0 ? ['', 'Fix the first line, then run the same retest score command again.'] : []
   const below = minScore !== undefined && result.score < minScore ? ['', `${result.score} is below --min-score ${minScore}.`] : []
   const notGraded = ungraded ? ['', 'App testability was not graded: Retest reads the controls of browser pages and Electron windows only, and no test that passed ended on one.'] : []
   return [`retest score: ${result.score} / 100 ${title}`, ...(result.mode === 'url' ? [''] : []), ...parts, ...notGraded, '', 'Fix next:', ...fixes, ...next, ...below, ''].join('\n')
+}
+
+const codeExtension = /\.(?:retest\.|spec\.|test\.)?[cm]?[jt]sx?(?::\d+(?:#\d+)?)?$/i
+const bareAddress = /^(?:localhost(?::\d+)?|\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)(?:\/.*)?$/i
+
+function looksLikeAddressWithoutScheme(given: string, cwd: string): boolean {
+  if (given === '' || codeExtension.test(given) || !bareAddress.test(given)) return false
+  return !existsSync(resolve(cwd, given))
 }
