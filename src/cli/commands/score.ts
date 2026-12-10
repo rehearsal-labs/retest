@@ -108,7 +108,9 @@ export function card(result: ScoreResult, agent: boolean, { url, minScore }: { u
   const width = Math.max(...result.parts.map(({ id }) => labels[id].length)) + 2
   const groups: Partial<Record<ScorePart['id'], string>> = result.mode === 'url' ? {} : { strict: 'Test honesty', naming: `App testability (${plural(result.pages, 'page')})` }
   const parts = result.parts.flatMap(({ id, points, max, facts }) => [...(groups[id] === undefined ? [] : ['', groups[id]]), `  ${labels[id].padEnd(width)}${`${points}/${max}`.padEnd(7)}${facts}`])
-  const fixes = result.fixes.length === 0 ? ['  Nothing: every part has full points.'] : result.fixes.map(({ points, where, what }, index) => `  ${index + 1}. (+${points} ${points === 1 ? 'pt' : 'pts'}) ${where}: ${what}`)
+  const fixes = result.fixes.length === 0
+    ? ['  Nothing: every part has full points.']
+    : result.fixes.map(({ points, where, what }, index) => `  ${index + 1}. (+${points} ${points === 1 ? 'pt' : 'pts'}) ${result.mode === 'url' ? what : `${where}: ${what}`}`)
   const next = agent && result.fixes.length > 0 ? ['', 'Fix the first line, then run the same retest score command again.'] : []
   const below = minScore !== undefined && result.score < minScore ? ['', `${result.score} is below --min-score ${minScore}.`] : []
   const notGraded = ungraded ? ['', 'App testability was not graded: Retest reads the controls of browser pages and Electron windows only, and no test that passed ended on one.'] : []

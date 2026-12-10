@@ -10,6 +10,7 @@ import { guard, notYet, unguarded } from './not-yet.ts'
 export type PlaywrightFixtures = { readonly page: Page; readonly request: Page['request'] }
 
 type TestBody<Fixtures> = (fixtures: PlaywrightFixtures & Fixtures) => unknown
+type TestDetails = { readonly tag?: string | readonly string[] }
 
 /**
  * Playwright's `test`, as far as Retest runs it: tests, `describe` blocks, hooks, `extend` and steps. Every other member
@@ -17,7 +18,9 @@ type TestBody<Fixtures> = (fixtures: PlaywrightFixtures & Fixtures) => unknown
  */
 export interface PlaywrightTest<Fixtures extends object = object> {
   (title: string, body: TestBody<Fixtures>): void
+  (title: string, details: TestDetails, body: TestBody<Fixtures>): void
   describe(title: string, body: () => void): void
+  describe(title: string, details: TestDetails, body: () => void): void
   beforeEach(body: TestBody<Fixtures>): void
   afterEach(body: TestBody<Fixtures>): void
   beforeAll(body: () => unknown): void
@@ -64,8 +67,26 @@ function withFixtures(body: unknown): unknown {
   return (context: unknown, ...rest: unknown[]): unknown => Reflect.apply(body, undefined, [fixturesOf(context), ...rest])
 }
 
+// Playwright's details object supports `tag` (`string | string[]`) as Retest `tags`; any other key fails by name.
+function readDetails(call: 'test' | 'test.describe', details: unknown): Record<string, unknown> {
+  if (typeof details !== 'object' || details === null || Array.isArray(details)) {
+    throw notYet(`${call}(title, details, body)`)
+  }
+  const given = Object.entries(details).filter(([, value]) => value !== undefined)
+  const unsupported = given.find(([key]) => key !== 'tag')
+  if (unsupported !== undefined) throw notYet(`${call}(title, { ${unsupported[0]} }, body)`)
+  const tag = given[0]?.[1]
+  if (tag === undefined) return {}
+  return { tags: typeof tag === 'string' ? [tag] : tag }
+}
+
 function describe(title: unknown, ...rest: unknown[]): void {
-  if (rest.length > 1) throw notYet('test.describe(title, details, body)')
+  if (rest.length > 2) throw notYet('test.describe(title, details, body)')
+  if (rest.length === 2) {
+    const [details, body] = rest
+    declareDescribe(title, [readDetails('test.describe', details), body], test)
+    return
+  }
   declareDescribe(title, rest, test)
 }
 
@@ -89,7 +110,12 @@ function guardFunction<T extends object>(target: T, label: string): T {
 function makeTest<Fixtures extends object>(fixtures: FixtureSet | undefined): PlaywrightTest<Fixtures> {
   const handed = (body: unknown): unknown => (fixtures === undefined ? withFixtures(body) : withExtended(fixtures, body, fixturesOf))
   const declare = (title: unknown, ...rest: unknown[]): void => {
-    if (rest.length > 1) throw notYet('test(title, details, body)')
+    if (rest.length > 2) throw notYet('test(title, details, body)')
+    if (rest.length === 2) {
+      const [details, body] = rest
+      declareTest(title, [readDetails('test', details), handed(body)])
+      return
+    }
     declareTest(title, rest.map(handed))
   }
   const each = (kind: 'beforeEach' | 'afterEach') => (body: unknown, ...extra: unknown[]): void => {

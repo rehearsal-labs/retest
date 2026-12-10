@@ -72,11 +72,11 @@ describe('retest score grading', () => {
       console: ['boom'],
       serverErrors: ['POST /api/tasks answered 500'],
     })
-    // A test id names a control, but only its role and name make it unique: 5 of 7 named, 2 of 4 named controls share one.
+    // A test id names a control, but only its role and name make it unique: 5 of 7 named (1 by test id), 2 of 4 named controls share one.
     assert.deepEqual(pointsOf(result), { naming: 25, unique: 13, layout: 10, runtime: 7 })
     assert.equal(result.score, 25 + 13 + 10 + 7)
     assert.deepEqual(result.parts.map(({ facts }) => facts), [
-      '5 of 7 controls named',
+      '5 of 7 controls named (1 by test id)',
       '2 of 4 named controls unique',
       'scrolls sideways at 1280 pixels wide and 1 broken image',
       '0 uncaught errors, 1 console error, 1 answer with a 5xx status',
@@ -167,65 +167,86 @@ describe('retest score grading of a suite', () => {
       verified(21, [], { baseline: 'failed' }),
     ]
     const unnamed = { ...other, controls: [...clean.controls, control('button', ''), control('button', '')], console: ['boom'] }
-    const result = scoreSuite(tests, [clean, unnamed], 63)
-    // Strict: 1 of 4 tests, 6.25 rounds to 6 (lost 19 -> 7, 6, 6). Kill-rate: 3 of 5 mutants (21). Naming: 2 of the 5 controls of one of two pages
-    // have no name, 14 times 0.8 is 11.2. Runtime: 1 of 3 checks on one of two pages, 8 times 5/6 rounds to 7.
+    const result = scoreSuite(tests, [clean, unnamed], 58)
+    // Strict: 1 of 4 tests, 6.25 rounds to 6 (lost 19 -> 7, 6, 6).
+    // Kill-rate: 3 of 5 mutants times 3/4 non-failed tests = 9/20, 35 * 9/20 = 15.75 rounds to 16 (lost 19 -> failed 9, survivors 5 and 5).
+    // Line 21 combines strict (6) + kill-rate (9) into one +15 pts fix line.
+    // Naming: 2 of the 5 controls of one of two pages have no name, 14 times 0.8 is 11.2. Runtime: 1 of 3 checks on one of two pages, 8 times 5/6 rounds to 7.
     assert.deepEqual(result.parts.map(({ points, facts }) => [points, facts]), [
       [6, '1 of 4 tests strict, 1 failed'],
-      [21, '3 of 5 mutants killed'],
+      [16, '3 of 5 mutants killed, 1 test failed'],
       [11, '6 of 8 controls named'],
       [10, '6 of 6 named controls unique'],
       [8, '8 of 8 checks clean'],
       [7, '0 uncaught errors, 1 console error, 0 answers with a 5xx status'],
     ])
-    assert.equal(result.score, 63)
+    assert.equal(result.score, 58)
     assert.equal(result.exitCode, 0)
     assert.equal(result.fixes.reduce((sum, fix) => sum + fix.points, 0), 100 - result.score)
     assert.deepEqual(result.fixes.map(({ points, where }) => [points, where]), [
+      [15, 'tests/tasks.retest.ts:21'],
       [7, 'tests/tasks.retest.ts:3'],
-      [7, 'tests/tasks.retest.ts:3'],
-      [7, 'tests/tasks.retest.ts:9'],
       [6, 'tests/tasks.retest.ts:9'],
-      [6, 'tests/tasks.retest.ts:21'],
+      [5, 'tests/tasks.retest.ts:3'],
+      [5, 'tests/tasks.retest.ts:9'],
       [3, other.url],
       [1, other.url],
     ])
-    // Of lines with equal points, the part listed first stays first (strict before kill-rate).
-    assert.equal(result.fixes[0]?.what, 'The test passed with the warning stale_check. Run it with retest run to read why, and fix it.')
-    assert.deepEqual(result.fixes.slice(1, 3).map(({ what }) => what), [
+    assert.equal(result.fixes[0]?.what, 'The test failed its baseline run, so no mutant could run. Run it with retest run tests/tasks.retest.ts:21 to see why, and fix it.')
+    assert.equal(result.fixes[1]?.what, 'The test passed with the warning stale_check. Run it with retest run to read why, and fix it.')
+    assert.equal(result.fixes[2]?.what, 'The test uses { raw: true }, so no rule checks its steps. Write them with the test API.')
+    assert.deepEqual(result.fixes.slice(3, 5).map(({ what }) => what), [
       'The test still passes when getByRole(\'button\', { name: \'Add\' }).click() sends nothing. Check what this step changes, not what was on screen before it.',
       'The test still passes when POST /api/tasks answers 500. Check what the server kept, such as the record after a reload.',
     ])
     // A survivor whose test checked only toHaveSent gets the advice retest verify prints for it.
     const sentOnly = { ...verified(3, ['survived']), mutants: [{ name: 'network-fail', outcome: 'survived', subject: 'POST /api/tasks', message: "add status to toHaveSent(), so the check waits for the server's answer" } as const] }
     assert.equal(scoreSuite([sentOnly], []).fixes[0]?.what, "The test still passes when POST /api/tasks answers 500. Add status to toHaveSent(), so the check waits for the server's answer.")
-    assert.equal(result.fixes[3]?.what, 'The test uses { raw: true }, so no rule checks its steps. Write them with the test API.')
-    assert.equal(result.fixes[4]?.what, 'The test failed its baseline run. Run it with retest run tests/tasks.retest.ts:21 to see why, and fix it.')
-    assert.equal(scoreSuite(tests, [clean, unnamed], 64).exitCode, 1)
+    assert.equal(scoreSuite(tests, [clean, unnamed], 59).exitCode, 1)
   })
 
-  test('failing and errored tests lose their share of strict points and never score 100/100', () => {
-    // 1 passing honest + 9 failing tests: loses 9/10 of strict points (3/25), never 100/100.
+  test('failing and errored tests lose their share of both strict and kill-rate points', () => {
+    // 1 passing honest + 2 failing tests: strict 8/25, kill-rate 12/35, app 40/40 => 60/100 (test honesty 20/60).
+    const twoFailed = [
+      verified(1, ['killed', 'killed']),
+      verified(2, [], { baseline: 'failed' }),
+      verified(3, [], { baseline: 'failed' }),
+    ]
+    const twoFailedResult = scoreSuite(twoFailed, [clean])
+    assert.deepEqual(twoFailedResult.parts.slice(0, 2), [
+      { id: 'strict', points: 8, max: 25, facts: '1 of 3 tests strict, 2 failed' },
+      { id: 'kill-rate', points: 12, max: 35, facts: '2 of 2 mutants killed, 2 tests failed' },
+    ])
+    assert.equal(twoFailedResult.score, 60)
+    assert.equal(twoFailedResult.fixes.length, 2)
+    assert.equal(twoFailedResult.fixes.reduce((sum, fix) => sum + fix.points, 0), 40)
+
+    // 1 passing honest + 9 failing tests: strict 3/25, kill-rate 4/35, app 40/40 => 47/100 (test honesty 7/60).
     const mixed = [
       verified(1, ['killed', 'killed']),
       ...Array.from({ length: 8 }, (_, index) => verified(index + 2, [], { baseline: 'failed' })),
       verified(10, [], { baseline: 'error' }),
     ]
     const mixedResult = scoreSuite(mixed, [clean])
-    assert.deepEqual(mixedResult.parts[0], { id: 'strict', points: 3, max: 25, facts: '1 of 10 tests strict, 9 failed' })
-    assert.equal(mixedResult.score, 78)
+    assert.deepEqual(mixedResult.parts.slice(0, 2), [
+      { id: 'strict', points: 3, max: 25, facts: '1 of 10 tests strict, 9 failed' },
+      { id: 'kill-rate', points: 4, max: 35, facts: '2 of 2 mutants killed, 9 tests failed' },
+    ])
+    assert.equal(mixedResult.score, 47)
+    assert.equal(mixedResult.fixes.length, 9)
     assert.equal(mixedResult.fixes.reduce((sum, fix) => sum + fix.points, 0), 100 - mixedResult.score)
-    assert.ok(mixedResult.fixes.some((fix) => fix.where === 'tests/tasks.retest.ts:2' && fix.what === 'The test failed its baseline run. Run it with retest run tests/tasks.retest.ts:2 to see why, and fix it.'))
-    assert.ok(mixedResult.fixes.some((fix) => fix.where === 'tests/tasks.retest.ts:10' && fix.what === 'The test ended in an error on its baseline run. Run it with retest run tests/tasks.retest.ts:10 to see why, and fix it.'))
+    assert.ok(mixedResult.fixes.some((fix) => fix.where === 'tests/tasks.retest.ts:2' && fix.what === 'The test failed its baseline run, so no mutant could run. Run it with retest run tests/tasks.retest.ts:2 to see why, and fix it.'))
+    assert.ok(mixedResult.fixes.some((fix) => fix.where === 'tests/tasks.retest.ts:10' && fix.what === 'The test ended in an error on its baseline run, so no mutant could run. Run it with retest run tests/tasks.retest.ts:10 to see why, and fix it.'))
 
     // 10/10 failing tests with no graded pages scores 0/100 (strict 0/42, kill-rate 0/58).
     const allFailed = Array.from({ length: 10 }, (_, index) => verified(index + 1, [], { baseline: 'failed' }))
     const zeroResult = scoreSuite(allFailed, [])
     assert.deepEqual(zeroResult.parts, [
       { id: 'strict', points: 0, max: 42, facts: '0 of 10 tests strict, 10 failed' },
-      { id: 'kill-rate', points: 0, max: 58, facts: 'nothing could be proven: no mutant acted' },
+      { id: 'kill-rate', points: 0, max: 58, facts: 'nothing could be proven: 10 tests failed' },
     ])
     assert.equal(zeroResult.score, 0)
+    assert.equal(zeroResult.fixes.length, 10)
     assert.equal(zeroResult.fixes.reduce((sum, fix) => sum + fix.points, 0), 100)
   })
 
@@ -254,27 +275,27 @@ describe('retest score grading of a suite', () => {
   test('with no page to grade, as on a phone, the honesty parts alone make the score, still 25 to 35, and the card says why', () => {
     const tests = [verified(3, ['not_applicable', 'killed']), verified(9, ['not_applicable', 'survived'], { raw: true }), verified(15, [], { baseline: 'failed' })]
     const result = scoreSuite(tests, [])
-    // Strict: 1 of 3 tests, 42 times 1/3 is 14. Kill-rate: 1 of 2 mutants, 58 times 0.5 is 29.
+    // Strict: 1 of 3 tests, 42 times 1/3 is 14. Kill-rate: 1 of 2 mutants times 2/3 non-failed tests = 1/3, 58 times 1/3 is 19.33 -> 19 (lost 39: survivor 20, failed 19).
     assert.deepEqual(result.parts, [
       { id: 'strict', points: 14, max: 42, facts: '1 of 3 tests strict, 1 failed' },
-      { id: 'kill-rate', points: 29, max: 58, facts: '1 of 2 mutants killed' },
+      { id: 'kill-rate', points: 19, max: 58, facts: '1 of 2 mutants killed, 1 test failed' },
     ])
-    assert.deepEqual([result.score, result.pages], [43, 0])
+    assert.deepEqual([result.score, result.pages], [33, 0])
     assert.equal(result.fixes.reduce((sum, fix) => sum + fix.points, 0), 100 - result.score)
     assert.equal(scoreSuite([verified(3, ['not_applicable', 'killed'])], []).score, 100)
     assert.equal(card(result, false), [
-      'retest score: 43 / 100 (test honesty alone)',
+      'retest score: 33 / 100 (test honesty alone)',
       '',
       'Test honesty',
       '  Strict tests    14/42  1 of 3 tests strict, 1 failed',
-      '  Mutants killed  29/58  1 of 2 mutants killed',
+      '  Mutants killed  19/58  1 of 2 mutants killed, 1 test failed',
       '',
       'App testability was not graded: Retest reads the controls of browser pages and Electron windows only, and no test that passed ended on one.',
       '',
       'Fix next:',
-      "  1. (+29 pts) tests/tasks.retest.ts:9: The test still passes when getByRole('button', { name: 'Add' }).click() sends nothing. Check what this step changes, not what was on screen before it.",
-      '  2. (+14 pts) tests/tasks.retest.ts:9: The test uses { raw: true }, so no rule checks its steps. Write them with the test API.',
-      '  3. (+14 pts) tests/tasks.retest.ts:15: The test failed its baseline run. Run it with retest run tests/tasks.retest.ts:15 to see why, and fix it.',
+      '  1. (+33 pts) tests/tasks.retest.ts:15: The test failed its baseline run, so no mutant could run. Run it with retest run tests/tasks.retest.ts:15 to see why, and fix it.',
+      "  2. (+20 pts) tests/tasks.retest.ts:9: The test still passes when getByRole('button', { name: 'Add' }).click() sends nothing. Check what this step changes, not what was on screen before it.",
+      '  3. (+14 pts) tests/tasks.retest.ts:9: The test uses { raw: true }, so no rule checks its steps. Write them with the test API.',
       '',
     ].join('\n'))
 
@@ -286,12 +307,16 @@ describe('retest score grading of a suite', () => {
       controls: [
         control('button', 'Delete', null, 'under heading "Tasks"'),
         control('button', 'Delete', null, 'under heading "Tasks"'),
+        control('searchbox', ''),
         { role: 'link', name: '', testId: null, tag: '<a class="flex flex-col items-start justify-center -mx-2 px-4 py-2 text-sm">' },
       ],
     })
     assert.match(repeated.fixes.find((f) => f.what.includes('Delete'))?.what ?? '', /both under heading "Tasks"\./)
-    assert.match(repeated.fixes.find((f) => f.what.includes('no name'))?.what ?? '', /…">\. Give it/)
-    assert.match(card({ ...cleanResultOnePt(), fixes: [{ points: 1, where: url, what: 'fix one' }] }, false, { url }), /\(\+1 pt\)/)
+    assert.match(repeated.fixes.find((f) => f.what.includes('search field'))?.what ?? '', /1 search field has no name/)
+    assert.match(repeated.fixes.find((f) => f.what.includes('link'))?.what ?? '', /…">\. Give it/)
+    const onePtCard = card({ ...cleanResultOnePt(), fixes: [{ points: 1, where: url, what: 'fix one' }] }, false, { url })
+    assert.match(onePtCard, /  1\. \(\+1 pt\) fix one\n/)
+    assert.ok(!onePtCard.includes(`${url}: fix one`))
   })
 })
 

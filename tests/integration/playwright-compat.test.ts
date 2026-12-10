@@ -14,12 +14,12 @@ async function save(page: Page, text: string): Promise<void> {
   await page.getByTestId('save-task').click()
 }
 
-test.describe('tasks', () => {
+test.describe('tasks', { tag: '@smoke' }, () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/')
   })
 
-  test('saves a task', async ({ page }) => {
+  test('saves a task', { tag: ['@save', '@fast'] }, async ({ page }) => {
     await save(page, title)
     await expect(page.getByTestId('saved-task')).toHaveText(title)
   })

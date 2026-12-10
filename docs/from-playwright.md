@@ -36,7 +36,7 @@ See [Playwright compatibility](compatibility/playwright.md) for the case-by-case
 
 ### What works under `--playwright`
 
-- Structure: `test`, `test.describe`, `test.beforeEach`, `test.afterEach`, `test.beforeAll`, `test.afterAll`, `test.extend`, `test.step`, `page`, and `request` (the default app's `page.request`, with the page's cookies).
+- Structure: `test` and `test.describe` (including `{ tag }` details), `test.beforeEach`, `test.afterEach`, `test.beforeAll`, `test.afterAll`, `test.extend`, `test.step`, `page`, and `request` (the default app's `page.request`, with the page's cookies).
 - Navigation and waits: `page.goto`, `reload`, `goBack`, `goForward`, `url`, `title`, `waitForURL`, `waitForLoadState`, `waitForTimeout`, `setDefaultTimeout`, `setDefaultNavigationTimeout`, `locator.waitFor`.
 - Locators: `getByRole`, `getByLabel`, `getByText`, `getByTestId`, `getByPlaceholder`, `getByAltText`, `getByTitle`, `locator` (CSS and XPath), `filter`, `and`, `or`, `first`, `last`, `nth`, open shadow roots, and table rows by cell text. Under `--playwright`, text/label/placeholder/role-name finders match any substring case-insensitively unless `exact: true`, matching Playwright's defaults, and take no `ignoreCase`.
 - Actions: `click`, `dblclick`, `hover`, `fill`, `clear`, `press`, `pressSequentially`, `check`, `uncheck`, `selectOption`, `focus`, `blur`, `scrollIntoViewIfNeeded`, pointer options (`button`, `modifiers`, `position`, `clickCount`, `delay`), and `page.keyboard.press/down/up/type/insertText`.

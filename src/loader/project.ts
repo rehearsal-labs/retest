@@ -254,8 +254,70 @@ function sourceText(source: ModuleSource | undefined): string {
 
 const blankPreservingLines = (text: string): string => text.replaceAll(/[^\n\r]/g, ' ')
 
-const stripComments = (code: string): string =>
-  code.replaceAll(/(["'`])(?:\\[\s\S]|(?!\1)[\s\S])*\1|\/\*[\s\S]*?\*\/|\/\/.*/g, (found) => (found.startsWith('/') ? ' ' : found))
+// Blanks comments, string literals and static template text (keeping ${...} expressions) so words such as "Page" inside
+// `'Go to Branding Page'` or `` `Go to ${name} Page` `` do not look like runtime references to imported Playwright types.
+function stripCommentsAndStrings(code: string): string {
+  let out = ''
+  const templateDepths: number[] = []
+  let i = 0
+  while (i < code.length) {
+    const ch = code[i]
+    const next = code[i + 1]
+    if (ch === '/' && next === '/') {
+      const end = code.indexOf('\n', i + 2)
+      out += ' '
+      i = end === -1 ? code.length : end
+    } else if (ch === '/' && next === '*') {
+      const end = code.indexOf('*/', i + 2)
+      out += ' '
+      i = end === -1 ? code.length : end + 2
+    } else if (ch === "'" || ch === '"') {
+      i += 1
+      while (i < code.length && code[i] !== '\n' && code[i] !== '\r') {
+        if (code[i] === '\\') i += 2
+        else if (code[i] === ch) { i += 1; break }
+        else i += 1
+      }
+      out += ' '
+    } else if (ch === '`') {
+      out += ' '
+      i = skipTemplateChunk(code, i + 1, templateDepths)
+    } else if (ch === '{' && templateDepths.length > 0) {
+      templateDepths[templateDepths.length - 1] = (templateDepths.at(-1) ?? 0) + 1
+      out += ch
+      i += 1
+    } else if (ch === '}' && templateDepths.length > 0) {
+      const depth = (templateDepths.at(-1) ?? 0) - 1
+      if (depth === 0) {
+        templateDepths.pop()
+        out += ' '
+        i = skipTemplateChunk(code, i + 1, templateDepths)
+      } else {
+        templateDepths[templateDepths.length - 1] = depth
+        out += ch
+        i += 1
+      }
+    } else {
+      out += ch
+      i += 1
+    }
+  }
+  return out
+}
+
+function skipTemplateChunk(code: string, start: number, templateDepths: number[]): number {
+  let i = start
+  while (i < code.length) {
+    if (code[i] === '\\') { i += 2; continue }
+    if (code[i] === '`') return i + 1
+    if (code[i] === '$' && code[i + 1] === '{') {
+      templateDepths.push(1)
+      return i + 2
+    }
+    i += 1
+  }
+  return code.length
+}
 
 /**
  * Drops unused non-runtime named imports from `@playwright/test` once TypeScript types are stripped, matching
@@ -271,7 +333,7 @@ export function elidePlaywrightTypeImports(source: string): string {
     const start = match.index
     body = `${body.slice(0, start)}${blankPreservingLines(match[0])}${body.slice(start + match[0].length)}`
   }
-  const runtimeCode = stripComments(body)
+  const runtimeCode = stripCommentsAndStrings(body)
   let result = source
   for (const match of matches.toReversed()) {
     const full = match[0]

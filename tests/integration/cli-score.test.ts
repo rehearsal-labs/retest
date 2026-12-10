@@ -107,14 +107,14 @@ describe('retest score <url>', () => {
     assert.equal(run.stdout, [
       `retest score: 71 / 100 for ${site}/names`,
       '',
-      '  Named controls  23/35  4 of 6 controls named',
+      '  Named controls  23/35  4 of 6 controls named (1 by test id)',
       '  Unique names    8/25   1 of 3 named controls unique',
       '  Layout          20/20  4 of 4 checks clean',
       '  Runtime errors  20/20  0 uncaught errors, 0 console errors, 0 answers with a 5xx status',
       '',
       'Fix next:',
-      `  1. (+17 pts) ${site}/names: 2 buttons are named "Delete", under heading "Milk" and under heading "Eggs". Give each a name of its own, such as an aria-label that names its item.`,
-      `  2. (+12 pts) ${site}/names: 2 buttons have no name: <button class="icon edit"> and <button class="icon trash">. Give each a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find them.`,
+      '  1. (+17 pts) 2 buttons are named "Delete", under heading "Milk" and under heading "Eggs". Give each a name of its own, such as an aria-label that names its item.',
+      '  2. (+12 pts) 2 buttons have no name: <button class="icon edit"> and <button class="icon trash">. Give each a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find them.',
       '',
       '71 is below --min-score 90.',
       '',
@@ -137,9 +137,9 @@ describe('retest score <url>', () => {
     const run = await score(t, [`${site}/errors`, '--agent', '--min-score', '70'])
     assert.equal(run.code, 0, run.stderr)
     assert.match(run.stdout, /^ {2}Runtime errors {2}0\/20 {3}1 uncaught error, 1 console error, 1 answer with a 5xx status$/m)
-    assert.match(run.stdout, /\(\+7 pts\) .*\/errors: The page had 1 uncaught error, first: Error: tasks is undefined\. Fix the code that throws it\./)
-    assert.match(run.stdout, /\(\+7 pts\) .*\/errors: The page had 1 console error, first: could not read the tasks\. Fix what logs it\./)
-    assert.match(run.stdout, new RegExp(`\\(\\+6 pts\\) .*/errors: The page had 1 answer with a 5xx status, first: POST ${site.replaceAll('.', '\\.')}/api/tasks answered 500\\. Fix the server's answer\\.`))
+    assert.match(run.stdout, /\(\+7 pts\) The page had 1 uncaught error, first: Error: tasks is undefined\. Fix the code that throws it\./)
+    assert.match(run.stdout, /\(\+7 pts\) The page had 1 console error, first: could not read the tasks\. Fix what logs it\./)
+    assert.match(run.stdout, new RegExp(`\\(\\+6 pts\\) The page had 1 answer with a 5xx status, first: POST ${site.replaceAll('.', '\\.')}/api/tasks answered 500\\. Fix the server's answer\\.`))
     assert.ok(run.stdout.endsWith('\nFix the first line, then run the same retest score command again.\n'), run.stdout)
   })
 

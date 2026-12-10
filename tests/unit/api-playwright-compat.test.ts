@@ -566,9 +566,14 @@ describe("Retest's Playwright compatibility layer", () => {
       assert.equal(thrownBy(() => Reflect.apply(playwrightTest.step, undefined, ['saves', () => {}, { box: true }])).failure.message, notYet('test.step(title, body, options)'))
     })
 
-    check('test details and titled hooks are refused, not dropped', () => {
-      assert.equal(thrownBy(() => Reflect.apply(playwrightTest, undefined, ['tagged', { tag: '@smoke' }, () => {}])).failure.message, notYet('test(title, details, body)'))
+    check('test and describe accept { tag } details, and unsupported details or titled hooks are refused by name', () => {
+      assert.equal(thrownBy(() => Reflect.apply(playwrightTest, undefined, ['annotated', { annotation: { type: 'issue' } }, () => {}])).failure.message, notYet('test(title, { annotation }, body)'))
+      assert.equal(thrownBy(() => Reflect.apply(playwrightTest.describe, undefined, ['annotated', { annotation: { type: 'issue' } }, () => {}])).failure.message, notYet('test.describe(title, { annotation }, body)'))
+      assert.equal(thrownBy(() => Reflect.apply(playwrightTest, undefined, ['bad', 'not-an-object', () => {}])).failure.message, notYet('test(title, details, body)'))
       assert.equal(thrownBy(() => Reflect.apply(playwrightTest.beforeEach, undefined, ['signs in', () => {}])).failure.message, notYet('test.beforeEach(title, body)'))
+      // Passing { tag } reaches Retest's test registration instead of throwing unsupported.
+      assert.equal(thrownBy(() => playwrightTest('tagged', { tag: '@smoke' }, () => {})).failure.class, 'usage')
+      assert.equal(thrownBy(() => playwrightTest.describe('tagged suite', { tag: ['@smoke', '@fast'] }, () => {})).failure.class, 'usage')
     })
 
     check("the page fixture finds by Playwright's rules: any part of a text in any case unless exact is true, and every locator from it, chained or picked, says so", async () => {

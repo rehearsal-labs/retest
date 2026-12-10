@@ -32,12 +32,13 @@ export type PageAudit = {
 }
 
 /** The roles a score counts as controls. */
-export const controlRoles: readonly [AriaRole, ...AriaRole[]] = ['button', 'link', 'textbox', 'combobox', 'checkbox', 'radio', 'switch', 'tab', 'menuitem']
+export const controlRoles: readonly [AriaRole, ...AriaRole[]] = ['button', 'link', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'switch', 'tab', 'menuitem']
 
 // A problem a part found: where, what to change, and the share of the part's points it costs, from 0 to 1.
-type Problem = { readonly share: number; readonly where: string; readonly what: string }
+type Problem = { readonly share: number; readonly where: string; readonly what: string; readonly mergeKey?: string }
 type Measured = { readonly id: ScorePart['id']; readonly max: number; readonly problems: readonly Problem[]; readonly facts: string }
-type Graded = { readonly part: ScorePart; readonly fixes: readonly ScoreFix[] }
+type GradedFix = ScoreFix & { readonly mergeKey?: string }
+type Graded = { readonly part: ScorePart; readonly fixes: readonly GradedFix[] }
 
 /** One page's score, its five fix lines with the most points, and exit code 1 when it is below `minScore`. */
 export function scorePage(audit: PageAudit, minScore?: number): ScoreResult {
@@ -57,8 +58,25 @@ export function scoreSuite(tests: readonly VerifyTest[], pages: readonly PageAud
 function scored(mode: ScoreResult['mode'], measured: readonly Measured[], pages: number, minScore: number | undefined): ScoreResult {
   const graded = measured.map(grade)
   const score = sum(graded.map(({ part }) => part.points))
-  const fixes = graded.flatMap((each) => each.fixes).toSorted((one, other) => other.points - one.points)
+  const fixes = mergeFixes(graded.flatMap((each) => each.fixes)).toSorted((one, other) => other.points - one.points)
   return { mode, score, parts: graded.map(({ part }) => part), pages, fixes: mode === 'url' ? fixes.slice(0, 5) : fixes, exitCode: minScore !== undefined && score < minScore ? 1 : 0 }
+}
+
+// A test that failed its baseline loses points in both strict and kill-rate; combine them into one fix line.
+function mergeFixes(fixes: readonly GradedFix[]): ScoreFix[] {
+  const merged: ScoreFix[] = []
+  const byKey = new Map<string, ScoreFix>()
+  for (const { points, where, what, mergeKey } of fixes) {
+    const existing = mergeKey === undefined ? undefined : byKey.get(mergeKey)
+    if (existing !== undefined) {
+      existing.points += points
+      continue
+    }
+    const item: ScoreFix = { points, where, what }
+    merged.push(item)
+    if (mergeKey !== undefined) byKey.set(mergeKey, item)
+  }
+  return merged
 }
 
 function appParts(pages: readonly PageAudit[], scale: number): Measured[] {
@@ -67,9 +85,11 @@ function appParts(pages: readonly PageAudit[], scale: number): Measured[] {
 
 function naming(pages: readonly PageAudit[], max: number): Measured {
   const unnamed = pages.map(({ controls }) => controls.filter((control) => control.name.trim() === '' && control.testId === null))
+  const byTestId = sum(pages.map(({ controls }) => controls.filter((control) => control.name.trim() === '' && control.testId !== null).length))
   const problems = pages.flatMap(({ url, controls }, page) => [...Map.groupBy(unnamed[page] ?? [], (control) => control.role)].map(([role, each]) => ({ share: each.length / controls.length / pages.length, where: url, what: `${counted(each.length, role)} ${each.length === 1 ? 'has' : 'have'} no name: ${listWords(each.slice(0, 3).map(({ tag }) => shortTag(tag)), 'and')}. Give ${each.length === 1 ? 'it' : 'each'} a name people can read or hear: its text, a label or an aria-label. A data-testid only helps a test find ${each.length === 1 ? 'it' : 'them'}.` })))
   const total = sum(pages.map(({ controls }) => controls.length))
-  return { id: 'naming', max, problems, facts: total === 0 ? '0 controls' : `${total - sum(unnamed.map((each) => each.length))} of ${counted(total, 'control')} named` }
+  const note = byTestId === 0 ? '' : ` (${byTestId} by test id)`
+  return { id: 'naming', max, problems, facts: total === 0 ? '0 controls' : `${total - sum(unnamed.map((each) => each.length))} of ${counted(total, 'control')} named${note}` }
 }
 
 function unique(pages: readonly PageAudit[], max: number): Measured {
@@ -96,36 +116,55 @@ function runtime(pages: readonly PageAudit[], max: number): Measured {
   return { id: 'runtime', max, problems, facts: checks.map(([kind, noun]) => counted(sum(pages.map((page) => page[kind].length)), noun)).join(', ') }
 }
 
+const isFailed = (test: VerifyTest): boolean => test.baseline === 'failed' || test.baseline === 'error'
+const failedKey = (test: VerifyTest): string => `failed:${test.testId}\0${test.variant ?? ''}`
+
+function failedLine(test: VerifyTest, where: string, flag: string): string {
+  return test.baseline === 'error'
+    ? `The test ended in an error on its baseline run, so no mutant could run. Run it with retest run${flag} ${where} to see why, and fix it.`
+    : `The test failed its baseline run, so no mutant could run. Run it with retest run${flag} ${where} to see why, and fix it.`
+}
+
 // Tests that passed cleanly, with no rule's warning, no stale_check and no raw access, over the tests verify reported.
 function strict(tests: readonly VerifyTest[], max: number, playwright: boolean): Measured {
   const flag = playwright ? ' --playwright' : ''
-  const isFailed = (test: VerifyTest): boolean => test.baseline === 'failed' || test.baseline === 'error'
   const loose = tests.filter((test) => isFailed(test) || test.warning !== undefined || test.raw === true)
   const failed = tests.filter(isFailed).length
-  const problems = loose.map((test) => {
+  const problems: Problem[] = loose.map((test) => {
     const where = formatLine(test.location)
     const what = [
-      ...(test.baseline === 'failed' ? [`The test failed its baseline run. Run it with retest run${flag} ${where} to see why, and fix it.`] : []),
-      ...(test.baseline === 'error' ? [`The test ended in an error on its baseline run. Run it with retest run${flag} ${where} to see why, and fix it.`] : []),
+      ...(isFailed(test) ? [failedLine(test, where, flag)] : []),
       ...(test.warning === undefined ? [] : [`The test passed with the warning ${test.warning}. Run it with retest run${flag} to read why, and fix it.`]),
       ...(test.raw === true ? ['The test uses { raw: true }, so no rule checks its steps. Write them with the test API.'] : []),
     ].join(' ')
-    return { share: 1 / tests.length, where, what }
+    return { share: 1 / tests.length, where, what, ...(isFailed(test) ? { mergeKey: failedKey(test) } : {}) }
   })
   return { id: 'strict', max, problems, facts: tests.length === 0 ? '0 tests' : `${tests.length - loose.length} of ${counted(tests.length, 'test')} strict${failed === 0 ? '' : `, ${failed} failed`}` }
 }
 
-// Killed mutants over the mutants that acted, killed or survived. One that was not applicable or ended in an error, or
-// any outcome the score does not know, proves nothing: it is no part of the rate, and an error is a fix line of no points.
+// Killed mutants over the mutants that acted, scaled by the share of tests that did not fail their baseline run so
+// failing suites cannot keep a high kill rate. One that was not applicable or ended in an error, or any outcome the
+// score does not know, proves nothing: it is no part of the rate, and an error is a fix line of no points.
 function killRate(tests: readonly VerifyTest[], max: number, playwright: boolean): Measured {
   const flag = playwright ? ' --playwright' : ''
+  const failedTests = tests.filter(isFailed)
+  const passShare = tests.length === 0 ? 1 : (tests.length - failedTests.length) / tests.length
+  const failedProblems: Problem[] = failedTests.map((test) => {
+    const where = formatLine(test.location)
+    return { share: 1 / tests.length, where, what: failedLine(test, where, flag), mergeKey: failedKey(test) }
+  })
   const mutants = tests.flatMap((test) => test.mutants.map((mutant) => ({ where: formatLine(test.location), mutant })))
   const acted = mutants.filter(({ mutant }) => mutant.outcome === 'killed' || mutant.outcome === 'survived')
-  const survivors = acted.filter(({ mutant }) => mutant.outcome === 'survived').map(({ where, mutant }) => ({ share: 1 / acted.length, where, what: survivedLine(mutant) }))
+  const survivors = acted.filter(({ mutant }) => mutant.outcome === 'survived').map(({ where, mutant }) => ({ share: passShare / acted.length, where, what: survivedLine(mutant) }))
   const notes = mutants.filter(({ mutant }) => !['killed', 'survived', 'not_applicable'].includes(mutant.outcome)).map(({ where, mutant }) => ({ share: 0, where, what: `The ${mutant.name} mutant ended in an error, so it proved nothing. Run retest verify${flag} ${where} to read why.` }))
   const ended = notes.length === 0 ? '' : `, ${notes.length} ended in an error`
-  if (acted.length === 0) return { id: 'kill-rate', max, problems: [{ share: 1, where: 'the suite', what: 'No mutant could act, since no test sends a write request or checks the page after an input step. Add a test that saves something and checks it.' }, ...notes], facts: `nothing could be proven: no mutant acted${ended}` }
-  return { id: 'kill-rate', max, problems: [...survivors, ...notes], facts: `${acted.length - survivors.length} of ${counted(acted.length, 'mutant')} killed${ended}` }
+  const failedFact = failedTests.length === 0 ? '' : `, ${counted(failedTests.length, 'test')} failed`
+  if (acted.length === 0) {
+    const noActed: Problem[] = passShare === 0 ? [] : [{ share: passShare, where: 'the suite', what: 'No mutant could act, since no test sends a write request or checks the page after an input step. Add a test that saves something and checks it.' }]
+    const reason = failedTests.length > 0 && failedTests.length === tests.length ? `${counted(failedTests.length, 'test')} failed` : `no mutant acted${failedFact}`
+    return { id: 'kill-rate', max, problems: [...failedProblems, ...noActed, ...notes], facts: `nothing could be proven: ${reason}${ended}` }
+  }
+  return { id: 'kill-rate', max, problems: [...survivors, ...failedProblems, ...notes], facts: `${acted.length - survivors.length} of ${counted(acted.length, 'mutant')} killed${failedFact}${ended}` }
 }
 
 function survivedLine({ name, subject, message = 'check what the server kept, such as the record after a reload' }: VerifyMutant): string {
@@ -142,9 +181,9 @@ function grade({ id, max, problems, facts }: Measured): Graded {
   const exact = problems.map(({ share }) => (lost === 0 ? 0 : ((max - points) * share) / lost))
   const left = max - points - sum(exact.map((each) => Math.floor(each)))
   const extra = new Set(exact.map((each, index) => ({ index, rest: each - Math.floor(each) })).toSorted((one, other) => other.rest - one.rest).slice(0, left).map(({ index }) => index))
-  const fixes = problems.flatMap(({ share, where, what }, index) => {
+  const fixes = problems.flatMap(({ share, where, what, mergeKey }, index) => {
     const won = Math.floor(exact[index] ?? 0) + (extra.has(index) ? 1 : 0)
-    return won > 0 || share === 0 ? [{ points: won, where, what }] : []
+    return won > 0 || share === 0 ? [{ points: won, where, what, ...(mergeKey === undefined ? {} : { mergeKey }) }] : []
   })
   return { part: { id, points, max, facts }, fixes }
 }
@@ -152,7 +191,7 @@ function grade({ id, max, problems, facts }: Measured): Graded {
 const sum = (values: readonly number[]): number => values.reduce((total, each) => total + each, 0)
 
 // How each role is counted in words; any other noun takes an s.
-const nouns: Readonly<Record<string, readonly [string, string]>> = { textbox: ['text field', 'text fields'], combobox: ['combo box', 'combo boxes'], checkbox: ['checkbox', 'checkboxes'], radio: ['radio button', 'radio buttons'], switch: ['switch', 'switches'], menuitem: ['menu item', 'menu items'], 'answer with a 5xx status': ['answer with a 5xx status', 'answers with a 5xx status'] }
+const nouns: Readonly<Record<string, readonly [string, string]>> = { textbox: ['text field', 'text fields'], searchbox: ['search field', 'search fields'], combobox: ['combo box', 'combo boxes'], checkbox: ['checkbox', 'checkboxes'], radio: ['radio button', 'radio buttons'], switch: ['switch', 'switches'], menuitem: ['menu item', 'menu items'], 'answer with a 5xx status': ['answer with a 5xx status', 'answers with a 5xx status'] }
 
 function counted(amount: number, noun: string): string {
   const [one, many] = nouns[noun] ?? [noun, `${noun}s`]

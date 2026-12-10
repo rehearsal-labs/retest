@@ -82,4 +82,5 @@ Open the mutant's run with `retest inspect`, make the test do the same each time
 - A same-site write sent between the save and the test's last page check, such as a telemetry call before the final assertion, becomes the one `network-fail` breaks; writes after the last page check are ignored.
 - On an API with one address for reads and writes, such as `POST /graphql`, `network-fail` fails only the matching occurrence from the first run, so earlier reads go through; if the page sends requests to that address in a different order on the mutant run, it may fail a different request or miss the target.
 - Write requests from a popup, and requests a service worker answers, are not seen.
+- A negative-path test that performs an empty or invalid action and asserts nothing changed (such as pressing Enter on an empty field and checking no item was added) naturally survives `skip-action`, because skipping the action also changes nothing.
 - A phone or a Mac app gives `network-fail` nothing to break, so a test there is proved by `skip-action` alone.

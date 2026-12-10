@@ -490,6 +490,15 @@ describe('loader tsconfig', () => {
 
       const runtimeUsed = "import { test, chromium } from '@playwright/test'\nchromium.launch()\n"
       assert.equal(elidePlaywrightTypeImports(runtimeUsed), runtimeUsed, 'keeps referenced non-runtime imports so Node reports them honestly')
+
+      const mentionedInStrings = "import { test, expect, Page, Locator } from '@playwright/test'\ntest('Go to Branding Page', async ({ page }) => {\n  const note = `Using ${'a'} Locator on Page`\n  await expect(page).toBeVisible()\n})\n"
+      const elidedStrings = elidePlaywrightTypeImports(mentionedInStrings)
+      assert.equal(elidedStrings.split('\n').length, mentionedInStrings.split('\n').length)
+      assert.match(elidedStrings, /import \{ test, expect \} from '@playwright\/test'/)
+      assert.doesNotMatch(elidedStrings, /\bPage\b.*from '@playwright\/test'/)
+
+      const templateExpr = "import { test, chromium } from '@playwright/test'\nconst label = `Engine: ${chromium.name()}`\n"
+      assert.equal(elidePlaywrightTypeImports(templateExpr), templateExpr, 'keeps runtime imports referenced inside template interpolations')
     })
   })
 })
