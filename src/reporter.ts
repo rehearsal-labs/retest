@@ -1,0 +1,95 @@
+// Retest's reporter. Playwright loads this file by its path, so it imports nothing else at runtime.
+import type { Place, Status } from './types.ts';
+
+// The fields of Playwright's reporter objects this file reads. Playwright's own types need the DOM's.
+interface TestCase {
+  id: string;
+  location: Place;
+  titlePath(): string[];
+  parent: { project(): { name: string } | undefined };
+}
+interface TestResult {
+  workerIndex: number;
+  startTime: Date;
+  status: Status;
+}
+interface TestStep {
+  category: string;
+  title: string;
+  location?: Place;
+  startTime: Date;
+  duration: number;
+  error?: unknown;
+  parent?: TestStep;
+}
+
+/** What the reporter tells the relay, one JSON message each. Files are absolute. */
+export type ReporterMessage =
+  | { kind: 'test'; id: string; project: string; file: string; line: number; title: string[]; worker: number; started: number }
+  /** An `expect` step. `outer` holds the ids of the `expect` steps around it, innermost first. */
+  | { kind: 'step'; test: string; id: number; outer: number[]; title: string; place?: Place; started: number; ended: number; passed: boolean }
+  | { kind: 'end'; test: string; status: Status; ended: number };
+
+/** Tells Retest's relay which test runs on which worker, and how each check ended. Prints nothing. */
+export default class RetestReporter {
+  #socket: WebSocket | undefined;
+  #waiting: string[] = [];
+  #ids = new WeakMap<TestStep, number>();
+  #nextId = 1;
+
+  constructor() {
+    const url = process.env['RETEST_RELAY'];
+    if (!url) return;
+    const socket = new WebSocket(url);
+    socket.addEventListener('open', () => {
+      for (const text of this.#waiting) socket.send(text);
+      this.#waiting = [];
+    });
+    this.#socket = socket;
+  }
+
+  printsToStdio(): boolean {
+    return false;
+  }
+
+  onTestBegin(test: TestCase, result: TestResult): void {
+    const { file, line } = test.location;
+    const project = test.parent.project()?.name ?? '';
+    this.#send({ kind: 'test', id: test.id, project, file, line, title: test.titlePath().slice(3), worker: result.workerIndex, started: result.startTime.getTime() });
+  }
+
+  onStepEnd(test: TestCase, _result: TestResult, step: TestStep): void {
+    if (step.category !== 'expect') return;
+    const outer: number[] = [];
+    for (let parent = step.parent; parent; parent = parent.parent) if (parent.category === 'expect') outer.push(this.#id(parent));
+    const started = step.startTime.getTime();
+    const place = step.location && { file: step.location.file, line: step.location.line, column: step.location.column };
+    this.#send({ kind: 'step', test: test.id, id: this.#id(step), outer, title: step.title, ...(place && { place }), started, ended: started + step.duration, passed: step.error === undefined });
+  }
+
+  onTestEnd(test: TestCase, result: TestResult): void {
+    // A test's duration leaves out the time of its worker's fixtures, so it does not give the end on the clock.
+    this.#send({ kind: 'end', test: test.id, status: result.status, ended: Date.now() });
+  }
+
+  async onEnd(): Promise<void> {
+    const socket = this.#socket;
+    if (!socket || socket.readyState === WebSocket.CLOSED) return;
+    const closed = new Promise((resolve) => socket.addEventListener('close', resolve));
+    if (socket.readyState === WebSocket.CONNECTING) await Promise.race([closed, new Promise((resolve) => socket.addEventListener('open', resolve))]);
+    socket.close();
+    await closed;
+  }
+
+  #send(message: ReporterMessage): void {
+    const text = JSON.stringify(message);
+    if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(text);
+    else if (this.#socket?.readyState === WebSocket.CONNECTING) this.#waiting.push(text);
+  }
+
+  #id(step: TestStep): number {
+    const id = this.#ids.get(step) ?? this.#nextId++;
+    this.#ids.set(step, id);
+    return id;
+  }
+}
