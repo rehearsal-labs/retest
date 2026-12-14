@@ -1,6 +1,120 @@
-import type { Result, VerifyOptions } from './types.ts';
+import { outcomeOf, planBreaks } from './breaks.ts';
+import { judge } from './rules.ts';
+import { runTests } from './run.ts';
+import type { Break, BreakResult, Finding, Result, RunKind, TestRecord, TestResult, Verdict, VerifyOptions } from './types.ts';
 
-/** Runs the project's tests, judges every pass, breaks the app from outside and runs again. */
-export async function verify(_options: VerifyOptions = {}): Promise<Result> {
-  throw new Error('verify is not built yet.');
+/** The parts `verify` puts together. The real ones by default; tests pass fakes. */
+export interface Parts {
+  runTests: typeof runTests;
+  judge: typeof judge;
+  planBreaks: typeof planBreaks;
+  outcomeOf: typeof outcomeOf;
+  /** One line for the person watching, written before each run after the first. */
+  note: (line: string) => void;
+}
+
+const realParts: Parts = {
+  runTests,
+  judge,
+  planBreaks,
+  outcomeOf,
+  note: (line) => process.stderr.write(`${line}\n`),
+};
+
+/** A test that passed with no finding and has breaks to try. */
+interface Pending {
+  record: TestRecord;
+  plans: Break[];
+}
+
+/** Runs the project's tests, judges every pass, breaks the app from outside and runs again. Never throws. */
+export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> = {}): Promise<Result> {
+  const use: Parts = { ...realParts, ...parts };
+  const cwd = options.cwd ?? process.cwd();
+  const args = options.args ?? [];
+  let playwright = '';
+  try {
+    const first = await use.runTests({ cwd, args, kind: 'first' });
+    playwright = first.playwright;
+    const looks = first.tests.filter((record) => record.status !== 'skipped').map((record) => firstLook(record, use));
+    if (looks.length === 0) return { playwright, tests: [], exitCode: 2, error: 'No test ran.' };
+
+    const pending = looks.filter((look) => 'plans' in look);
+    const runs = new Map<RunKind, Map<string, TestRecord>>();
+    const brokenRecord = (id: string, plan: Break): TestRecord | undefined => runs.get(plan.kind)?.get(id);
+    for (const kind of ['failed-save', 'skipped-action'] as const) {
+      const breaks = new Map<string, Break>();
+      for (const { record, plans } of pending) {
+        const plan = plans.find((candidate) => candidate.kind === kind);
+        if (plan) breaks.set(record.test.id, plan);
+      }
+      if (breaks.size === 0) continue;
+      const what = kind === 'failed-save' ? 'a failed save' : 'a skipped action';
+      use.note(`Running the tests again with ${what} in ${breaks.size} ${breaks.size === 1 ? 'test' : 'tests'}.`);
+      runs.set(kind, byId((await use.runTests({ cwd, args, kind, breaks })).tests));
+    }
+
+    const notPassed = pending.some(({ record, plans }) =>
+      plans.some((plan) => {
+        const broken = brokenRecord(record.test.id, plan);
+        return broken !== undefined && broken.status !== 'passed';
+      }),
+    );
+    if (notPassed) {
+      use.note('Running the tests again with no break, to compare.');
+      runs.set('control', byId((await use.runTests({ cwd, args, kind: 'control' })).tests));
+    }
+
+    const tests = looks.map((look) => {
+      if (!('plans' in look)) return look;
+      const { record, plans } = look;
+      const control = runs.get('control')?.get(record.test.id);
+      return afterBreaks(record, plans.map((plan) => use.outcomeOf(plan, brokenRecord(record.test.id, plan), control)));
+    });
+    return { playwright, tests, exitCode: exitCodeOf(tests) };
+  } catch (error) {
+    return { playwright, tests: [], exitCode: 2, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Verdicts 1 to 4, from the first run alone, or the breaks still to try. */
+function firstLook(record: TestRecord, use: Parts): TestResult | Pending {
+  if (record.appUnreachable !== undefined) {
+    const words = `The app at ${record.appUnreachable} stopped answering during the test.`;
+    return testResult(record, 'incomplete', [{ reason: 'app-stopped', words }]);
+  }
+  if (record.status !== 'passed') return testResult(record, 'failed');
+  const findings = use.judge(record);
+  if (findings.length > 0) return testResult(record, 'proves-nothing', findings);
+  const plans = use.planBreaks(record);
+  if (plans.length === 0) return testResult(record, 'passed');
+  return { record, plans };
+}
+
+/** Verdicts 5 to 7. */
+function afterBreaks(record: TestRecord, breaks: BreakResult[]): TestResult {
+  const survived = breaks.filter(({ outcome }) => outcome === 'survived');
+  if (survived.length > 0) return testResult(record, 'proves-nothing', survived.map(survivedFinding), breaks);
+  if (breaks.some(({ outcome }) => outcome === 'caught')) return testResult(record, 'real-pass', [], breaks);
+  return testResult(record, 'incomplete', [], breaks);
+}
+
+function survivedFinding({ break: plan, words }: BreakResult): Finding {
+  const finding: Finding = { reason: `survived-${plan.kind}`, words };
+  if (plan.kind === 'skipped-action' && plan.place) finding.place = plan.place;
+  return finding;
+}
+
+function testResult(record: TestRecord, verdict: Verdict, findings: Finding[] = [], breaks: BreakResult[] = []): TestResult {
+  return { test: record.test, status: record.status, verdict, findings, breaks };
+}
+
+function byId(records: TestRecord[]): Map<string, TestRecord> {
+  return new Map(records.map((record) => [record.test.id, record]));
+}
+
+function exitCodeOf(tests: TestResult[]): 0 | 1 | 2 {
+  if (tests.some(({ verdict }) => verdict === 'failed' || verdict === 'proves-nothing')) return 1;
+  if (tests.some(({ verdict }) => verdict === 'incomplete')) return 2;
+  return 0;
 }
