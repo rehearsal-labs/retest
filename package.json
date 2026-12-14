@@ -2,7 +2,20 @@
   "name": "retest",
   "version": "0.0.0",
   "description": "The open-source deterministic verification engine for coding agents. End-to-end tests across web, mobile, and desktop that refuse to pass when your app is broken.",
-  "keywords": ["testing", "e2e", "playwright", "coding-agents", "claude-code", "cursor", "codex", "mcp", "mutation-testing", "verification", "mobile-testing", "electron"],
+  "keywords": [
+    "testing",
+    "e2e",
+    "playwright",
+    "coding-agents",
+    "claude-code",
+    "cursor",
+    "codex",
+    "mcp",
+    "mutation-testing",
+    "verification",
+    "mobile-testing",
+    "electron"
+  ],
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -14,7 +27,7 @@
     "url": "https://github.com/rehearsal-labs/retest/issues"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "bin": {
     "retest": "dist/cli.js"
