@@ -79,7 +79,7 @@ export function exitOf(child: ChildProcess): Promise<void> {
 }
 
 /** Asks the process to end, then makes it end. Resolves when it is gone. */
-export async function stop(child: ChildProcess, exited: Promise<void>, ask: () => void): Promise<void> {
+async function stop(child: ChildProcess, exited: Promise<void>, ask: () => void): Promise<void> {
   const gone = (ms: number) => Promise.race([exited.then(() => true), new Promise<false>((resolve) => setTimeout(resolve, ms, false).unref())]);
   if (child.pid === undefined || (await gone(0))) return;
   ask();

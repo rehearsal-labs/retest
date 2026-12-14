@@ -4,7 +4,7 @@ import type { Action, AppRequest, Break, PageCheck, Place, Read, Status, TestRec
 
 /** A test as the reporter announced it, with its end once the reporter told it. Places and files are absolute. */
 export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { status?: Status; ended?: number };
-export type StepEntry = Omit<Extract<ReporterMessage, { kind: 'step' }>, 'kind'>;
+type StepEntry = Omit<Extract<ReporterMessage, { kind: 'step' }>, 'kind'>;
 
 /** Something the relay saw on the wire of one Playwright worker. */
 interface Seen {
@@ -13,7 +13,7 @@ interface Seen {
 }
 export type SeenAction = Action & Seen;
 export type SeenCheck = PageCheck & Seen;
-export type SeenRead = Read & Seen;
+type SeenRead = Read & Seen;
 export type SeenRequest = AppRequest & Seen;
 
 /** Everything one run showed, before it is split into tests. */
