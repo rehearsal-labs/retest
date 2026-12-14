@@ -6,16 +6,12 @@ export function judge(record: TestRecord): Finding[] {
   const passed = record.pageChecks.filter((check) => check.passed);
   const valueCheckPassed = record.valueChecks.some((check) => check.passed);
 
-  if (record.appUnreachable !== undefined) {
-    findings.push(finding('app-stopped', undefined, `The app at ${record.appUnreachable} stopped answering during the test.`));
-  }
-
   const failed = [...record.pageChecks, ...record.valueChecks].filter((check) => !check.passed).toSorted((first, second) => first.at - second.at)[0];
   if (failed) {
     findings.push(finding('failed-check-ignored', failed.place, `${theCheck(failed.place)} failed and the test still passed.`));
   }
 
-  if (passed.length === 0 && !valueCheckPassed) {
+  if (record.pageChecks.length === 0 && record.valueChecks.length === 0) {
     const count = record.reads.length;
     const reads = count === 0 ? '' : ` It read the page ${count === 1 ? 'once' : `${count} times`} and decided nothing with a check.`;
     findings.push(finding('no-check', undefined, `This test checks nothing.${reads}`));
@@ -34,10 +30,15 @@ export function judge(record: TestRecord): Finding[] {
 
   const faked = record.requests.find((request) => request.own && request.save && request.answeredBy === 'test');
   if (faked) {
-    findings.push(finding('faked-answer', undefined, `The test answered ${faked.method} ${faked.url} itself, so the app never handled the save.`));
+    findings.push(finding('faked-answer', undefined, `The test answered ${faked.method} ${pathOf(faked.url)} itself, so the app never handled the save.`));
   }
 
   return findings;
+}
+
+// A person reads the path. The record keeps the origin.
+function pathOf(url: string): string {
+  return URL.parse(url)?.pathname ?? url;
 }
 
 function finding(reason: Reason, place: Place | undefined, words: string): Finding {

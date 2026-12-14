@@ -14,20 +14,14 @@ interface Row {
 }
 
 const cart = 'http://127.0.0.1:4411/api/cart';
-const early = { save: `POST ${cart}`, holdsAfter: false };
+const early = { save: 'POST /api/cart', holdsAfter: false };
 const absent = { expression: 'to.be.hidden', absence: true, matchedNothing: true } as const;
 
 const rows: Row[] = [
   {
-    name: 'the app stopped answering',
-    record: { appUnreachable: '127.0.0.1:4411' },
-    reasons: ['app-stopped', 'no-check'],
-    finding: { reason: 'app-stopped', words: 'The app at 127.0.0.1:4411 stopped answering during the test.' },
-  },
-  {
     name: 'a check failed',
     record: { pageChecks: [pageCheck(18, { passed: false })] },
-    reasons: ['failed-check-ignored', 'no-check'],
+    reasons: ['failed-check-ignored'],
     finding: { reason: 'failed-check-ignored', place: place(18), words: 'The check at line 18 failed and the test still passed.' },
   },
   {
@@ -40,7 +34,7 @@ const rows: Row[] = [
     name: 'the last check passed too early',
     record: { pageChecks: [pageCheck(9, { early })] },
     reasons: ['checked-too-early'],
-    finding: { reason: 'checked-too-early', place: place(9), words: `The check at line 9 passed before the app answered POST ${cart}. After the answer the check no longer holds.` },
+    finding: { reason: 'checked-too-early', place: place(9), words: 'The check at line 9 passed before the app answered POST /api/cart. After the answer the check no longer holds.' },
   },
   {
     name: 'every check matched nothing',
@@ -52,7 +46,7 @@ const rows: Row[] = [
     name: 'the test answered its own save',
     record: { requests: [request({ answeredBy: 'test' })] },
     reasons: ['no-check', 'faked-answer'],
-    finding: { reason: 'faked-answer', words: `The test answered POST ${cart} itself, so the app never handled the save.` },
+    finding: { reason: 'faked-answer', words: 'The test answered POST /api/cart itself, so the app never handled the save.' },
   },
   {
     name: 'one real passed check',
