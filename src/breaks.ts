@@ -44,7 +44,9 @@ export function outcomeOf(plan: Break, broken: TestRecord | undefined, control: 
 
 function phrases(plan: Break): { name: string; change: string } {
   if (plan.kind === 'failed-save') {
-    return { name: `The save ${plan.method} ${plan.url}`, change: `${plan.method} ${plan.url} answered 500` };
+    // A person reads the path. The break keeps the origin.
+    const save = `${plan.method} ${URL.parse(plan.url)?.pathname ?? plan.url}`;
+    return { name: `The save ${save}`, change: `${save} answered 500` };
   }
   const action = `${plan.action} ${plan.place ? `at line ${plan.place.line}` : `on ${plan.selector}`}`;
   return { name: `The ${action}`, change: `the ${action} was skipped` };

@@ -141,7 +141,7 @@ test('the report has one line per test, what was found under it, and a summary',
       'Incomplete      tests/shop.spec.ts:63  cart › keeps the item after a reload (chromium)',
       '                The save POST /api/cart never came up in this run.',
       '',
-      '7 tests: 1 real pass, 1 passed, 2 proves nothing, 2 incomplete, 1 failed.',
+      '7 tests: 1 real pass, 1 passed, 2 prove nothing, 2 incomplete, 1 failed.',
       '',
     ].join('\n'),
   );

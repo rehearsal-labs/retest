@@ -102,7 +102,7 @@ const outcomes: OutcomeRow[] = [
     plan: failedSave,
     broken: record({ status: 'passed', applied: { break: failedSave } }),
     control: undefined,
-    result: { outcome: 'not-applied', words: `The save POST ${cart} never came up in this run.` },
+    result: { outcome: 'not-applied', words: 'The save POST /api/cart never came up in this run.' },
   },
   {
     name: 'a run where the app stopped answering is unsure',
@@ -123,7 +123,7 @@ const outcomes: OutcomeRow[] = [
     plan: failedSave,
     broken: run(failedSave, { status: 'failed' }),
     control: record({ status: 'passed' }),
-    result: { outcome: 'caught', words: `The test failed when POST ${cart} answered 500.` },
+    result: { outcome: 'caught', words: 'The test failed when POST /api/cart answered 500.' },
   },
   {
     name: 'a test that also failed without the break is unsure',

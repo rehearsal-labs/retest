@@ -17,6 +17,15 @@ const colors: Record<Verdict, 'green' | 'red' | 'yellow'> = {
   failed: 'red',
 };
 
+/** The words of a verdict in the summary line, after a count of more than one. */
+const plurals: Record<Verdict, string> = {
+  'real-pass': 'real passes',
+  passed: 'passed',
+  'proves-nothing': 'prove nothing',
+  incomplete: 'incomplete',
+  failed: 'failed',
+};
+
 const width = Math.max(...Object.values(labels).map((label) => label.length)) + 2;
 
 /** The result as text for a terminal: one line per test, what was found under it, and a summary line. */
@@ -30,9 +39,10 @@ export function render(result: Result, options: { color: boolean }): string {
     if (verdict === 'real-pass' || verdict === 'passed') continue;
     for (const words of new Set([...findings, ...breaks].map((found) => found.words))) lines.push(' '.repeat(width) + words);
   }
-  const counts = Object.entries(labels).flatMap(([verdict, label]) => {
+  const counts = (Object.keys(labels) as Verdict[]).flatMap((verdict) => {
     const count = result.tests.filter((test) => test.verdict === verdict).length;
-    return count > 0 ? [`${count} ${label.toLowerCase()}`] : [];
+    if (count === 0) return [];
+    return [`${count} ${count === 1 ? labels[verdict].toLowerCase() : plurals[verdict]}`];
   });
   const total = `${result.tests.length} ${result.tests.length === 1 ? 'test' : 'tests'}`;
   lines.push('', counts.length > 0 ? `${total}: ${counts.join(', ')}.` : `${total}.`);
