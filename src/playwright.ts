@@ -1,0 +1,91 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
+/** The project's own `@playwright/test`. */
+export interface Playwright {
+  version: string;
+  /** Its command line script, run with this Node. */
+  cli: string;
+}
+
+/** Finds the `@playwright/test` that the project in `cwd` uses. */
+export function findPlaywright(cwd: string): Playwright {
+  let file: string;
+  try {
+    file = createRequire(path.join(cwd, 'package.json')).resolve('@playwright/test/package.json');
+  } catch {
+    throw new Error(`Retest could not find @playwright/test from ${cwd}. Install it in the project first.`);
+  }
+  const { version } = JSON.parse(readFileSync(file, 'utf8')) as { version: string };
+  const [major = 0, minor = 0] = version.split('.').map(Number);
+  if (major < 1 || (major === 1 && minor < 66)) throw new Error(`Retest needs @playwright/test 1.66.0 or newer. This project has ${version}.`);
+  return { version, cli: path.join(path.dirname(file), 'cli.js') };
+}
+
+/** Playwright's own browser server, from the project's install. */
+export interface Server {
+  endpoint: string;
+  close(): Promise<void>;
+}
+
+/**
+ * Starts `playwright run-server` on a free local port and a random path. It runs in its own process group, so a
+ * Ctrl-C in the terminal does not stop it before the browsers it launched; closing its stdin stops it, and that also
+ * happens when this process dies. `--unsafe` keeps the project's `launchOptions.args`.
+ */
+export async function startServer(playwright: Playwright, cwd: string): Promise<Server> {
+  const route = `/${randomBytes(16).toString('hex')}`;
+  const child = spawn(process.execPath, [playwright.cli, 'run-server', '--host', '127.0.0.1', '--port', '0', '--path', route, '--unsafe'], {
+    cwd,
+    detached: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const exited = exitOf(child);
+  const close = () => stop(child, exited, () => child.stdin?.end());
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const endpoint = await new Promise<string>((resolve, reject) => {
+      let text = '';
+      const read = (chunk: Buffer) => {
+        text += chunk.toString();
+        const found = /Listening on (ws:\/\/\S+)/.exec(text)?.[1];
+        if (!found) return;
+        child.stdout?.off('data', read).resume();
+        resolve(found);
+      };
+      child.stdout?.on('data', read);
+      void exited.then(reject);
+      timer = setTimeout(reject, 30_000);
+    });
+    return { endpoint, close };
+  } catch {
+    await close();
+    throw new Error("Playwright's browser server did not start.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Resolves once the process has ended, also when it could not start. */
+export function exitOf(child: ChildProcess): Promise<void> {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve();
+    child.once('exit', () => resolve());
+    child.once('error', () => resolve());
+  });
+}
+
+/** Asks the process to end, then makes it end. Resolves when it is gone. */
+export async function stop(child: ChildProcess, exited: Promise<void>, ask: () => void): Promise<void> {
+  const gone = (ms: number) => Promise.race([exited.then(() => true), new Promise<false>((resolve) => setTimeout(resolve, ms, false).unref())]);
+  if (child.pid === undefined || (await gone(0))) return;
+  ask();
+  if (await gone(5000)) return;
+  child.kill('SIGTERM');
+  if (await gone(5000)) return;
+  child.kill('SIGKILL');
+  await exited;
+}
