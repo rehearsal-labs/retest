@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { outcomeOf, planBreaks } from '../src/breaks.ts';
+import type { Action, AppRequest, Break, BreakResult, PageCheck, Place, TestRecord, ValueCheck } from '../src/types.ts';
+
+const cart = 'http://127.0.0.1:4411/api/cart';
+const orders = 'http://127.0.0.1:4411/api/orders';
+
+function record(parts: Partial<TestRecord>): TestRecord {
+  return {
+    test: { id: 'cart-1', project: 'chromium', file: 'cart.spec.ts', line: 3, title: ['adds an item'] },
+    status: 'passed',
+    started: 0,
+    ended: 100,
+    actions: [],
+    pageChecks: [],
+    valueChecks: [],
+    reads: [],
+    requests: [],
+    ...parts,
+  };
+}
+
+function save(at: number, url: string, parts: Partial<AppRequest> = {}): AppRequest {
+  return { at, ended: at + 2, method: 'POST', url, status: 200, own: true, save: true, answeredBy: 'app', ...parts };
+}
+
+function click(at: number, line: number): Action {
+  return { at, kind: 'click', selector: `#button-${line}`, place: place(line) };
+}
+
+function place(line: number): Place {
+  return { file: 'cart.spec.ts', line, column: 9 };
+}
+
+function pageCheck(ended: number): PageCheck {
+  return { at: ended - 1, ended, expression: 'to.have.text', selector: '#total', negated: false, passed: true, absence: false };
+}
+
+function valueCheck(ended: number): ValueCheck {
+  return { at: ended - 1, ended, name: 'toBe', passed: true };
+}
+
+const plans: { name: string; record: Partial<TestRecord>; breaks: Break[] }[] = [
+  {
+    name: 'the last own save before the last passed check is chosen',
+    record: { requests: [save(10, cart), save(20, orders)], pageChecks: [pageCheck(30)] },
+    breaks: [{ kind: 'failed-save', method: 'POST', url: orders, occurrence: 1 }],
+  },
+  {
+    name: 'a save after the last passed check is not chosen',
+    record: { requests: [save(10, cart), save(40, orders)], pageChecks: [pageCheck(30)] },
+    breaks: [{ kind: 'failed-save', method: 'POST', url: cart, occurrence: 1 }],
+  },
+  {
+    name: 'a save the test answered itself is not chosen',
+    record: { requests: [save(10, cart), save(20, orders, { answeredBy: 'test' })], pageChecks: [pageCheck(30)] },
+    breaks: [{ kind: 'failed-save', method: 'POST', url: cart, occurrence: 1 }],
+  },
+  {
+    name: 'a save to another host is not chosen',
+    record: { requests: [save(10, cart), save(20, 'https://stats.example.com/hit', { own: false })], pageChecks: [pageCheck(30)] },
+    breaks: [{ kind: 'failed-save', method: 'POST', url: cart, occurrence: 1 }],
+  },
+  {
+    name: 'the second of two equal saves before the check gets occurrence 2',
+    record: { requests: [save(10, cart), save(20, cart), save(40, cart)], pageChecks: [pageCheck(30)] },
+    breaks: [{ kind: 'failed-save', method: 'POST', url: cart, occurrence: 2 }],
+  },
+  {
+    name: 'the last action before the last passed check is chosen, also when that check is a value check',
+    record: { actions: [click(10, 4), click(20, 5), click(40, 6)], pageChecks: [pageCheck(15)], valueChecks: [valueCheck(30)] },
+    breaks: [{ kind: 'skipped-action', position: 2, action: 'click', selector: '#button-5', place: place(5) }],
+  },
+];
+
+for (const row of plans) {
+  test(`planBreaks: ${row.name}`, () => {
+    assert.deepEqual(planBreaks(record(row.record)), row.breaks);
+  });
+}
+
+const failedSave: Break = { kind: 'failed-save', method: 'POST', url: cart, occurrence: 1 };
+const skippedClick: Break = { kind: 'skipped-action', position: 2, action: 'click', selector: '#button-5', place: place(5) };
+
+function run(plan: Break, parts: Partial<TestRecord>): TestRecord {
+  return record({ applied: { break: plan, at: 50 }, ...parts });
+}
+
+interface OutcomeRow {
+  name: string;
+  plan: Break;
+  broken: TestRecord | undefined;
+  control: TestRecord | undefined;
+  result: Omit<BreakResult, 'break'>;
+}
+
+const outcomes: OutcomeRow[] = [
+  {
+    name: 'a break that was never applied is not-applied',
+    plan: failedSave,
+    broken: record({ status: 'passed', applied: { break: failedSave } }),
+    control: undefined,
+    result: { outcome: 'not-applied', words: `The save POST ${cart} never came up in this run.` },
+  },
+  {
+    name: 'a run where the app stopped answering is unsure',
+    plan: failedSave,
+    broken: run(failedSave, { status: 'failed', appUnreachable: '127.0.0.1:4411' }),
+    control: record({ status: 'passed' }),
+    result: { outcome: 'unsure', words: 'The app stopped answering in this run.' },
+  },
+  {
+    name: 'a test that still passed survived',
+    plan: skippedClick,
+    broken: run(skippedClick, { status: 'passed' }),
+    control: undefined,
+    result: { outcome: 'survived', words: 'The test still passed when the click at line 5 was skipped.' },
+  },
+  {
+    name: 'a test that failed and passed again without the break caught it',
+    plan: failedSave,
+    broken: run(failedSave, { status: 'failed' }),
+    control: record({ status: 'passed' }),
+    result: { outcome: 'caught', words: `The test failed when POST ${cart} answered 500.` },
+  },
+  {
+    name: 'a test that also failed without the break is unsure',
+    plan: skippedClick,
+    broken: run(skippedClick, { status: 'failed' }),
+    control: record({ status: 'failed' }),
+    result: { outcome: 'unsure', words: 'The test also failed without the break, so this run shows nothing.' },
+  },
+];
+
+for (const row of outcomes) {
+  test(`outcomeOf: ${row.name}`, () => {
+    assert.deepEqual(outcomeOf(row.plan, row.broken, row.control), { break: row.plan, ...row.result });
+  });
+}
