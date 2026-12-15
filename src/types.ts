@@ -18,7 +18,7 @@ export interface TestKey {
   title: string[];
 }
 
-/** What Playwright said about the test in one run. Retest runs Playwright without retries. */
+/** What Playwright said about the test's last attempt in one run. */
 export type Status = 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted';
 
 /** An input the test sent to the page: a click, a fill, a key press. Never a navigation. Times are milliseconds on this machine's clock. */
@@ -46,7 +46,11 @@ export interface PageCheck {
   absence: boolean;
   /** Set on a passed absence check whose locator the test never acted on: Retest counted the matches itself and found none. */
   matchedNothing?: true;
-  /** Set when the check passed while a save to the app was still unanswered. Retest waited for the answer and asked again. */
+  /**
+   * Set only on the last page check that passed in its browser context, when it passed while a save to the app was
+   * still unanswered. When the test closed that context, Retest waited for the answer and asked the check again. Not
+   * set when the page was already gone.
+   */
   early?: { save: string; holdsAfter: boolean };
 }
 
@@ -100,7 +104,7 @@ export interface TestRecord {
   valueChecks: ValueCheck[];
   reads: Read[];
   requests: AppRequest[];
-  /** A request to the app's own host failed and Retest itself could not connect to that host: `host:port`. */
+  /** A request to the app's own host failed and that host refused Retest's own connection: `host:port`. */
   appUnreachable?: string;
   /** The break Retest was asked to apply to this test in this run. `at` is set once Retest has proof that it was applied. */
   applied?: { break: Break; at?: number };

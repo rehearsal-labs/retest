@@ -4,6 +4,8 @@ import type { Place, Status } from './types.ts';
 // The fields of Playwright's reporter objects this file reads. Playwright's own types need the DOM's.
 interface TestCase {
   id: string;
+  /** `failed` for a test marked `test.fail()`. */
+  expectedStatus: Status;
   location: Place;
   titlePath(): string[];
   parent: { project(): { name: string } | undefined };
@@ -38,7 +40,9 @@ export default class RetestReporter {
   #nextId = 1;
 
   constructor() {
+    // Playwright builds its reporters before it starts the workers and the web server, so they never get the address.
     const url = process.env['RETEST_RELAY'];
+    delete process.env['RETEST_RELAY'];
     if (!url) return;
     const socket = new WebSocket(url);
     socket.addEventListener('open', () => {
@@ -69,7 +73,7 @@ export default class RetestReporter {
 
   onTestEnd(test: TestCase, result: TestResult): void {
     // A test's duration leaves out the time of its worker's fixtures, so it does not give the end on the clock.
-    this.#send({ kind: 'end', test: test.id, status: result.status, ended: Date.now() });
+    this.#send({ kind: 'end', test: test.id, status: statusOf(test, result), ended: Date.now() });
   }
 
   async onEnd(): Promise<void> {
@@ -92,4 +96,11 @@ export default class RetestReporter {
     this.#ids.set(step, id);
     return id;
   }
+}
+
+/** A test marked `test.fail()` that failed did what it was marked for, so Retest leaves it out like a skipped test. One that passed failed, as Playwright counts it. */
+function statusOf(test: TestCase, result: TestResult): Status {
+  if (test.expectedStatus !== 'failed') return result.status;
+  if (result.status === 'failed') return 'skipped';
+  return result.status === 'passed' ? 'failed' : result.status;
 }
