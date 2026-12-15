@@ -38,7 +38,7 @@ Running the tests again with a skipped action in 2 tests.
 Running the tests again with no break, to compare.
 ```
 
-At the end it prints the report: one line for each test with its verdict, the reasons under any test that is not a real pass or passed, and a summary.
+At the end it prints the report: one line for each test with its verdict, what Retest found under each test that proves nothing or is incomplete, and a summary.
 
 ```text
 Proves nothing  tests/f-count-too-early.spec.js:3  F the count checked as 0 right after the click (chromium)
@@ -69,7 +69,7 @@ Run `npx retest verify` again after each fix. [The rules](rules.md) and [the bre
 A coding agent can run Retest and fix its own tests. Give it a prompt like this one:
 
 ```text
-Run `npx retest verify`. For each test that is not a real pass or passed, read the lines Retest prints under it and change the test so it checks what the app does. Never weaken, skip or delete a check to get a better verdict. If a test fails because the app is wrong, tell me instead of changing the test. Run `npx retest verify` again until every test is a real pass or passed, or tell me why a test cannot be.
+Run `npx retest verify`. For each test that proves nothing, read the lines Retest prints under it and change the test so it checks what the app does. For a failed test, read Playwright's output. For an incomplete test, find out why Retest could not judge it. Never weaken, skip or delete a check to get a better verdict. If a test fails because the app is wrong, tell me instead of changing the test. Run `npx retest verify` again until every test is a real pass or passed, or tell me why a test cannot be.
 ```
 
 The package ships a skill for coding agents at `node_modules/retest/skill/SKILL.md`. It says when to run Retest, what each verdict and finding means, and what to do about it.

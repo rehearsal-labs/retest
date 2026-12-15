@@ -1,6 +1,6 @@
 # The breaks
 
-For each test that passed and kept to [the rules](rules.md), Retest breaks the app in two small ways and runs the tests again. A test that still passes on a broken app proves nothing about the part that was broken.
+For each test that passed and kept to [the rules](rules.md), Retest breaks the app in up to two small ways and runs the tests again. A test that still passes on a broken app proves nothing about the part that was broken.
 
 ## The two breaks
 
@@ -20,7 +20,7 @@ A test with no such save and no such action gets no break. Its verdict is passed
 1. The first run, with no break. It is an ordinary Playwright run with your reporters and your output folder.
 2. A run with the failed saves, when at least one test has one.
 3. A run with the skipped actions, when at least one test has one.
-4. A run with no break, when a test did not pass in run 2 or 3. It shows whether that test also fails without the break.
+4. A run with no break, when a test did not pass in the run that tried its break. It shows whether that test also fails without the break.
 
 Runs 2 to 4 run every test again, not only the tests with a break. They print nothing but one line each, use only Retest's reporter, and write Playwright's output to a temporary folder, so your reports and results from the first run stay as they are. Every run gets `--retries=0`.
 
@@ -32,7 +32,7 @@ Each break has one of four outcomes, and the words in the report say which:
 | --- | --- | --- |
 | Caught | The test failed with the break and passed in the run without it. | The test failed when POST /api/cart answered 500. |
 | Survived | The test still passed with the break. | The test still passed when the click at line 5 was skipped. |
-| Not applied | The save or the action never came up in the break's run. | The save POST /api/cart never came up in this run. |
+| Not applied | The save or the action never came up in the break's run, or Retest could not confirm that it applied the break. | The save POST /api/cart never came up in this run. |
 | Unsure | The test failed with the break and also without it, or the app stopped answering. | The test also failed without the break, so this run shows nothing. |
 
 The verdict follows from the outcomes. A test with a break that survived proves nothing. Otherwise a test with a break that was caught is a real pass. A test whose breaks were all not applied or unsure is incomplete.

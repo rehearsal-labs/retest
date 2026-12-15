@@ -26,10 +26,13 @@ From these records come [the rules](rules.md) and [the breaks](breaks.md). No mo
 
 Retest sees only the browser it holds and the requests that browser sends. It cannot see:
 
-- **A test with its own browser.** A test that launches a browser itself, such as with `chromium.launch()`, or that sets its own `connectOptions`, does not go through Retest. Retest sees none of its actions, page checks or requests, so such a test is never a real pass.
+- **A test with its own browser.** A test that launches a browser itself, such as with `chromium.launch()`, or that sets its own `connectOptions`, does not go through Retest. Retest sees none of its actions or requests, so it has nothing to break and such a test is never a real pass.
 - **Requests the test sends itself.** The `request` fixture and `route.fetch()` send requests that do not come from the page. Retest does not see them, does not judge them and never breaks them.
-- **Requests to another host.** Only requests to the host the page came from, on any port, count as the app's own. A save that a page on `www.example.com` sends to `api.example.com` is never broken, and a check that passed before it was answered is not found.
-- **Earlier saves and actions.** Retest breaks only the last save and the last action before the test's last check. A weak check earlier in the test goes unseen.
+
+## What it sees and does not break
+
+- **Requests to another host.** Retest records them, but only requests to the host the page came from, on any port, count as the app's own. A save that a page on `www.example.com` sends to `api.example.com` is never broken, and a check that passed before it was answered is not found.
+- **Earlier saves and actions.** Retest breaks only the last save and the last action before the test's last check. A weak check earlier in the test is not found.
 - **The app's server.** Retest answers the failed save inside the browser, so the save never reaches the app's server. A break shows how the page and the test handle a failed save, not how the server fails.
 
 ## What runs differently under Retest

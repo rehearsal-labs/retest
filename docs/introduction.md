@@ -6,15 +6,15 @@ Retest is the test verification engine for AI coding agents. It runs your Playwr
 
 A coding agent can write a feature and its test in one go, and both can be wrong in the same way. The test passes, the agent reports success, and nobody has checked that the test would notice a broken app.
 
-A test can pass for reasons that have nothing to do with the app. It checks nothing. Its only check failed inside a `try`. It checked the page before the app answered. It checked that something is hidden, with a locator that matches nothing at all. Each of these tests stays green while the feature is broken.
+A test can pass for reasons that have nothing to do with the app. It checks nothing. Its only check failed inside a `try`. It checked the page before the app answered. It checked that something is hidden, with a locator that matches nothing at all. Each of these tests still passes while the feature is broken.
 
 Retest asks one question of every test that passes: would it fail if the app broke? The answer is one of five verdicts, such as real pass or proves nothing.
 
 ## How it works
 
-Your tests stay plain `@playwright/test` files, and Playwright's own runner runs them. Retest starts Playwright's own browser server and sits on the connection between the tests and the browser. From there it sees every action, check, read and request, and which test each one belongs to.
+Your tests stay plain `@playwright/test` files, and Playwright's own runner runs them. Retest starts Playwright's own browser server and sits on the connection between the tests and the browser. Every call between a test and the browser passes through Retest. It records each test's actions, checks, reads and requests.
 
-One command does the whole job:
+You run one command:
 
 ```sh
 npx retest verify
@@ -46,7 +46,7 @@ Real pass       tests/h-control.spec.js:4  H the count and the total after addin
 7 tests: 1 real pass, 6 prove nothing.
 ```
 
-Each line under a test is one finding, in plain words, with the line of the test it is about. [Verdicts and exit codes](verdicts.md) explains how to read the whole report.
+Each line under a test says what Retest found, in plain words, and names the line of the test when it can. [Verdicts and exit codes](verdicts.md) explains how to read the whole report.
 
 ## What Retest works with
 
