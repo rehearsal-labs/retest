@@ -15,7 +15,7 @@ interface Seen {
   breaks: string[];
 }
 
-const seven: Record<string, Seen> = {
+const eight: Record<string, Seen> = {
   A: { verdict: 'proves-nothing', reasons: ['no-check'], breaks: [] },
   B: { verdict: 'proves-nothing', reasons: ['matched-nothing'], breaks: [] },
   C: { verdict: 'proves-nothing', reasons: ['failed-check-ignored'], breaks: [] },
@@ -27,6 +27,7 @@ const seven: Record<string, Seen> = {
     breaks: ['failed-save survived', 'skipped-action survived'],
   },
   H: { verdict: 'real-pass', reasons: [], breaks: ['failed-save caught', 'skipped-action caught'] },
+  I: { verdict: 'real-pass', reasons: [], breaks: ['failed-save caught', 'skipped-action caught'] },
 };
 const killed: Seen = { verdict: 'incomplete', reasons: ['app-stopped'], breaks: [] };
 
@@ -45,7 +46,7 @@ function seen(result: Result): { error?: string; exitCode: number; tests: Record
 
 test('verify gives each shop test its verdict in three browsers', async () => {
   const expected: Record<string, Seen> = {};
-  for (const project of projects) for (const [letter, verdict] of Object.entries(seven)) expected[`${project} ${letter}`] = verdict;
+  for (const project of projects) for (const [letter, verdict] of Object.entries(eight)) expected[`${project} ${letter}`] = verdict;
   assert.deepEqual(seen(await verify({ cwd: shop, args: ['--grep-invert', 'shop killed'] })), { exitCode: 1, tests: expected });
 
   // E stops the shop, and the shop's port is fixed: one call per project, one after the other.

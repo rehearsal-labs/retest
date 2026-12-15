@@ -1,6 +1,6 @@
-// Retest's own test project: the lamp shop and eight tests, A to H, in three browsers.
+// Retest's own test project: the lamp shop and nine tests, A to I, in three browsers.
 // Playwright starts a new shop for each run with a new random password. E stops the shop, so it runs alone:
-//   the seven:  playwright test --project=chromium --grep-invert "shop killed"
+//   the eight:  playwright test --project=chromium --grep-invert "shop killed"
 //   E:          playwright test --project=chromium --grep "shop killed"
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
