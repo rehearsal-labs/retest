@@ -99,7 +99,7 @@ test('shows the count after adding a lamp', async ({ page }) => {
 });
 ```
 
-The count is still 0 while the shop saves, so the check passes before the shop has answered. When a check passes while a save of the test is still open, Retest holds the test, waits up to five seconds for the answer, and asks the same check again. Here the count is 1 after the answer, so Retest prints:
+The count is still 0 while the shop saves, so the check passes before the shop has answered. Retest never holds the test while it runs. When the last page check that passed did so while a save of the test was still open, Retest waits up to five seconds for the answer when the test ends, before its browser context closes, and asks that check again. Here the count is 1 after the answer, so Retest prints:
 
 ```text
 The check at line 6 passed before the app answered POST /api/cart. After the answer the check no longer holds.
@@ -174,7 +174,7 @@ In the result of `verify()`, the reason is `faked-answer`.
 
 ## The app stopped answering
 
-Retest checks every test, passed or not, for an app that stopped answering. When a request to the host the page came from fails, Retest tries to open a connection to that host and port itself. When that fails too, the test is incomplete, and Retest prints:
+Retest checks every test, passed or not, for an app that stopped answering. When a request to the host the page came from fails, Retest tries to open a connection to that host and port itself. When the host refuses that connection, the test is incomplete, and Retest prints:
 
 ```text
 The app at 127.0.0.1:4411 stopped answering during the test.

@@ -22,7 +22,7 @@ A test with no such save and no such action gets no break. Its verdict is passed
 3. A run with the skipped actions, when at least one test has one.
 4. A run with no break, when a test did not pass in the run that tried its break. It shows whether that test also fails without the break.
 
-Runs 2 to 4 run every test again, not only the tests with a break. They print nothing but one line each, use only Retest's reporter, and write Playwright's output to a temporary folder, so your reports and results from the first run stay as they are. Every run gets `--retries=0`.
+Runs 2 to 4 run every test again, not only the tests with a break. They print nothing but one line each, use only Retest's reporter, and write Playwright's output to a temporary folder, so your reports and results from the first run stay as they are. Every run gets `--retries=0`. Retries set inside a test file with `test.describe.configure()` still apply, and a break is then applied on every attempt.
 
 ## What a break shows
 
@@ -32,6 +32,7 @@ Each break has one of four outcomes, and the words in the report say which:
 | --- | --- | --- |
 | Caught | The test failed with the break and passed in the run without it. | The test failed when POST /api/cart answered 500. |
 | Survived | The test still passed with the break. | The test still passed when the click at line 5 was skipped. |
+| Not applied | The test did not run in the break's run. | The test did not run in this run, so the break was not tried. |
 | Not applied | The save or the action never came up in the break's run, or Retest could not confirm that it applied the break. | The save POST /api/cart never came up in this run. |
 | Unsure | The test failed with the break and also without it, or the app stopped answering. | The test also failed without the break, so this run shows nothing. |
 
@@ -71,5 +72,7 @@ With the save answered with 500, the page cannot show a count of 1, and with the
 ## When a break is not applied or unsure
 
 A break is not applied when the test does something else in the break's run. The save went to another address, or another action stood at the place of the one to skip. A test that depends on data an earlier run left behind does this, such as a test that creates an account with a fixed email address. Give each run its own data, such as a name with a random part, so the test does the same thing every time.
+
+A test also does not run in a break's run when a test it depends on fails there under that test's own break, such as a test in its setup project or an earlier test in its serial group. When none of its breaks was tried, the test is incomplete.
 
 A break is unsure when the test also failed in the run with no break. The test then fails for some other reason, such as data left by an earlier run or a check that depends on timing. Run `npx playwright test` a few times in a row to find that reason, fix it, and run Retest again.

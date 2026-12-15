@@ -12,7 +12,7 @@ Retest gives every test that ran one of five verdicts and ends with an exit code
 | Incomplete | Retest could not judge the test: the app stopped answering, or no break gave a sure result. |
 | Failed | Playwright says the test did not pass: it failed, timed out or was interrupted. |
 
-A test that Playwright skipped gets no verdict and is left out of the report.
+A test that Playwright skipped gets no verdict and is left out of the report. So is a test marked `test.fail()` that fails as expected. A test marked `test.fail()` that passes is failed.
 
 A test that only opens a page and checks what it shows gets passed. Retest has nothing to break in such a test, so it cannot tell whether the test would notice a broken app.
 
