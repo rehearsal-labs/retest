@@ -46,19 +46,19 @@ Real pass       tests/h-control.spec.js:4  H the count and the total after addin
 
 Each test gets one of five verdicts:
 
-- **Real pass.** The test passed and broke no rule, and it failed when Retest broke the app.
+- **Real pass.** The test passed and broke no rule. It failed when Retest broke the app, and it never passed with a break in place.
 - **Passed.** The test passed and broke no rule, but Retest found no save and no action before its last check to break.
 - **Proves nothing.** The test passed, but a rule or a break shows that the pass says nothing about the app. The lines under the test say why.
 - **Incomplete.** Retest could not judge the test, for example because the app stopped answering.
 - **Failed.** Playwright says the test did not pass.
 
-The exit code is `0` when every test is a real pass or passed, and `1` when a test failed or proves nothing. It is `2` when a test is incomplete and none failed or proves nothing, or when Retest could not finish. When Retest cannot finish, it prints one sentence that says why, such as `Retest needs @playwright/test 1.66.0 or newer. This project has 1.65.1.`
+The exit code is `0` when every test is a real pass or passed, and `1` when a test failed or proves nothing. It is `2` when a test is incomplete and none failed or proves nothing, or when Retest could not finish. When Retest cannot finish, it prints a short message that says why, such as `Retest needs @playwright/test 1.66.0 or newer. This project has 1.65.1.`
 
 ## How it works
 
-Retest starts Playwright's own browser server and sits on the connection between your tests and the browser. From there it sees every action, check, read and request of each test.
+Retest starts Playwright's own browser server and sits on the connection between your tests and the browser. Every call between a test and the browser passes through Retest, so it records the test's actions, checks, reads and requests.
 
-It judges each pass with fixed rules, such as "This test checks nothing". For each test that keeps to the rules, it runs the tests again twice: once with the test's last save answered with status 500, and once with its last action skipped. When a test fails with a break, one more run without a break shows whether the break caused the failure.
+It judges each pass with fixed rules, such as "This test checks nothing". For each test that keeps to the rules, it looks for the last save and the last action before the test's last check. It runs the tests again with that save answered with status 500, and again with that action skipped. When a test fails with a break, one more run without a break shows whether the break caused the failure.
 
 ## What Retest cannot see
 
