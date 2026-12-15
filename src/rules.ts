@@ -38,7 +38,7 @@ export function judge(record: TestRecord): Finding[] {
 
 // A person reads the path. The record keeps the origin.
 function pathOf(url: string): string {
-  return URL.parse(url)?.pathname ?? url;
+  return URL.canParse(url) ? new URL(url).pathname : url;
 }
 
 function finding(reason: Reason, place: Place | undefined, words: string): Finding {

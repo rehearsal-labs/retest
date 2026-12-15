@@ -35,7 +35,9 @@ export function planBreaks(record: TestRecord): Break[] {
 /** What one break showed: `broken` is the test's record from the break's run, `control` from the run without a break after it. */
 export function outcomeOf(plan: Break, broken: TestRecord | undefined, control: TestRecord | undefined): BreakResult {
   const { name, change } = phrases(plan);
-  if (broken?.applied?.at === undefined) return { break: plan, outcome: 'not-applied', words: `${name} never came up in this run.` };
+  // Playwright may not run a test when a test it depends on failed, such as under that test's own break.
+  if (broken === undefined || broken.status === 'skipped') return { break: plan, outcome: 'not-applied', words: 'The test did not run in this run, so the break was not tried.' };
+  if (broken.applied?.at === undefined) return { break: plan, outcome: 'not-applied', words: `${name} never came up in this run.` };
   if (broken.appUnreachable !== undefined) return { break: plan, outcome: 'unsure', words: 'The app stopped answering in this run.' };
   if (broken.status === 'passed') return { break: plan, outcome: 'survived', words: `The test still passed when ${change}.` };
   if (control?.status === 'passed') return { break: plan, outcome: 'caught', words: `The test failed when ${change}.` };
@@ -45,7 +47,7 @@ export function outcomeOf(plan: Break, broken: TestRecord | undefined, control: 
 function phrases(plan: Break): { name: string; change: string } {
   if (plan.kind === 'failed-save') {
     // A person reads the path. The break keeps the origin.
-    const save = `${plan.method} ${URL.parse(plan.url)?.pathname ?? plan.url}`;
+    const save = `${plan.method} ${URL.canParse(plan.url) ? new URL(plan.url).pathname : plan.url}`;
     return { name: `The save ${save}`, change: `${save} answered 500` };
   }
   const action = `${plan.action} ${plan.place ? `at line ${plan.place.line}` : `on ${plan.selector}`}`;

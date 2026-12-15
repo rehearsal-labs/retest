@@ -105,6 +105,20 @@ const outcomes: OutcomeRow[] = [
     result: { outcome: 'not-applied', words: 'The save POST /api/cart never came up in this run.' },
   },
   {
+    name: 'a test with no record in the break run is not-applied',
+    plan: failedSave,
+    broken: undefined,
+    control: undefined,
+    result: { outcome: 'not-applied', words: 'The test did not run in this run, so the break was not tried.' },
+  },
+  {
+    name: 'a test skipped in the break run is not-applied',
+    plan: skippedClick,
+    broken: record({ status: 'skipped', applied: { break: skippedClick } }),
+    control: undefined,
+    result: { outcome: 'not-applied', words: 'The test did not run in this run, so the break was not tried.' },
+  },
+  {
     name: 'a run where the app stopped answering is unsure',
     plan: failedSave,
     broken: run(failedSave, { status: 'failed', appUnreachable: '127.0.0.1:4411' }),
