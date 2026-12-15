@@ -22,7 +22,7 @@ If the lock is busy, wait 60 seconds and try again. `npm test` includes `tests/s
 
 ## 2. Run Retest on the shop
 
-`tests/fixtures/shop/` holds a small lamp shop and eight tests, A to H, one for each case. Read the report itself after any change to `src/relay.ts`, `src/reporter.ts`, `src/record.ts`, `src/run.ts` or `src/playwright.ts`, and after any change to a verdict or the report:
+`tests/fixtures/shop/` holds a small lamp shop and nine tests, A to I, one for each case. Read the report itself after any change to `src/relay.ts`, `src/reporter.ts`, `src/record.ts`, `src/run.ts` or `src/playwright.ts`, and after any change to a verdict or the report:
 
 ```sh
 npm run build

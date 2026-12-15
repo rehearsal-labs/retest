@@ -40,7 +40,7 @@ Read `README.md`, `CONTRIBUTING.md`, `src/types.ts` and the files you change bef
 | `src/rules.ts` | `judge()`: the rules for a test that passed. |
 | `src/breaks.ts` | `planBreaks()` and `outcomeOf()`: which save and action to break, and what each break showed. |
 | `src/report.ts` | The report as text. |
-| `tests/` | Node test files, and `tests/fixtures/shop/`: a small lamp shop and eight Playwright tests, A to H. |
+| `tests/` | Node test files, and `tests/fixtures/shop/`: a small lamp shop and nine Playwright tests, A to I. |
 | `docs/` | The docs site (Nuxt) and its Markdown pages. The page order is `USER_PAGE_ORDER` in `docs/shared/docs-source.ts`. |
 | `skill/` | The skill for coding agents that ships in the package. |
 
