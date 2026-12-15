@@ -81,7 +81,7 @@ node ../../../dist/cli.js verify --project=chromium --grep-invert "shop killed"
 node ../../../dist/cli.js verify --project=chromium --grep "shop killed"
 ```
 
-The first command gives A, B, C, D, F and G proves nothing and H a real pass, with exit code 1. The second runs E alone, because E stops the shop, and gives E incomplete with exit code 2. The shop listens on port 4411; set `SHOP_PORT` to use another port.
+The first command gives A, B, C, D, F and G proves nothing and H and I a real pass, with exit code 1. The second runs E alone, because E stops the shop, and gives E incomplete with exit code 2. The shop listens on port 4411; set `SHOP_PORT` to use another port.
 
 ## Documentation
 
