@@ -6,7 +6,7 @@ Retest gives every test that ran one of five verdicts and ends with an exit code
 
 | Verdict | What it means |
 | --- | --- |
-| Real pass | The test passed and kept to every rule. When Retest broke the app, the test failed, and without the break it passed again. |
+| Real pass | The test passed and kept to every rule. It failed with at least one break, passed again without it, and never passed with a break in place. |
 | Passed | The test passed and kept to every rule, but Retest found no save and no action before its last check to break. |
 | Proves nothing | The test passed, but a rule or a break shows that the pass says nothing about the app. |
 | Incomplete | Retest could not judge the test: the app stopped answering, or no break gave a sure result. |
@@ -45,7 +45,7 @@ Real pass       tests/h-control.spec.js:4  H the count and the total after addin
 
 Each line starts with the verdict, then the file and the line where the test starts, the test's title, and the Playwright project in brackets. A test inside `test.describe()` shows the describe titles first, joined with `›`.
 
-Under a test that is not a real pass or passed, each line is one finding in plain words. The last line counts the tests and each verdict. The report is in colour when it goes to a terminal, unless the `NO_COLOR` environment variable is set.
+Under a test that proves nothing or is incomplete, each line says what Retest found, in plain words. The last line counts the tests and each verdict. The report is in colour when it goes to a terminal, unless the `NO_COLOR` environment variable is set.
 
 ## Exit codes
 
@@ -59,7 +59,7 @@ A run where every test is a real pass or passed exits with `0`, so a CI job pass
 
 ## When Retest cannot finish
 
-When Retest cannot finish, it prints one sentence to stderr, prints no report and exits with `2`. These are the sentences it prints:
+When Retest cannot finish, it prints a short message to stderr, prints no report and exits with `2`. These are the messages it prints:
 
 - `Retest could not find @playwright/test from /path/to/project. Install it in the project first.`
 - `Retest needs @playwright/test 1.66.0 or newer. This project has 1.65.1.`

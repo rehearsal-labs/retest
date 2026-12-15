@@ -35,13 +35,13 @@ interface VerifyOptions {
 }
 ```
 
-`verify()` never throws. When Retest cannot finish, the result has `error` set to one plain sentence, `exitCode` set to `2`, and no tests. A Ctrl-C during the run ends it the same way.
+`verify()` never throws. When Retest cannot finish, the result has `error` set to a short message, `exitCode` set to `2`, and no tests. A Ctrl-C during the run ends it the same way.
 
 ## The result
 
 ```ts
 interface Result {
-  /** The version of the project's Playwright. Empty when Retest could not find it. */
+  /** The version of the project's Playwright. Empty when the first run did not finish. */
   playwright: string;
   /** One result for each test that ran. Skipped tests are left out. */
   tests: TestResult[];
@@ -78,7 +78,7 @@ interface TestKey {
 
 ## Findings
 
-A finding is one line under a test in the report:
+A finding is one thing Retest found in a test. The report prints its words under the test:
 
 ```ts
 interface Finding {

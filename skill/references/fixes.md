@@ -31,7 +31,7 @@ await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
 await expect(page.getByTestId('count')).toHaveText('1');
 ```
 
-When the line goes on with "It read the page once and decided nothing with a check", the test reads the page and decides nothing:
+When the line goes on with "It read the page once and decided nothing with a check", the test reads the page without checking it:
 
 ```ts
 if (await page.getByText('Order confirmed').isVisible()) {

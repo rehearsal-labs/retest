@@ -26,7 +26,7 @@ jobs:
 
 The steps are the ones you use for Playwright, with `npx retest verify` in place of `npx playwright test`. `npx playwright install --with-deps` installs the browsers your project's Playwright needs, with their system packages. To verify one browser only, install that one and pass its project, as in `npx retest verify --project=chromium`.
 
-The report is at the end of the step's log, after Playwright's own output. The job fails with exit code `1` when a test failed or proves nothing, and with `2` when a test is incomplete or Retest could not finish. [Verdicts and exit codes](verdicts.md) lists every case.
+The report is at the end of the step's log, after Playwright's own output. The job fails with exit code `1` when a test failed or proves nothing. Otherwise it fails with `2` when a test is incomplete, or when Retest could not finish. [Verdicts and exit codes](verdicts.md) lists every case.
 
 ## Keep Playwright's reports
 
@@ -42,8 +42,8 @@ The first run is an ordinary Playwright run with your reporters, so it writes th
 
 ## Plan for the extra runs
 
-Retest runs the tests up to four times, so a job can take up to four times as long as one Playwright run. Set `timeout-minutes` with that in mind.
+Retest runs the tests up to four times, and a test that fails with a break waits until its check times out. Set `timeout-minutes` with that in mind.
 
-The app under test sees every run. When Playwright's `webServer` starts the app, it starts it again for each run. When the app keeps data, such as a database, give the job a fresh copy, and let each test create its own data so it can run more than once.
+The app under test sees every run. Each run is a new `playwright test`, so a `webServer` in your config starts the app again for each run, unless it reuses a server that is already running. When the app keeps data, such as a database, give the job a fresh copy, and let each test create its own data so it can run more than once.
 
 Every run gets `--retries=0`, also when your config sets retries on CI with `retries: process.env.CI ? 2 : 0`. A test that passes only on a retry is failed under Retest.

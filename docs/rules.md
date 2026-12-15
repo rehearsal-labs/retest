@@ -6,7 +6,7 @@ The rules are checked in the order of this page, and every rule that applies is 
 
 The rules count two kinds of checks. A page check is an `expect()` on a locator or a page, such as `toHaveText()`, and the browser decides it. A value check is an `expect()` on a plain value, such as `expect(total).toBe(47)`, and the test's own process decides it.
 
-The examples test a small lamp shop, with `baseURL` set to the shop in the Playwright config. Each lamp has an "Add to cart" button. A click sends `POST /api/cart`, and when the shop answers, the page shows the new count and total. The shop answers a save after 600 milliseconds, and it gets the total wrong when the cart holds more than one item.
+The examples test a small lamp shop, with `baseURL` set to the shop in the Playwright config. Each lamp has an "Add to cart" button. A click sends `POST /api/cart`, and when the shop answers, the page shows the new count and total. The shop answers a save after 600 milliseconds, and it gets the total wrong when the cart holds two different items.
 
 ## A check failed and the test still passed
 
@@ -56,7 +56,7 @@ Retest prints:
 This test checks nothing.
 ```
 
-A test can also read the page and decide nothing with what it read. Here the check sits behind an `if` that is never true, so no check runs:
+A test can also read the page without checking it. Here the check sits behind an `if` that is never true, so no check runs:
 
 ```ts
 import { expect, test } from '@playwright/test';
@@ -180,6 +180,6 @@ Retest checks every test, passed or not, for an app that stopped answering. When
 The app at 127.0.0.1:4411 stopped answering during the test.
 ```
 
-A test that ran while the app was down cannot be judged, so this finding never makes a test prove nothing. Find out why the app stopped, and keep it running for every run. Retest runs the tests up to four times, and each run is a new `playwright test`, so a `webServer` in your Playwright config starts the app again for each run.
+A test that ran while the app was down cannot be judged, so this finding never makes a test prove nothing. Find out why the app stopped, and keep it running for every run. Retest runs the tests up to four times, and each run is a new `playwright test`, so a `webServer` in your Playwright config starts the app again for each run, unless it reuses a server that is already running.
 
 In the result of `verify()`, the reason is `app-stopped`.
