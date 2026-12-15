@@ -38,6 +38,7 @@ Retest sees only the browser it holds and the requests that browser sends. It ca
 ## What runs differently under Retest
 
 - **Paths of downloads and videos.** While Playwright is connected to a browser server, `download.path()` and `video.path()` do not work. Use `saveAs()` instead, which works.
-- **Retries.** Every run gets `--retries=0`, also when your config sets retries. A test that passes only on a retry is failed under Retest.
+- **Retries.** Every run gets `--retries=0`, so the retries your config sets do not apply, and a test that passes only on such a retry is failed under Retest. Retries set inside a test file with `test.describe.configure()` still apply, and a break is then applied on every attempt.
 - **Several runs.** The tests run up to four times against the same app, so the app must be safe to run them against more than once. A test that creates a record with a fixed name may fail in the second run because the record is already there.
-- **Held checks.** When a page check passes while a save of the test is still open, Retest holds the test, waits up to five seconds for the answer, and then asks the check again. A test with such checks takes a little longer.
+- **The last check asked again.** Retest never holds a test while it runs. When the last page check that passed did so while a save of the test was still open, Retest waits up to five seconds for the answer when the test ends, before its browser context closes, and then asks that check again. Such a test takes a little longer to end.
+- **The HTML report.** Retest keeps Playwright's HTML report from opening by itself, and `npx playwright show-report` opens it.

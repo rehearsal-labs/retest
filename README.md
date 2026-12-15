@@ -64,7 +64,7 @@ It judges each pass with fixed rules, such as "This test checks nothing". For ea
 
 Retest sees only what passes between the test and the browser it holds. It does not see a test that launches its own browser or sets its own `connectOptions`. It does not see requests the test sends itself, with the `request` fixture or `route.fetch()`. Only requests to the host the page came from count as the app's own.
 
-While Retest holds the browser, `download.path()` and `video.path()` do not work, and `saveAs()` does. Retries are off. The tests run up to four times, so the app under test must be safe to run them against more than once. Retest answers the failed save inside the browser, so the save never reaches the app's server.
+While Retest holds the browser, `download.path()` and `video.path()` do not work, and `saveAs()` does. Retest passes `--retries=0`. Retries set inside a test file with `test.describe.configure()` still apply, and a break is then applied on every attempt. The tests run up to four times, so the app under test must be safe to run them against more than once. Retest answers the failed save inside the browser, so the save never reaches the app's server.
 
 ## Requirements
 

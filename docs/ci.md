@@ -46,4 +46,4 @@ Retest runs the tests up to four times, and a test that fails with a break waits
 
 The app under test sees every run. Each run is a new `playwright test`, so a `webServer` in your config starts the app again for each run, unless it reuses a server that is already running. When the app keeps data, such as a database, give the job a fresh copy, and let each test create its own data so it can run more than once.
 
-Every run gets `--retries=0`, also when your config sets retries on CI with `retries: process.env.CI ? 2 : 0`. A test that passes only on a retry is failed under Retest.
+Every run gets `--retries=0`, also when your config sets retries on CI with `retries: process.env.CI ? 2 : 0`. A test that passes only on such a retry is failed under Retest. Retries set inside a test file with `test.describe.configure()` still apply, and a break is then applied on every attempt.
