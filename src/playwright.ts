@@ -31,16 +31,22 @@ export interface Server {
   close(): Promise<void>;
 }
 
+// Puts the arguments from the environment into `process.argv` and runs Playwright's command line, so they stay out of `ps`.
+const BOOTSTRAP = 'const args = JSON.parse(process.env.RETEST_SERVER_ARGS); delete process.env.RETEST_SERVER_ARGS; process.argv = [process.argv[0], ...args]; require(args[0]);';
+
 /**
  * Starts `playwright run-server` on a free local port and a random path. It runs in its own process group, so a
  * Ctrl-C in the terminal does not stop it before the browsers it launched; closing its stdin stops it, and that also
- * happens when this process dies. `--unsafe` keeps the project's `launchOptions.args`.
+ * happens when this process dies. `--unsafe` keeps the project's `launchOptions.args`, so anyone who knows the path
+ * can make the server run a program: the path goes through the environment, which other users cannot read.
  */
 export async function startServer(playwright: Playwright, cwd: string): Promise<Server> {
   const route = `/${randomBytes(16).toString('hex')}`;
-  const child = spawn(process.execPath, [playwright.cli, 'run-server', '--host', '127.0.0.1', '--port', '0', '--path', route, '--unsafe'], {
+  const args = [playwright.cli, 'run-server', '--host', '127.0.0.1', '--port', '0', '--path', route, '--unsafe'];
+  const child = spawn(process.execPath, ['-e', BOOTSTRAP], {
     cwd,
     detached: true,
+    env: { ...process.env, RETEST_SERVER_ARGS: JSON.stringify(args) },
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   const exited = exitOf(child);

@@ -35,7 +35,14 @@ export async function runTests(options: RunOptions): Promise<Run> {
     if (quiet) output = await mkdtemp(path.join(tmpdir(), 'retest-'));
     if (interrupted) throw new Error(STOPPED);
     // The quiet runs report only to Retest and write to a folder of their own, so the first run's results stay.
-    const env: NodeJS.ProcessEnv = { ...process.env, PW_TEST_CONNECT_WS_ENDPOINT: relay.endpoint, RETEST_RELAY: relay.reporterEndpoint, PW_TEST_REPORTER: output ? undefined : reporter };
+    // Playwright's HTML reporter would otherwise serve its report after a failure and wait for Ctrl-C.
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PW_TEST_CONNECT_WS_ENDPOINT: relay.endpoint,
+      RETEST_RELAY: relay.reporterEndpoint,
+      PW_TEST_REPORTER: output ? undefined : reporter,
+      PLAYWRIGHT_HTML_OPEN: 'never',
+    };
     const args = ['test', ...options.args, '--retries=0', ...(output ? [`--reporter=${reporter}`, `--output=${output}`] : [])];
     test = spawn(process.execPath, [playwright.cli, ...args], { cwd: options.cwd, env, stdio: quiet ? 'ignore' : 'inherit' });
     await exitOf(test);
