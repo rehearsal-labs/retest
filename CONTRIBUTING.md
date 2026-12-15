@@ -39,7 +39,7 @@ cd tests/fixtures/shop
 node ../../../dist/cli.js verify --project=chromium --grep-invert "shop killed"
 ```
 
-A, B, C, D, F and G prove nothing, and H is a real pass. Test E stops the shop, so it runs alone, with `--grep "shop killed"`, and gives incomplete. The shop listens on port 4411. Set `SHOP_PORT` to use another port.
+A, B, C, D, F and G prove nothing, and H and I are real passes. Test E stops the shop, so it runs alone, with `--grep "shop killed"`, and gives incomplete. The shop listens on port 4411. Set `SHOP_PORT` to use another port.
 
 ## How the tests are built
 
