@@ -1,49 +1,67 @@
 ---
 name: verify-retest
-description: Verify changes in Retest locally across static gates, unit/type suites, real CLI or browser targets, and trust rules before reporting done. Use after implementing runner, driver, API, CLI, or CI changes.
+description: Verify changes in Retest locally with the gates and a real run on the shop fixture before reporting done. Use after changing the relay, reporter, records, rules, breaks, verdicts, report, CLI or CI.
 ---
 
 # Verify Retest locally
 
-Static checks alone do not prove that a browser, driver, or CLI flow works. Before reporting done, run the required local gates and exercise the real target for every claimed behaviour.
+Static checks and fake parts alone do not prove that Retest sees what a real Playwright run does. Before reporting done, run the gates and, for any change that touches the wire, a real run on the shop.
 
-## 1. Run static, unit, and type gates
+## 1. Run the gates
 
-Heavy gates (`typecheck`, `test:integration`) share `/tmp/retest-heavy-gate.lock`. Never run heavy gates in parallel or kill idle browser processes belonging to other sessions. Never run `npm run bench` unless asked.
+The typecheck takes `/tmp/retest-heavy-gate.lock`. Never run heavy gates in parallel, and never kill browser or Playwright processes that belong to other sessions.
 
 ```sh
-npm run check:docs
 npm run lint
-npm run build
 lockf -t 0 /tmp/retest-heavy-gate.lock npm run typecheck
-npm run test:unit
-npm run test:types
+npm test
+npm run build
 ```
 
-Or run `npm run check:changed` to execute docs, Oxlint, TS 6 + TS 7 typecheck (through the lock), unit tests, type tests, and changed integration files in one step.
+If the lock is busy, wait 60 seconds and try again. `npm test` includes `tests/shop.test.ts`, which runs `verify()` on the shop in three browsers and checks every verdict.
 
-## 2. Verify real targets and CLI behaviour
+## 2. Run Retest on the shop
 
-- Exercise changed CLI flows from source (`node --conditions=retest-source src/cli/main.ts ...`) or built output (`node dist/cli/main.js ...`).
-- Run every integration test file your change touches through the lock:
-  ```sh
-  lockf -t 0 /tmp/retest-heavy-gate.lock node --conditions=retest-source --test tests/integration/<file>.test.ts
-  ```
-- A claim that a browser, driver, or platform works requires exercising it on that real target. Never claim native macOS, iOS, Android, or Windows behaviour from mocks or browser emulation.
-- Check process cleanup: child processes and browsers opened by a run exit cleanly, and cancellation reports uncertainty instead of claiming an unverified undo.
-
-## 3. Verify trust and safety invariants
-
-- Check relevant trust rules (R1 to R9 in [rules.md](../../../docs/rules.md)): actions never silently retry after an unknown outcome; assertions retry cleanly until deadline; test assertions are never loosened or skipped.
-- Confirm secrets appear only as `{{name}}` in text records, reports, events, and logs, and that secret fills keep picture guards active until proven hidden or unsent.
-- Confirm no new runtime dependency was added beyond pinned Playwright 1.65.1.
-
-## 4. Run manual CI checks when needed
-
-When verifying CI workflow or platform-specific behaviour, dispatch [ci.yml](../../../.github/workflows/ci.yml) per [releasing.md](../../../docs/releasing.md):
+`tests/fixtures/shop/` holds a small lamp shop and eight tests, A to H, one for each case. Read the report itself after any change to `src/relay.ts`, `src/reporter.ts`, `src/record.ts`, `src/run.ts` or `src/playwright.ts`, and after any change to a verdict or the report:
 
 ```sh
-gh workflow run ci.yml --ref main -f ref=<branch-or-sha> -f suite=checks -f platform=linux-x64
+npm run build
+cd tests/fixtures/shop
+node ../../../dist/cli.js verify --grep-invert "shop killed"
+node ../../../dist/cli.js verify --project=chromium --grep "shop killed"
+```
+
+In each of Chromium, Firefox and WebKit, the first command must give:
+
+| Test | Verdict | Finding |
+| --- | --- | --- |
+| A | Proves nothing | This test checks nothing. |
+| B | Proves nothing | The locator at line 6 matched nothing. |
+| C | Proves nothing | The check at line 8 failed and the test still passed. |
+| D | Proves nothing | This test checks nothing, with one read. |
+| F | Proves nothing | The check at line 6 passed before the app answered. |
+| G | Proves nothing | Both breaks survived. |
+| H | Real pass | Both breaks were caught. |
+
+It exits with `1`. The second command runs E alone, because E stops the shop. E is incomplete because the app stopped answering, and the command exits with `2`. Run it with `--project=firefox` and `--project=webkit` too when the change touches those browsers.
+
+The shop listens on port 4411, so run one shop run at a time, or set `SHOP_PORT` to another port.
+
+After each run, check that Retest left nothing behind: no `run-server`, no browser and no shop process that the run started.
+
+## 3. Check the invariants
+
+- A verdict comes from fixed rules in code on what the relay saw, never from a model or page text.
+- The report and every error read as plain sentences, in sentence case, with no em dashes and no all-caps labels.
+- The shop's password never appears in output, logs or files.
+- No runtime dependency was added beyond `ws`.
+
+## 4. Run CI when needed
+
+When the change touches CI or needs a clean Linux machine, dispatch [ci.yml](../../../.github/workflows/ci.yml):
+
+```sh
+gh workflow run ci.yml --ref main -f ref=<branch-or-sha>
 ```
 
 ## 5. Report honestly
@@ -51,6 +69,6 @@ gh workflow run ci.yml --ref main -f ref=<branch-or-sha> -f suite=checks -f plat
 Verification ends with a report. Do not start repairs outside the current round without the founder's word. In your handoff summary, list:
 
 1. Scope list: one line per item added, removed, or changed for a user, with diff size in lines (`+X/-Y`), plus any deferred **Later** items.
-2. Exact gate commands and integration files run, with observed pass/fail counts.
-3. Real CLI commands or target browsers exercised.
-4. Everything you could not verify (for example native macOS/Windows suites or full release matrix) and why.
+2. Exact gate commands, with observed pass and fail counts.
+3. The shop runs, with the browsers and the verdicts they gave.
+4. Everything you could not verify, and why.

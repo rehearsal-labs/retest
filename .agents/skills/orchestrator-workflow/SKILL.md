@@ -11,8 +11,8 @@ The main session holds scope, writes briefs, reviews diffs, and runs verificatio
 
 | Role                                                                | Model         | How it runs                             |
 | ------------------------------------------------------------------- | ------------- | --------------------------------------- |
-| Orchestrator (scope, briefs, diff review, gates, real-target runs)  | Session model | Main session                            |
-| Implementation, driver, CLI, docs, and mechanical edits             | Opus          | Subagent with `model: 'opus'`           |
+| Orchestrator (scope, briefs, diff review, gates, real shop runs)    | Session model | Main session                            |
+| Implementation, relay, CLI, docs, and mechanical edits              | Opus          | Subagent with `model: 'opus'`           |
 | Final defect review (read-only)                                     | Opus          | Read-only subagent with `model: 'opus'` |
 
 - Set `model: 'opus'` on every subagent launch, research included. A launch with no model inherits the session's model.
@@ -34,7 +34,7 @@ Follow `## Scope control` in `AGENTS.md`:
 - State the model and a one-line task whenever you launch a subagent.
 - Keep panels lean: one implementer per slice, one reviewer, and at most four or five active agents at once.
 - Give parallel agents disjoint file sets named in every brief.
-- Shared files (`package.json`, `AGENTS.md`, `src/index.ts`, `src/driver/contract.ts`, `src/driver/capabilities.ts`, `docs/`) take small anchored edits after a fresh read, never a rewrite.
+- Shared files (`package.json`, `AGENTS.md`, `src/index.ts`, `src/types.ts`, `docs/`) take small anchored edits after a fresh read, never a rewrite.
 - Prefer a dedicated git worktree for isolated multi-agent work. Inside a shared checkout, partition concurrent agents by disjoint files and never touch uncommitted changes from other sessions.
 
 ### Standalone brief checklist
@@ -42,9 +42,9 @@ Follow `## Scope control` in `AGENTS.md`:
 Every subagent brief must stand alone and include:
 
 1. Exact file paths owned by the slice and what already exists.
-2. Exact deliverable, explicit **Out of scope** boundaries, rough size, and relevant `docs/` references (`docs/architecture.md`, `docs/rules.md`).
-3. Binding constraints: never commit, push, or publish; never kill processes or browsers you did not start; run heavy gates (`typecheck`, `test:integration`) through `/tmp/retest-heavy-gate.lock`; never run `npm run bench`; add no new runtime dependency beyond Playwright 1.65.1; and stop to report instead of expanding past the brief's files or interface.
-4. Verification requirement: exercise real targets for any claimed browser or platform behaviour (never claim from mocks alone).
+2. Exact deliverable, explicit **Out of scope** boundaries, rough size, and relevant `docs/` references (`docs/rules.md`, `docs/breaks.md`, `docs/verdicts.md`).
+3. Binding constraints: never commit, push, or publish; never kill processes or browsers you did not start; run the heavy gate (`typecheck`) through `/tmp/retest-heavy-gate.lock`; add no new runtime dependency beyond `ws`; and stop to report instead of expanding past the brief's files or interface.
+4. Verification requirement: exercise a real run, such as the shop in `tests/fixtures/shop/`, for any claimed browser behaviour (never claim from fake parts alone).
 5. Reporting requirement: list what changed with diff size (`+X/-Y`), what could not be verified (most important first), and any out-of-scope observations on a **Later** list without implementing them.
 
 ### Verification
@@ -56,11 +56,11 @@ Never accept a subagent's word for a change. Read the diff, run the gates yourse
 When a body of work is finished, run **one** read-only reviewer subagent that wrote none of it before the pull request. The orchestrator still reads every diff itself.
 
 - The reviewer is read-only: it writes no file and runs no git command that changes anything.
-- Make the brief self-contained: list the scope file by file, the relevant trust rules (`docs/rules.md`, R1 to R9), driver contract and capability rules, secret redaction rules, and any paths that were unit-tested but not exercised on real targets.
+- Make the brief self-contained: list the scope file by file, the relevant rules, breaks and verdict order (`docs/rules.md`, `docs/breaks.md`, `docs/verdicts.md`), and any paths that were unit-tested but not exercised in a real run.
 - Give the reviewer the code and the brief, never the builder's report or your own conclusions.
 - Ask the reviewer **only what is broken** in the scoped change (file path, line number, concrete failure scenario, most severe first). Never ask what is missing or what users will want.
 - Treat findings as claims, not facts. Verify each against the code and apply one bar:
-  - **Fix now:** wrong behaviour (including trust rules R1 to R9), a failing check or gate, a leaked secret, or a false claim in docs.
+  - **Fix now:** wrong behaviour (including a wrong verdict or exit code), a failing check or gate, a leaked secret, or a false claim in docs.
   - **Later:** everything else (minor wording drift, cleanup, unused exports, nice-to-have refactors, extra options). Record on the **Later** list with no follow-up task.
 - Send confirmed **Fix now** items to an implementer, then run gates and CI. **Never run a second review** of the same body of work.
 
