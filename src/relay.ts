@@ -65,6 +65,13 @@ interface Request extends SeenRequest {
   target?: { test: string; answered?: true };
 }
 type Call = { check: { at: number; guid: string; params: Params; place?: Place } } | { fulfil: Request };
+/** A passed page check, the frame it ran in, and the test's own saves that were still open when it passed. */
+interface LastCheck {
+  check: SeenCheck;
+  frame: string;
+  params: Params;
+  saves: Request[];
+}
 
 /** One Playwright worker's socket and the upstream socket to Playwright's server. */
 interface Connection {
@@ -79,6 +86,8 @@ interface Connection {
   /** Requests with no end yet, by guid. */
   requests: Map<string, Request>;
   own: Map<string, (answer: Message) => void>;
+  /** The last passed page check in each context, by the context's guid. */
+  lastChecks: Map<string, LastCheck>;
 }
 
 export interface Relay {
@@ -102,14 +111,19 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
   const plans = [...breaks.values()];
   let waiters: Array<() => void> = [];
   let nextOwn = 0;
+  let reporterCame = false;
 
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD });
   const http = createServer((_request, response) => response.writeHead(404).end());
   http.on('upgrade', (request: IncomingMessage, socket, head) => {
-    const { pathname } = new URL(request.url ?? '/', 'http://relay');
-    if (pathname === `/${token}`) sockets.handleUpgrade(request, socket, head, (client) => onWorker(client, request));
-    else if (pathname === `/${token}/reporter`) sockets.handleUpgrade(request, socket, head, onReporter);
-    else socket.destroy();
+    // Compared as text, so no path a stranger sends can throw.
+    const path = request.url?.split('?')[0];
+    if (path === `/${token}`) sockets.handleUpgrade(request, socket, head, (client) => onWorker(client, request));
+    // The reporter connects before any worker starts. A later connection to its path is not the reporter.
+    else if (path === `/${token}/reporter` && !reporterCame) {
+      reporterCame = true;
+      sockets.handleUpgrade(request, socket, head, onReporter);
+    } else socket.destroy();
   });
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve));
   const { port } = http.address() as AddressInfo;
@@ -118,7 +132,15 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     socket.on('error', () => undefined);
     socket.on('message', (data) => {
       const message = parse<ReporterMessage>(data);
-      if (message?.kind === 'test') seen.tests.push(withoutKind(message));
+      if (message?.kind === 'test') {
+        // A test that begins again is a retry. Its steps, its break and the counts its break goes by start anew.
+        if (seen.tests.some((entry) => entry.id === message.id)) {
+          seen.steps = seen.steps.filter((step) => step.test !== message.id);
+          seen.applied.delete(message.id);
+          for (const key of counts.keys()) if (key.startsWith(`${message.id} `)) counts.delete(key);
+        }
+        seen.tests.push(withoutKind(message));
+      }
       if (message?.kind === 'step') seen.steps.push(withoutKind(message));
       if (message?.kind === 'end') {
         const test = seen.tests.findLast((entry) => entry.id === message.test);
@@ -149,6 +171,7 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
       contexts: new Map(),
       requests: new Map(),
       own: new Map(),
+      lastChecks: new Map(),
     };
     connections.add(conn);
     // Playwright's server has no time limit on this handshake. Without one here, a worker could wait forever.
@@ -201,7 +224,10 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
       context.patterns = params.patterns ?? [];
       if (context.ours) return { ...message, params: { patterns: [...context.patterns, context.ours] } };
     }
-    if (context && method === 'close') closeRequests(conn, guid);
+    if (context && method === 'close') {
+      await lookAgain(conn, guid);
+      closeRequests(conn, guid);
+    }
     const routed = object?.type === 'Route' ? conn.requests.get(object.request ?? '') : undefined;
     if (routed && method === 'fulfill') routed.answeredBy = 'test';
     // The test's own routes had their turn and let the request through: Retest answers it with 500 instead.
@@ -225,7 +251,8 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     if (count(`${test.id} action`) !== plan.position || method !== plan.action || selector !== plan.selector) return undefined;
     action.skipped = true;
     seen.applied.set(test.id, at);
-    return answer(conn, id, {});
+    // Playwright's client reads the chosen options from the answer to a `selectOption`.
+    return answer(conn, id, method === 'selectOption' ? { values: [] } : {});
   }
 
   async function fromServer(conn: Connection, data: RawData): Promise<void> {
@@ -318,7 +345,7 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const page = conn.objects.get(pageGuid ?? object.parent);
     const pageUrl = conn.objects.get(page?.mainFrame ?? '')?.url ?? '';
     // A page's own host is where its main frame came from. A navigation of the main frame goes to the page's own host.
-    const own = (object.navigation === true && object.frame === page?.mainFrame) || URL.parse(pageUrl)?.hostname === url.hostname;
+    const own = (object.navigation === true && object.frame === page?.mainFrame) || (URL.canParse(pageUrl) && new URL(pageUrl).hostname === url.hostname);
     const request: Request = { worker, at, method: object.method, url: `${url.origin}${url.pathname}`, own, save: !SAFE_METHODS.has(object.method), answeredBy: 'app', context };
     seen.requests.push(request);
     conn.requests.set(guid, request);
@@ -355,23 +382,34 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     seen.pageChecks.push(check);
     const test = testAt(seen.tests, conn.worker, call.at);
     if (!check.passed || !test) return;
-    // The test's answer waits while the relay takes its own looks.
+    // The test's answer waits while the relay counts the matches itself.
     const mine = (item: { worker: number; at: number }) => item.worker === conn.worker && item.at >= test.started;
     if (absence && !seen.actions.some((action) => mine(action) && action.selector === check.selector)) {
       const counted = await ask(conn, call.guid, 'queryCount', { selector: check.selector });
       if (counted.result?.value === 0) check.matchedNothing = true;
     }
+    // A frame sits under its page, and the page under its context. When the test closes that context, its last passed check is looked at again.
+    let context = conn.objects.get(call.guid)?.parent;
+    while (context !== undefined && !conn.contexts.has(context)) context = conn.objects.get(context)?.parent;
+    if (context === undefined) return;
     const saves = [...conn.requests.values()].filter((request) => mine(request) && request.own && request.save);
-    const save = saves[0];
-    if (!save) return;
-    const open = () => saves.some((request) => request.ended === undefined && !request.closed);
+    conn.lastChecks.set(context, { check, frame: call.guid, params, saves });
+  }
+
+  // Run when the test closes a context, before the close goes on. The test's body never waits for this.
+  async function lookAgain(conn: Connection, context: string): Promise<void> {
+    const last = conn.lastChecks.get(context);
+    conn.lastChecks.delete(context);
+    const save = last?.saves[0];
+    if (!last || !save) return;
+    const open = () => last.saves.some((request) => request.ended === undefined && !request.closed);
     for (const until = Date.now() + 5000; open() && Date.now() < until; ) await sleep(25);
     // The page takes a moment to show the answer.
     await sleep(150);
-    const again = await ask(conn, call.guid, 'expect', params, 1000);
-    // Only a clear answer counts: the check held, or it failed as a check.
+    const again = await ask(conn, last.frame, 'expect', last.params, 1000);
+    // Only a clear answer counts: the check held, or it failed as a check. A page that is gone gives neither.
     if (again.error === undefined || again.error.error?.name === 'ExpectError') {
-      check.early = { save: `${save.method} ${new URL(save.url).pathname}`, holdsAfter: again.error === undefined };
+      last.check.early = { save: `${save.method} ${new URL(save.url).pathname}`, holdsAfter: again.error === undefined };
     }
   }
 
@@ -380,8 +418,8 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const number = Number(port || (protocol === 'https:' ? 443 : 80));
     const host = `${hostname}:${number}`;
     probes.push(
-      reachable(hostname.replace(/^\[|\]$/g, ''), number).then((ok) => {
-        if (!ok) seen.unreachable.push({ worker, at, host });
+      refused(hostname.replace(/^\[|\]$/g, ''), number).then((yes) => {
+        if (yes) seen.unreachable.push({ worker, at, host });
       }),
     );
   }
@@ -445,17 +483,20 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
   };
 }
 
-/** Whether a TCP connection to the host opens within two seconds. */
-function reachable(host: string, port: number): Promise<boolean> {
+/**
+ * Whether the host refuses a TCP connection. Only a refusal says the app is down: a name only the browser can
+ * resolve, a proxy or a slow network make the connection fail while the app is up.
+ */
+function refused(host: string, port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = connect({ host, port, timeout: 2000 });
-    const done = (ok: boolean) => {
+    const done = (yes: boolean) => {
       socket.destroy();
-      resolve(ok);
+      resolve(yes);
     };
-    socket.once('connect', () => done(true));
+    socket.once('connect', () => done(false));
     socket.once('timeout', () => done(false));
-    socket.once('error', () => done(false));
+    socket.once('error', (error: NodeJS.ErrnoException) => done(error.code === 'ECONNREFUSED'));
   });
 }
 
