@@ -5,68 +5,79 @@
   </picture>
 </p>
 
-<p align="center"><b>The open-source deterministic verification engine for coding agents.</b></p>
+<p align="center"><b>The test verification engine for AI coding agents.</b></p>
 
-End-to-end tests for web, phone and desktop apps, held to rules that refuse a pass the test did not prove. Retest runs new `.retest.ts` files, and your existing Playwright `.spec.ts` files with `--playwright`.
+<p align="center">Open-source and deterministic. No model decides a verdict.</p>
 
-```sh
-npx retest score http://localhost:3000
-npx retest verify --playwright --browser chromium --base-url http://localhost:3000
-npx retest init
-```
+Retest runs your Playwright tests, judges every pass with fixed rules, then breaks your app on purpose and runs the tests again. A test that still passes on a broken app proves nothing, and Retest tells you so.
 
-- `score` rates how testable a web page is, out of 100, and lists the fixes worth the most points. Given test files, it grades the suite.
-- `verify` runs each passing test again with its last write request failing, then with its last input step skipped, and names every test that still passes. With a `retest.config.ts` it needs neither flag.
-- `init` writes a config, an example test, the skill that teaches coding agents Retest, and the MCP server entry for Claude Code, Codex, Grok Build and Antigravity CLI.
+Your tests stay plain `@playwright/test` files, and Playwright's own runner runs them. Retest needs no config and no change to your tests. This version is a beta.
 
-## What Retest refuses to pass
-
-When a model writes the code and a model decides the tests pass, nothing was verified. Retest's own process judges every check, on a look at the page it took itself. Each refusal or warning names its rule and says what to do, and a warning fails the run unless you turn strict runs off.
-
-- A secret leaving the run. Retest types it only on allowed origins, and every text record shows `{{name}}` (R1).
-- A test that checks nothing on the page (R2).
-- A check that passed only because it ran before the app answered (R2, `stale_check`).
-- A pass decided by a model. No model acts on the page either (R3).
-- A lost browser, an unfinished step, or an input nobody knows arrived (R4).
-- A failure, even one the test caught. A test that passes only on a retry is `unsteady` (R5).
-- A check judged by the test's own code, such as a predicate function or a script in the page (R6).
-- A forced click, or a click on a covered, hidden or disabled element (R7).
-- A dialog or file picker nobody waited for (R8).
-- In a `.retest.ts` file, a name or text that matches only part of what the page shows (R9).
-- A test that still passes when `retest verify` fails its last write request or skips its last input step (`mutant_survived`).
-
-A test that asks for Playwright's own page with `{ raw: true }` gives up R7, R8 and its secrets, and its result says so. Read [the nine rules](docs/rules.md) and their limits.
-
-## Start
-
-Retest runs on Node.js 24.12 or later on macOS, Linux or Windows x64. Save this test as `tests/task.retest.ts`:
-
-```ts runnable
-import { expect, test } from 'retest'
-
-test('saves a task', async ({ page }) => {
-  await page.goto('/')
-  await page.getByTestId('task-title').fill('Release checklist')
-  await page.getByTestId('save-task').click()
-  await expect(page.getByTestId('saved-task')).toHaveText('Release checklist')
-})
-```
-
-Set up the project, install Chromium, run the test, and check that it fails when saving breaks. The test opens your app at the `baseUrl` in `retest.config.ts`, which `init` sets to `http://localhost:3000`. Start your app there first, or give the config a [`start` command](docs/start.md#starting-the-app-server):
+## Install
 
 ```sh
-npx --yes retest init --yes --browser chromium
-npx retest install --with-deps chromium
-npx retest run
-npx retest verify tests/task.retest.ts
+npm install -D retest@beta
 ```
 
-A check can also compare a page's whole ARIA tree against a saved one with [`toMatchAriaSnapshot()`](docs/reference/matchers.md#aria-snapshot-comparison-tomatchariasnapshot).
+With pnpm, yarn or bun, run `pnpm add -D retest@beta`, `yarn add -D retest@beta` or `bun add -d retest@beta`.
 
-Documentation: [get started](docs/start.md), [write tests](docs/write.md), [run tests](docs/run.md), [verify tests](docs/verify.md), [score a page or a suite](docs/score.md), [fix failures](docs/fix.md), [CI and containers](docs/ci.md), [from Playwright](docs/from-playwright.md), [phones and desktop](docs/phones-and-desktop.md), [coding agents](docs/coding-agents.md) and the [reference](docs/reference/README.md). On GitHub: [architecture](https://github.com/rehearsal-labs/retest/blob/main/docs/architecture.md) and [contributing](https://github.com/rehearsal-labs/retest/blob/main/CONTRIBUTING.md).
+## Run
 
-## License
+```sh
+npx retest verify
+```
 
-[Apache-2.0](LICENSE). Retest runs on your own machine and needs no account. It sends no usage data. Want agents that explore your app, check each pull request, repeat every failure blind before calling it a bug, and write Retest tests from the flows you save? Request early access at [rehearsal.dev](https://rehearsal.dev).
+Everything after `verify` goes to `playwright test`. For example, `npx retest verify tests/cart.spec.ts --project=chromium` verifies one file in Chromium.
+
+First you see Playwright's own output, as in any run. Retest then runs the tests up to three more times: with a save failed, with an action skipped, and once more without a break when it needs to compare. At the end it prints one verdict for each test:
+
+```text
+Proves nothing  tests/f-count-too-early.spec.js:3  F the count checked as 0 right after the click (chromium)
+                The check at line 6 passed before the app answered POST /api/cart. After the answer the check no longer holds.
+Proves nothing  tests/g-ends-loading.spec.js:3  G a test that ends on a loading state (chromium)
+                The test still passed when POST /api/cart answered 500.
+                The test still passed when the click at line 5 was skipped.
+Real pass       tests/h-control.spec.js:4  H the count and the total after adding a lamp (chromium)
+
+7 tests: 1 real pass, 6 prove nothing.
+```
+
+## Read the report
+
+Each test gets one of five verdicts:
+
+- **Real pass.** The test passed and broke no rule, and it failed when Retest broke the app.
+- **Passed.** The test passed and broke no rule, but Retest found no save and no action before its last check to break.
+- **Proves nothing.** The test passed, but a rule or a break shows that the pass says nothing about the app. The lines under the test say why.
+- **Incomplete.** Retest could not judge the test, for example because the app stopped answering.
+- **Failed.** Playwright says the test did not pass.
+
+The exit code is `0` when every test is a real pass or passed, and `1` when a test failed or proves nothing. It is `2` when a test is incomplete and none failed or proves nothing, or when Retest could not finish. When Retest cannot finish, it prints one sentence that says why, such as `Retest needs @playwright/test 1.66.0 or newer. This project has 1.65.1.`
+
+## How it works
+
+Retest starts Playwright's own browser server and sits on the connection between your tests and the browser. From there it sees every action, check, read and request of each test.
+
+It judges each pass with fixed rules, such as "This test checks nothing". For each test that keeps to the rules, it runs the tests again twice: once with the test's last save answered with status 500, and once with its last action skipped. When a test fails with a break, one more run without a break shows whether the break caused the failure.
+
+## What Retest cannot see
+
+Retest sees only what passes between the test and the browser it holds. It does not see a test that launches its own browser or sets its own `connectOptions`. It does not see requests the test sends itself, with the `request` fixture or `route.fetch()`. Only requests to the host the page came from count as the app's own.
+
+While Retest holds the browser, `download.path()` and `video.path()` do not work, and `saveAs()` does. Retries are off. The tests run up to four times, so the app under test must be safe to run them against more than once. Retest answers the failed save inside the browser, so the save never reaches the app's server.
+
+## Requirements
+
+- Node 22 or newer.
+- `@playwright/test` 1.66.0 or newer in your project.
+- End-to-end web tests in Chromium, Firefox or WebKit.
+
+## Documentation
+
+Read the [quick start](docs/start.md), [verdicts and exit codes](docs/verdicts.md), [the rules](docs/rules.md), [the breaks](docs/breaks.md), [what Retest sees](docs/what-retest-sees.md), [running in CI](docs/ci.md) and [the `verify()` function](docs/reference/verify.md). Coding agents can load the skill in [`skill/SKILL.md`](skill/SKILL.md), which ships in the package.
+
+## Licence
+
+[Apache-2.0](LICENSE). Retest is made by [Rehearsal](https://rehearsal.dev).
 
 Thanks to Blake Embrey, who published the earlier `retest` package on npm and passed the name on.
