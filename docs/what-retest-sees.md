@@ -1,0 +1,40 @@
+# What Retest sees
+
+Retest sees what passes between your tests and the browser it holds. This page lists what that covers, what it does not, and what a run under Retest does differently.
+
+## Where Retest sits
+
+Playwright can run tests against a browser server instead of launching browsers in each worker. Retest uses this. It starts Playwright's own browser server from your project's `@playwright/test`, starts its own relay in front of it, and points Playwright's runner at the relay. Every call a test makes to the browser, and everything the browser sends back, goes through the relay.
+
+Retest also adds a small reporter of its own to the run. The reporter tells the relay when each test starts and ends, and how each `expect()` ended. That is how Retest knows which test each call belongs to, and how it learns about checks that never reach the browser.
+
+Your tests, config and Playwright version stay as they are. Apart from the two breaks, in the runs that apply them, Retest changes nothing in the browser. It may ask the page a question of its own, such as how many elements a locator matches, and such a question changes nothing on the page.
+
+## What it sees
+
+For each test, Retest records:
+
+- **Actions** on the page: click, double click, fill, key press, typing, check, uncheck, option selection and tap.
+- **Page checks**: each `expect()` on a locator or a page that the browser decides, such as `toHaveText()` or `toBeVisible()`, with its line and whether it passed.
+- **Value checks**: each `expect()` on a plain value, such as `expect(total).toBe(47)`, from Retest's reporter.
+- **Reads**: calls that read the page and decide nothing, such as `isVisible()`, `textContent()`, `innerText()`, `getAttribute()`, `inputValue()` and `count()`.
+- **Requests** the page sends: the method, the address without its query, the status, and who answered it, the app or the test's own route.
+
+From these records come [the rules](rules.md) and [the breaks](breaks.md). No model reads them.
+
+## What it cannot see
+
+Retest sees only the browser it holds and the requests that browser sends. It cannot see:
+
+- **A test with its own browser.** A test that launches a browser itself, such as with `chromium.launch()`, or that sets its own `connectOptions`, does not go through Retest. Retest sees none of its actions, page checks or requests, so such a test is never a real pass.
+- **Requests the test sends itself.** The `request` fixture and `route.fetch()` send requests that do not come from the page. Retest does not see them, does not judge them and never breaks them.
+- **Requests to another host.** Only requests to the host the page came from, on any port, count as the app's own. A save that a page on `www.example.com` sends to `api.example.com` is never broken, and a check that passed before it was answered is not found.
+- **Earlier saves and actions.** Retest breaks only the last save and the last action before the test's last check. A weak check earlier in the test goes unseen.
+- **The app's server.** Retest answers the failed save inside the browser, so the save never reaches the app's server. A break shows how the page and the test handle a failed save, not how the server fails.
+
+## What runs differently under Retest
+
+- **Paths of downloads and videos.** While Playwright is connected to a browser server, `download.path()` and `video.path()` do not work. Use `saveAs()` instead, which works.
+- **Retries.** Every run gets `--retries=0`, also when your config sets retries. A test that passes only on a retry is failed under Retest.
+- **Several runs.** The tests run up to four times against the same app, so the app must be safe to run them against more than once. A test that creates a record with a fixed name may fail in the second run because the record is already there.
+- **Held checks.** When a page check passes while a save of the test is still open, Retest holds the test, waits up to five seconds for the answer, and then asks the check again. A test with such checks takes a little longer.

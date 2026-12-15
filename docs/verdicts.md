@@ -1,0 +1,69 @@
+# Verdicts and exit codes
+
+Retest gives every test that ran one of five verdicts and ends with an exit code. This page explains each verdict, how Retest picks it, and how to read the report.
+
+## The five verdicts
+
+| Verdict | What it means |
+| --- | --- |
+| Real pass | The test passed and kept to every rule. When Retest broke the app, the test failed, and without the break it passed again. |
+| Passed | The test passed and kept to every rule, but Retest found no save and no action before its last check to break. |
+| Proves nothing | The test passed, but a rule or a break shows that the pass says nothing about the app. |
+| Incomplete | Retest could not judge the test: the app stopped answering, or no break gave a sure result. |
+| Failed | Playwright says the test did not pass: it failed, timed out or was interrupted. |
+
+A test that Playwright skipped gets no verdict and is left out of the report.
+
+A test that only opens a page and checks what it shows gets passed. Retest has nothing to break in such a test, so it cannot tell whether the test would notice a broken app.
+
+## How Retest picks a verdict
+
+Retest goes through these questions in order and stops at the first one that applies:
+
+1. Did the app stop answering during the test's first run? Then the test is incomplete.
+2. Did the test not pass in the first run? Then it failed.
+3. Does the test break one of [the rules](rules.md)? Then it proves nothing.
+4. Is there nothing to break? Then it passed.
+5. Did the test still pass with a [break](breaks.md)? Then it proves nothing.
+6. Did the test fail with a break, and pass again without it? Then it is a real pass.
+7. Otherwise, no break gave a sure result, and the test is incomplete.
+
+A failed test gets no further look. Fix it first, then run Retest again.
+
+## Read the report
+
+The report has one line for each test, sorted by file and line:
+
+```text
+Proves nothing  tests/g-ends-loading.spec.js:3  G a test that ends on a loading state (chromium)
+                The test still passed when POST /api/cart answered 500.
+                The test still passed when the click at line 5 was skipped.
+Real pass       tests/h-control.spec.js:4  H the count and the total after adding a lamp (chromium)
+
+7 tests: 1 real pass, 6 prove nothing.
+```
+
+Each line starts with the verdict, then the file and the line where the test starts, the test's title, and the Playwright project in brackets. A test inside `test.describe()` shows the describe titles first, joined with `›`.
+
+Under a test that is not a real pass or passed, each line is one finding in plain words. The last line counts the tests and each verdict. The report is in colour when it goes to a terminal, unless the `NO_COLOR` environment variable is set.
+
+## Exit codes
+
+| Code | When |
+| --- | --- |
+| `0` | Every test is a real pass or passed. |
+| `1` | At least one test failed or proves nothing. |
+| `2` | No test failed or proves nothing, but at least one is incomplete. Also when Retest could not finish. |
+
+A run where every test is a real pass or passed exits with `0`, so a CI job passes. A test that proves nothing fails the job just as a failed test does.
+
+## When Retest cannot finish
+
+When Retest cannot finish, it prints one sentence to stderr, prints no report and exits with `2`. These are the sentences it prints:
+
+- `Retest could not find @playwright/test from /path/to/project. Install it in the project first.`
+- `Retest needs @playwright/test 1.66.0 or newer. This project has 1.65.1.`
+- `Playwright's browser server did not start.`
+- `Playwright ended without starting any test.` Check the arguments after `verify` and your Playwright config.
+- `No test ran.` Every test that Playwright started was skipped.
+- `The run was stopped with Ctrl-C.`
