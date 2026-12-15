@@ -1,20 +1,18 @@
 {
   "name": "retest",
-  "version": "0.0.0",
-  "description": "The open-source deterministic verification engine for coding agents. End-to-end tests across web, mobile, and desktop that refuse to pass when your app is broken.",
+  "version": "2.0.0-beta.0",
+  "description": "The test verification engine for AI coding agents. Runs your Playwright tests, judges every pass with fixed rules, then breaks the app and runs them again. Open-source and deterministic.",
   "keywords": [
     "testing",
     "e2e",
+    "end-to-end",
     "playwright",
-    "coding-agents",
-    "claude-code",
-    "cursor",
-    "codex",
-    "mcp",
-    "mutation-testing",
+    "playwright-test",
     "verification",
-    "mobile-testing",
-    "electron"
+    "test-verification",
+    "fault-injection",
+    "coding-agents",
+    "ai-agents"
   ],
   "type": "module",
   "license": "Apache-2.0",
