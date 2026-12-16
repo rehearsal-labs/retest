@@ -115,7 +115,7 @@ for (const row of rows) {
   });
 }
 
-test('tests that need a sign-in run again when the broken sign-in kept them from running', async () => {
+test('each test gets its own break with the other tests unchanged', async () => {
   const row = (title: string): Row => ({ name: title, title, first: {}, plan: click, broken: 'failed', verdict: 'real-pass', exitCode: 0, runs: [] });
   const chosen = [row('signs in'), row('adds an item')];
   const { parts } = fakes(chosen);
@@ -127,8 +127,64 @@ test('tests that need a sign-in run again when the broken sign-in kept them from
   };
   const result = await verify({ cwd: '/shop' }, { ...parts, runTests });
 
-  assert.deepEqual(asked, [['signs in', 'adds an item'], ['adds an item']]);
+  assert.deepEqual(asked, [['signs in'], ['adds an item']]);
   assert.deepEqual(result.tests.map(({ verdict }) => verdict), ['real-pass', 'real-pass']);
+});
+
+test('one caught break cannot hide another that was never applied', async () => {
+  const row: Row = { name: 'partial', title: 'partial', first: {}, plan: click, broken: 'failed', verdict: 'incomplete', exitCode: 2, runs: [] };
+  const { parts } = fakes([row]);
+  const result = await verify({}, { ...parts, planBreaks: () => [save, click] });
+  assert.deepEqual(result.tests[0]?.breaks.map(({ outcome }) => outcome), ['not-applied', 'caught']);
+  assert.equal(result.tests[0]?.verdict, 'incomplete');
+  assert.equal(result.exitCode, 2);
+});
+
+test('the limit bounds simultaneous reruns and preserves serial results with a shared comparison', async () => {
+  const expected = await verify({}, fakes(rows).parts);
+  for (const limit of [undefined, 1, 2, 8]) {
+    const { parts, runs } = fakes(rows);
+    let active = 0;
+    let peak = 0;
+    const runTests: Parts['runTests'] = async (options) => {
+      const run = await parts.runTests!(options);
+      if (options.kind === 'first') return limit === undefined ? run : { ...run, concurrency: limit };
+      peak = Math.max(peak, ++active);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (options.breaks?.has('adds an item')) await new Promise<void>((resolve) => setImmediate(resolve));
+      active--;
+      return run;
+    };
+    const result = await verify({}, { ...parts, runTests });
+    assert.equal(peak, Math.min(limit ?? 1, 3));
+    assert.equal(runs.filter((kind) => kind === 'control').length, 1);
+    assert.deepEqual(result, expected);
+  }
+});
+
+test('a runner error stops queued breaks and waits for active runs to settle', async () => {
+  const { parts } = fakes(rows);
+  let started = 0;
+  let finished = 0;
+  const runTests: Parts['runTests'] = async (options) => {
+    const run = await parts.runTests!(options);
+    if (options.kind === 'first') return { ...run, concurrency: 2 };
+    if (options.breaks) {
+      if (++started === 1) throw new Error('Runner stopped.');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      finished++;
+    }
+    return run;
+  };
+  const result = await verify({}, { ...parts, runTests });
+  assert.deepEqual([result.exitCode, result.error, result.tests, started, finished], [2, 'Runner stopped.', [], 2, 1]);
+});
+
+test('the public result omits save addresses and selectors', async () => {
+  const result = await verify({}, fakes(rows).parts);
+  const output = JSON.stringify(result);
+  assert.equal(output.includes(save.url), false);
+  assert.equal(output.includes(click.selector), false);
 });
 
 test('a run that rejects gives the error and exit code 2', async () => {
