@@ -23,7 +23,7 @@ const eight: Record<string, Seen> = {
     breaks: ['failed-save survived', 'skipped-action survived'],
   },
   C: { verdict: 'proves-nothing', reasons: ['failed-check-ignored'], breaks: [] },
-  D: { verdict: 'proves-nothing', reasons: ['no-check'], breaks: [] },
+  D: { verdict: 'proves-nothing', reasons: ['survived-skipped-action'], breaks: ['skipped-action survived'] },
   F: { verdict: 'proves-nothing', reasons: ['checked-too-early'], breaks: [] },
   G: {
     verdict: 'proves-nothing',
