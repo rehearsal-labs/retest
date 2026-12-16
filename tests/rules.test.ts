@@ -15,7 +15,7 @@ interface Row {
 
 const cart = 'http://127.0.0.1:4411/api/cart';
 const early = { save: 'POST /api/cart', holdsAfter: false };
-const absent = { expression: 'to.be.hidden', absence: true, matchedNothing: true } as const;
+const click = { at: 10, kind: 'click', selector: '#add', place: place(10) };
 
 const rows: Row[] = [
   {
@@ -37,10 +37,10 @@ const rows: Row[] = [
     finding: { reason: 'checked-too-early', place: place(9), words: 'The check at line 9 passed before the app answered POST /api/cart. After the answer the check no longer holds.' },
   },
   {
-    name: 'every check matched nothing',
-    record: { pageChecks: [pageCheck(6, absent)] },
-    reasons: ['matched-nothing'],
-    finding: { reason: 'matched-nothing', place: place(6), words: 'The locator at line 6 matched nothing, and the test never used it for anything else.' },
+    name: 'every check comes before the first action',
+    record: { pageChecks: [pageCheck(6)], actions: [click] },
+    reasons: ['no-check'],
+    finding: { reason: 'no-check', place: place(10), words: 'This test checks nothing after the click at line 10.' },
   },
   {
     name: 'the test answered its own save',
@@ -54,8 +54,13 @@ const rows: Row[] = [
     reasons: [],
   },
   {
-    name: 'an absence check that matched nothing beside a real check',
-    record: { pageChecks: [pageCheck(5, absent), pageCheck(8)] },
+    name: 'a sign-in other tests depend on',
+    record: { setup: true, actions: [click] },
+    reasons: [],
+  },
+  {
+    name: 'a check and then a cleanup in an after hook',
+    record: { pageChecks: [pageCheck(5)], body: { from: 0, to: 8 }, actions: [click] },
     reasons: [],
   },
   {
@@ -90,9 +95,11 @@ test('judge names every rule that applies to a passed test, in order, and nothin
 function passedRecord(change: Partial<TestRecord>): TestRecord {
   return {
     test: { id: 'cart-1', project: 'chromium', file: 'tests/cart.spec.ts', line: 3, title: ['adds a shirt to the cart'] },
+    listed: 'tests/cart.spec.ts',
     status: 'passed',
     started: 0,
     ended: 100,
+    body: { from: 0, to: 100 },
     actions: [],
     pageChecks: [],
     valueChecks: [],
@@ -108,7 +115,7 @@ function place(line: number): Place {
 
 /** A passed check of the cart's count. Its line is also its time, so checks run in line order. */
 function pageCheck(line: number, change: Partial<PageCheck> = {}): PageCheck {
-  return { at: line, ended: line, expression: 'to.have.text', selector: '.count', negated: false, passed: true, place: place(line), absence: false, ...change };
+  return { at: line, ended: line, expression: 'to.have.text', selector: '.count', negated: false, passed: true, place: place(line), ...change };
 }
 
 /** A save of the cart that the app answered. */
