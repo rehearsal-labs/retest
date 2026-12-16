@@ -22,7 +22,7 @@ If the lock is busy, wait 60 seconds and try again. `npm test` includes `tests/s
 
 ## 2. Run Retest on the shop
 
-`tests/fixtures/shop/` holds a small lamp shop and nine tests, A to I, one for each case. Read the report itself after any change to `src/relay.ts`, `src/reporter.ts`, `src/record.ts`, `src/run.ts` or `src/playwright.ts`, and after any change to a verdict or the report:
+`tests/fixtures/shop/` holds a small lamp shop and nine tests, A to I, one for each case, and three, J to L, that cover a shared login. Read the report itself after any change to `src/relay.ts`, `src/reporter.ts`, `src/record.ts`, `src/run.ts` or `src/playwright.ts`, and after any change to a verdict or the report:
 
 ```sh
 npm run build
@@ -36,14 +36,15 @@ In each of Chromium, Firefox and WebKit, the first command must give:
 | Test | Verdict | Finding |
 | --- | --- | --- |
 | A | Proves nothing | This test checks nothing. |
-| B | Proves nothing | The locator at line 6 matched nothing. |
+| B | Proves nothing | The test still passed with the save answered with 500 and with the click skipped. |
 | C | Proves nothing | The check at line 8 failed and the test still passed. |
 | D | Proves nothing | This test checks nothing, with one read. |
 | F | Proves nothing | The check at line 6 passed before the app answered. |
 | G | Proves nothing | Both breaks survived. |
 | H | Real pass | Both breaks were caught. |
+| I | Real pass | Both breaks were caught. |
 
-It exits with `1`. The second command runs E alone, because E stops the shop. E is incomplete because the app stopped answering, and the command exits with `2`. Run it with `--project=firefox` and `--project=webkit` too when the change touches those browsers.
+J and K are real passes and L is passed, in Chromium only. The command exits with `1`. The second command runs E alone, because E stops the shop. E is incomplete because the app stopped answering, and the command exits with `2`. Run it with `--project=firefox` and `--project=webkit` too when the change touches those browsers.
 
 The shop listens on port 4411, so run one shop run at a time, or set `SHOP_PORT` to another port.
 

@@ -31,7 +31,7 @@ The shop listens on port 4411, so run one `npm test` at a time. The CI workflow 
 
 ## Run Retest on the shop
 
-`tests/fixtures/shop/` holds a small lamp shop and nine Playwright tests, A to I, one for each case Retest must tell apart. `tests/shop.test.ts` checks the verdict of each of them in three browsers. To see the report itself after a change, build and run Retest there:
+`tests/fixtures/shop/` holds a small lamp shop and nine Playwright tests, A to I, one for each case Retest must tell apart. `tests/shop.test.ts` checks the verdict of each of them in three browsers. Three more tests cover a shared login in Chromium: J signs in, K uses the session, and L runs without it. To see the report itself after a change, build and run Retest there:
 
 ```sh
 npm run build

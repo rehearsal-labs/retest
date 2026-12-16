@@ -31,7 +31,7 @@ Read `README.md`, `CONTRIBUTING.md`, `src/types.ts` and the files you change bef
 | `src/cli.ts` | The `retest` command: runs `verify()`, prints the report, sets the exit code. |
 | `src/index.ts` | The public exports: `verify` and the types. |
 | `src/types.ts` | The shapes every part shares: records, breaks, findings, verdicts, the result. |
-| `src/verify.ts` | Runs the tests up to four times and gives each test its verdict and the exit code. |
+| `src/verify.ts` | Runs the tests, breaks them one kind at a time and gives each test its verdict and the exit code. |
 | `src/run.ts` | One run of the project's Playwright behind the relay. Leaves no process alive when it settles. |
 | `src/playwright.ts` | Finds the project's `@playwright/test`, checks its version, starts Playwright's `run-server`. |
 | `src/relay.ts` | The WebSocket relay between Playwright's workers and the browser server. Records actions, checks, reads and requests, and applies the breaks. |
@@ -40,7 +40,7 @@ Read `README.md`, `CONTRIBUTING.md`, `src/types.ts` and the files you change bef
 | `src/rules.ts` | `judge()`: the rules for a test that passed. |
 | `src/breaks.ts` | `planBreaks()` and `outcomeOf()`: which save and action to break, and what each break showed. |
 | `src/report.ts` | The report as text. |
-| `tests/` | Node test files, and `tests/fixtures/shop/`: a small lamp shop and nine Playwright tests, A to I. |
+| `tests/` | Node test files, and `tests/fixtures/shop/`: a small lamp shop and nine Playwright tests, A to I, and J to L, which cover a shared login. |
 | `docs/` | The docs site (Nuxt) and its Markdown pages. The page order is `USER_PAGE_ORDER` in `docs/shared/docs-source.ts`. |
 | `skill/` | The skill for coding agents that ships in the package. |
 
