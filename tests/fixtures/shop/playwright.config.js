@@ -1,4 +1,4 @@
-// Retest's own test project: the lamp shop and nine tests, A to I, in three browsers.
+// Retest's own test project: the lamp shop and nine tests, A to I, in three browsers, and J to L, which share a login.
 // Playwright starts a new shop for each run with a new random password. E stops the shop, so it runs alone:
 //   the eight:  playwright test --project=chromium --grep-invert "shop killed"
 //   E:          playwright test --project=chromium --grep "shop killed"
@@ -10,6 +10,8 @@ import { defineConfig } from '@playwright/test';
 // The workers load this file again and keep what the runner set.
 process.env.SHOP_PORT ||= '4411';
 process.env.SHOP_PASSWORD ||= randomBytes(12).toString('hex');
+const session = path.join(tmpdir(), 'retest-shop-session.json');
+const testIgnore = '**/shared-login/**';
 
 export default defineConfig({
   testDir: './tests',
@@ -23,8 +25,10 @@ export default defineConfig({
     env: { SHOP_PORT: process.env.SHOP_PORT, SHOP_PASSWORD: process.env.SHOP_PASSWORD },
   },
   projects: [
-    { name: 'chromium', use: { browserName: 'chromium' } },
-    { name: 'firefox', use: { browserName: 'firefox' } },
-    { name: 'webkit', use: { browserName: 'webkit' } },
+    { name: 'chromium', testIgnore, use: { browserName: 'chromium' } },
+    { name: 'firefox', testIgnore, use: { browserName: 'firefox' } },
+    { name: 'webkit', testIgnore, use: { browserName: 'webkit' } },
+    { name: 'sign-in', testMatch: '**/*.setup.js', metadata: { session } },
+    { name: 'signed-in', testMatch: '**/shared-login/*.spec.js', dependencies: ['sign-in'], use: { storageState: session } },
   ],
 });
