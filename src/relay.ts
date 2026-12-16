@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { urlSource } from './breaks.ts';
@@ -9,7 +10,7 @@ import type { ReporterMessage } from './reporter.ts';
 import type { Break, Place } from './types.ts';
 
 const NETWORK = ['request', 'response', 'requestFinished', 'requestFailed'];
-const ACTIONS = new Set(['click', 'dblclick', 'fill', 'press', 'type', 'check', 'uncheck', 'selectOption', 'tap']);
+const ACTIONS = new Set(['click', 'dblclick', 'fill', 'press', 'type', 'check', 'uncheck', 'selectOption', 'tap', 'keyboardPress', 'keyboardType', 'keyboardInsertText']);
 const READS = new Set(['isVisible', 'isHidden', 'isEnabled', 'isDisabled', 'isEditable', 'isChecked', 'textContent', 'innerText', 'innerHTML', 'getAttribute', 'inputValue', 'queryCount']);
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // The WebSocket handshake makes these anew for the upstream socket. Every other upgrade header goes through unchanged.
@@ -33,6 +34,9 @@ interface Params {
   guid?: string;
   initializer?: { url?: string; method?: string; isNavigationRequest?: boolean; frame?: Ref; mainFrame?: Ref; request?: Ref; status?: number };
   selector?: string;
+  state?: 'visible' | 'hidden' | 'attached' | 'detached';
+  strict?: boolean;
+  omitReturnValue?: boolean;
   expression?: string;
   isNot?: boolean;
   event?: string;
@@ -65,7 +69,10 @@ interface Request extends SeenRequest {
   /** The request a `failed-save` break answers with 500. */
   target?: { test: string; answered?: true };
 }
-type Call = { check: { at: number; guid: string; params: Params; place?: Place } } | { fulfil: Request };
+type Call =
+  | { check: { at: number; guid: string; params: Params; place?: Place } }
+  | { wait: { at: number; selector: string; state: string; place?: Place } }
+  | { fulfil: Request };
 /** A passed page check, the frame it ran in, and the test's own saves that were still open when it passed. */
 interface LastCheck {
   check: SeenCheck;
@@ -103,7 +110,7 @@ export interface Relay {
 }
 
 /** Starts the relay between the tests' Playwright and Playwright's server at `upstream`, applying `breaks` by test id. */
-export async function startRelay(upstream: string, breaks: ReadonlyMap<string, Break>): Promise<Relay> {
+export async function startRelay(upstream: string, breaks: ReadonlyMap<string, Break>, cwd: string): Promise<Relay> {
   const token = randomBytes(16).toString('hex');
   const seen: Observations = { tests: [], steps: [], actions: [], pageChecks: [], reads: [], requests: [], unreachable: [], applied: new Map() };
   const connections = new Set<Connection>();
@@ -133,6 +140,7 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     socket.on('error', () => undefined);
     socket.on('message', (data) => {
       const message = parse<ReporterMessage>(data);
+      if (message?.kind === 'finished') seen.finished = message;
       if (message?.kind === 'test') {
         // A test that begins again is a retry. Its steps, its break and the counts its break goes by start anew.
         if (seen.tests.some((entry) => entry.id === message.id)) {
@@ -151,6 +159,7 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
         const test = seen.tests.findLast((entry) => entry.id === message.test);
         if (test) {
           test.status = message.status;
+          if (message.failure) test.failure = message.failure;
           test.ended = message.ended;
         }
       }
@@ -245,6 +254,10 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const place = metadata?.location && { place: metadata.location };
     const selector = params.selector ?? '';
     if (method === 'expect') conn.calls.set(id, { check: { at, guid, params, ...place } });
+    // Playwright also resolves a locator internally by waiting for a strict attached handle.
+    if (method === 'waitForSelector' && !(params.strict && params.state === 'attached' && !params.omitReturnValue)) {
+      conn.calls.set(id, { wait: { at, selector, state: params.state ?? 'visible', ...place } });
+    }
     if (READS.has(method)) seen.reads.push({ worker: conn.worker, at, kind: method, selector, ...place });
     if (!ACTIONS.has(method)) return undefined;
     const action: SeenAction = { worker: conn.worker, at, kind: method, selector, ...place };
@@ -254,8 +267,8 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const plan = test && breaks.get(test.id);
     if (!test || plan?.kind !== 'skipped-action') return undefined;
     // The place names the call. Its selector may hold a value the test makes anew in each run.
-    const { line, column } = metadata?.location ?? {};
-    const same = method === plan.action && (plan.place ? line === plan.place.line && column === plan.place.column : selector === plan.selector);
+    const { file, line, column } = metadata?.location ?? {};
+    const same = method === plan.action && (plan.place ? file !== undefined && path.relative(cwd, file) === plan.place.file && line === plan.place.line && column === plan.place.column : selector === plan.selector);
     if (!same || count(`${test.id} action`) !== plan.occurrence) return undefined;
     action.skipped = true;
     seen.applied.set(test.id, at);
@@ -286,6 +299,19 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const call = id === undefined ? undefined : conn.calls.get(id);
     if (id !== undefined) conn.calls.delete(id);
     if (call && 'check' in call) return onCheck(conn, call.check, message, at);
+    if (call && 'wait' in call && conn.worker !== undefined) {
+      const { state, ...wait } = call.wait;
+      // A successful wait observed a condition. A timeout can also be synchronization or cleanup.
+      if (message.error) {
+        seen.reads.push({ ...wait, worker: conn.worker, kind: 'waitForSelector' });
+      } else {
+        seen.pageChecks.push({
+          ...wait, worker: conn.worker, ended: at, expression: `waitForSelector:${state}`,
+          negated: state === 'hidden' || state === 'detached', passed: true,
+        });
+      }
+      return;
+    }
     if (call && 'fulfil' in call && message.error === undefined && call.fulfil.target) {
       call.fulfil.target.answered = true;
       checkApplied(call.fulfil);
@@ -350,14 +376,16 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const url = new URL(object.url);
     const page = conn.objects.get(pageGuid ?? object.parent);
     const pageUrl = conn.objects.get(page?.mainFrame ?? '')?.url ?? '';
-    // A page's own host is where its main frame came from. A navigation of the main frame goes to the page's own host.
-    const own = (object.navigation === true && object.frame === page?.mainFrame) || (URL.canParse(pageUrl) && new URL(pageUrl).hostname === url.hostname);
+    // A form can navigate the main frame to a different host. Only the initial page load has no source host.
+    const source = URL.canParse(pageUrl) ? new URL(pageUrl).hostname : '';
+    const own = source ? source === url.hostname : object.navigation === true && object.frame === page?.mainFrame && SAFE_METHODS.has(object.method);
     const request: Request = { worker, at, method: object.method, url: `${url.origin}${url.pathname}`, own, save: !SAFE_METHODS.has(object.method), answeredBy: 'app', context };
+    if (object.navigation && object.frame && object.frame === page?.mainFrame) request.mainFrame = true;
     seen.requests.push(request);
     conn.requests.set(guid, request);
     const test = testAt(seen.tests, worker, at);
     const plan = test && breaks.get(test.id);
-    if (!test || plan?.kind !== 'failed-save' || plan.method !== request.method || !new RegExp(`^${urlSource(plan.url)}$`).test(request.url)) return;
+    if (!own || !test || plan?.kind !== 'failed-save' || plan.method !== request.method || !new RegExp(`^${urlSource(plan.url)}$`).test(request.url)) return;
     if (count(`${test.id} save`) === plan.occurrence) request.target = { test: test.id };
   }
 
@@ -407,7 +435,7 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const again = await ask(conn, last.frame, 'expect', last.params, 1000);
     // Only a clear answer counts: the check held, or it failed as a check. A page that is gone gives neither.
     if (again.error === undefined || again.error.error?.name === 'ExpectError') {
-      last.check.early = { save: `${save.method} ${new URL(save.url).pathname}`, holdsAfter: again.error === undefined };
+      last.check.early = { save: save.method, holdsAfter: again.error === undefined };
     }
   }
 
