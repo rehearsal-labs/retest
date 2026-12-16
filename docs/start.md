@@ -33,9 +33,9 @@ npx retest verify tests/cart.spec.ts --project=chromium
 First you see Playwright's own output, because the first run is an ordinary Playwright run with your reporters. Retest then runs the tests again, quietly, and prints one line before each of those runs:
 
 ```text
+Running the tests again with no break, to compare.
 Running the tests again with a failed save in 2 tests.
 Running the tests again with a skipped action in 2 tests.
-Running the tests again with no break, to compare.
 ```
 
 At the end it prints the report: one line for each test with its verdict, what Retest found under each test that proves nothing or is incomplete, and a summary.

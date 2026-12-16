@@ -42,7 +42,9 @@ The first run is an ordinary Playwright run with your reporters, so it writes th
 
 ## Plan for the extra runs
 
-Retest runs the tests up to four times, and a test that fails with a break waits until its check times out. Set `timeout-minutes` with that in mind.
+Retest usually runs the tests four times, and a test that fails with a break waits until its check times out. [Tests that depend on each other](breaks.md) may take more runs. Set `timeout-minutes` with that in mind.
+
+With `--shard`, each job gives verdicts for the tests of its own shard. The later runs take whole files, so they may also run other tests of the same files.
 
 The app under test sees every run. Each run is a new `playwright test`, so a `webServer` in your config starts the app again for each run, unless it reuses a server that is already running. When the app keeps data, such as a database, give the job a fresh copy, and let each test create its own data so it can run more than once.
 
