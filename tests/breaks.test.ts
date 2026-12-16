@@ -10,9 +10,11 @@ const orders = 'http://127.0.0.1:4411/api/orders';
 function record(parts: Partial<TestRecord>): TestRecord {
   return {
     test: { id: 'cart-1', project: 'chromium', file: 'cart.spec.ts', line: 3, title: ['adds an item'] },
+    listed: 'cart.spec.ts',
     status: 'passed',
     started: 0,
     ended: 100,
+    body: { from: 0, to: 100 },
     actions: [],
     pageChecks: [],
     valueChecks: [],
@@ -35,7 +37,7 @@ function place(line: number): Place {
 }
 
 function pageCheck(ended: number): PageCheck {
-  return { at: ended - 1, ended, expression: 'to.have.text', selector: '#total', negated: false, passed: true, absence: false };
+  return { at: ended - 1, ended, expression: 'to.have.text', selector: '#total', negated: false, passed: true };
 }
 
 function valueCheck(ended: number): ValueCheck {
@@ -71,9 +73,25 @@ const plans: { name: string; record: Partial<TestRecord>; breaks: Break[] }[] = 
   {
     name: 'the last action before the last passed check is chosen, also when that check is a value check',
     record: { actions: [click(10, 4), click(20, 5), click(40, 6)], pageChecks: [pageCheck(15)], valueChecks: [valueCheck(30)] },
-    breaks: [{ kind: 'skipped-action', position: 2, action: 'click', selector: '#button-5', place: place(5) }],
+    breaks: [{ kind: 'skipped-action', occurrence: 1, action: 'click', selector: '#button-5', place: place(5) }],
+  },
+  {
+    name: 'the second click at the same place gets occurrence 2, whatever else the test clicked',
+    record: { actions: [click(5, 4), click(10, 5), click(20, 5)], pageChecks: [pageCheck(30)] },
+    breaks: [{ kind: 'skipped-action', occurrence: 2, action: 'click', selector: '#button-5', place: place(5) }],
+  },
+  {
+    name: 'a sign-in before the test is not broken',
+    record: { body: { from: 25, to: 100 }, actions: [click(10, 4)], requests: [save(20, cart)], pageChecks: [pageCheck(30)] },
+    breaks: [],
   },
 ];
+
+test('planBreaks: a part of the address that is new in each run is *', () => {
+  const first = record({ requests: [save(10, 'http://127.0.0.1:4411/users/ann/notes/new')], pageChecks: [pageCheck(30)] });
+  const again = record({ requests: [save(10, 'http://127.0.0.1:4411/users/bob/notes/new')] });
+  assert.deepEqual(planBreaks(first, again), [{ kind: 'failed-save', method: 'POST', url: 'http://127.0.0.1:4411/users/*/notes/new', occurrence: 1 }]);
+});
 
 for (const row of plans) {
   test(`planBreaks: ${row.name}`, () => {
@@ -82,7 +100,7 @@ for (const row of plans) {
 }
 
 const failedSave: Break = { kind: 'failed-save', method: 'POST', url: cart, occurrence: 1 };
-const skippedClick: Break = { kind: 'skipped-action', position: 2, action: 'click', selector: '#button-5', place: place(5) };
+const skippedClick: Break = { kind: 'skipped-action', occurrence: 1, action: 'click', selector: '#button-5', place: place(5) };
 
 function run(plan: Break, parts: Partial<TestRecord>): TestRecord {
   return record({ applied: { break: plan, at: 50 }, ...parts });
