@@ -28,7 +28,7 @@ const rows: Row[] = [
     name: 'only reads',
     record: { reads: [{ at: 4, kind: 'isVisible', selector: '.count' }, { at: 7, kind: 'textContent', selector: '.count' }] },
     reasons: ['no-check'],
-    finding: { reason: 'no-check', words: 'This test checks nothing. It read the page 2 times and decided nothing with a check.' },
+    finding: { reason: 'no-check', words: 'Retest saw no Playwright check in the test body. It read the page 2 times.' },
   },
   {
     name: 'the last check passed too early',
@@ -40,13 +40,13 @@ const rows: Row[] = [
     name: 'every check comes before the first action',
     record: { pageChecks: [pageCheck(6)], actions: [click] },
     reasons: ['no-check'],
-    finding: { reason: 'no-check', place: place(10), words: 'This test checks nothing after the click at line 10.' },
+    finding: { reason: 'no-check', place: place(10), words: 'Retest saw no Playwright check after the click at line 10.' },
   },
   {
     name: 'the test answered its own save',
     record: { requests: [request({ answeredBy: 'test' })] },
     reasons: ['no-check', 'faked-answer'],
-    finding: { reason: 'faked-answer', words: 'The test answered POST /api/cart itself, so the app never handled the save.' },
+    finding: { reason: 'faked-answer', words: 'A test route supplied the POST response. Retest cannot tell whether the app handled the save.' },
   },
   {
     name: 'one real passed check',
@@ -57,6 +57,11 @@ const rows: Row[] = [
     name: 'a sign-in other tests depend on',
     record: { setup: true, actions: [click] },
     reasons: [],
+  },
+  {
+    name: 'a login assertion in a hook does not check the test body',
+    record: { pageChecks: [pageCheck(5)], body: { from: 10, to: 18 }, valueChecks: [{ at: 20, ended: 21, name: 'toBe', passed: true }] },
+    reasons: ['no-check'],
   },
   {
     name: 'a check and then a cleanup in an after hook',
