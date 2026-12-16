@@ -25,6 +25,8 @@ const realParts: Parts = {
 interface Pending {
   record: TestRecord;
   plans: Break[];
+  /** The test in the run with no break. */
+  control?: TestRecord | undefined;
 }
 
 /** Runs the project's tests, judges every pass, breaks the app from outside and runs again. Never throws. */
@@ -40,6 +42,15 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
     if (looks.length === 0) return { playwright, tests: [], exitCode: 2, error: 'No test ran.' };
 
     const pending = looks.filter((look) => 'plans' in look);
+    if (pending.length > 0) {
+      // Before any break: it shows which tests pass twice, and which parts of a save's address are new in each run.
+      use.note('Running the tests again with no break, to compare.');
+      const { tests } = await use.runTests({ cwd, args, kind: 'control', only: filesOf(pending) });
+      for (const look of pending) {
+        look.control = tests.find((record) => record.test.id === look.record.test.id);
+        look.plans = use.planBreaks(look.record, look.control);
+      }
+    }
     const runs = new Map<RunKind, Map<string, TestRecord>>();
     const brokenRecord = (id: string, plan: Break): TestRecord | undefined => runs.get(plan.kind)?.get(id);
     for (const kind of ['failed-save', 'skipped-action'] as const) {
@@ -48,27 +59,23 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
         const plan = plans.find((candidate) => candidate.kind === kind);
         if (plan) breaks.set(record.test.id, plan);
       }
-      if (breaks.size === 0) continue;
       const what = kind === 'failed-save' ? 'a failed save' : 'a skipped action';
-      use.note(`Running the tests again with ${what} in ${breaks.size} ${breaks.size === 1 ? 'test' : 'tests'}.`);
-      runs.set(kind, byId((await use.runTests({ cwd, args, kind, breaks })).tests));
-    }
-
-    const notPassed = pending.some(({ record, plans }) =>
-      plans.some((plan) => {
-        const broken = brokenRecord(record.test.id, plan);
-        return broken !== undefined && broken.status !== 'passed';
-      }),
-    );
-    if (notPassed) {
-      use.note('Running the tests again with no break, to compare.');
-      runs.set('control', byId((await use.runTests({ cwd, args, kind: 'control' })).tests));
+      const ran = new Map<string, TestRecord>();
+      runs.set(kind, ran);
+      // A test that fails under its own break, such as a sign-in, keeps the tests that need it from running.
+      // Those run again without that break, until every test had its turn or a run brings none further.
+      for (let before = 0; breaks.size > 0 && breaks.size !== before; ) {
+        before = breaks.size;
+        use.note(`Running the tests again with ${what} in ${before} ${before === 1 ? 'test' : 'tests'}.`);
+        for (const record of (await use.runTests({ cwd, args, kind, breaks, only: filesOf(pending.filter(({ record }) => breaks.has(record.test.id))) })).tests) {
+          if (record.status !== 'skipped' && breaks.delete(record.test.id)) ran.set(record.test.id, record);
+        }
+      }
     }
 
     const tests = looks.map((look) => {
       if (!('plans' in look)) return look;
-      const { record, plans } = look;
-      const control = runs.get('control')?.get(record.test.id);
+      const { record, plans, control } = look;
       return afterBreaks(record, plans.map((plan) => use.outcomeOf(plan, brokenRecord(record.test.id, plan), control)));
     });
     return { playwright, tests, exitCode: exitCodeOf(tests) };
@@ -76,6 +83,8 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
     return { playwright, tests: [], exitCode: 2, error: error instanceof Error ? error.message : String(error) };
   }
 }
+
+const filesOf = (looks: Pending[]): string[] => [...new Set(looks.map(({ record }) => record.listed))];
 
 /** Verdicts 1 to 4, from the first run alone, or the breaks still to try. */
 function firstLook(record: TestRecord, use: Parts): TestResult | Pending {
@@ -107,10 +116,6 @@ function survivedFinding({ break: plan, words }: BreakResult): Finding {
 
 function testResult(record: TestRecord, verdict: Verdict, findings: Finding[] = [], breaks: BreakResult[] = []): TestResult {
   return { test: record.test, status: record.status, verdict, findings, breaks };
-}
-
-function byId(records: TestRecord[]): Map<string, TestRecord> {
-  return new Map(records.map((record) => [record.test.id, record]));
 }
 
 function exitCodeOf(tests: TestResult[]): 0 | 1 | 2 {

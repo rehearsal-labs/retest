@@ -21,7 +21,7 @@ interface Row {
 }
 
 const save: Break = { kind: 'failed-save', method: 'POST', url: 'http://127.0.0.1:4411/api/cart', occurrence: 1 };
-const click: Break = { kind: 'skipped-action', position: 1, action: 'click', selector: '#remove', place: { file: 'tests/shop.spec.ts', line: 5, column: 3 } };
+const click: Break = { kind: 'skipped-action', occurrence: 1, action: 'click', selector: '#remove', place: { file: 'tests/shop.spec.ts', line: 5, column: 3 } };
 
 // One row for each verdict rule of the contract, in its order.
 const rows: Row[] = [
@@ -37,7 +37,7 @@ const rows: Row[] = [
     runs: ['first'],
   },
   { name: 'there is nothing to break', title: 'opens empty', first: {}, verdict: 'passed', exitCode: 0, runs: ['first'] },
-  { name: 'a break survived', title: 'adds an item', first: {}, plan: save, broken: 'passed', verdict: 'proves-nothing', exitCode: 1, runs: ['first', 'failed-save'] },
+  { name: 'a break survived', title: 'adds an item', first: {}, plan: save, broken: 'passed', verdict: 'proves-nothing', exitCode: 1, runs: ['first', 'control', 'failed-save'] },
   {
     name: 'a break was caught',
     title: 'removes an item',
@@ -46,9 +46,9 @@ const rows: Row[] = [
     broken: 'failed',
     verdict: 'real-pass',
     exitCode: 0,
-    runs: ['first', 'skipped-action', 'control'],
+    runs: ['first', 'control', 'skipped-action'],
   },
-  { name: 'the break never came up', title: 'keeps the item after a reload', first: {}, plan: save, verdict: 'incomplete', exitCode: 2, runs: ['first', 'failed-save'] },
+  { name: 'the break never came up', title: 'keeps the item after a reload', first: {}, plan: save, verdict: 'incomplete', exitCode: 2, runs: ['first', 'control', 'failed-save'] },
 ];
 
 const outcomeWords: Record<Outcome, string> = {
@@ -61,9 +61,11 @@ const outcomeWords: Record<Outcome, string> = {
 function record(row: Row, parts: Partial<TestRecord> = {}): TestRecord {
   return {
     test: { id: row.title, project: 'chromium', file: 'tests/shop.spec.ts', line: 3 + 10 * rows.indexOf(row), title: ['cart', row.title] },
+    listed: 'tests/shop.spec.ts',
     status: 'passed',
     started: 0,
     ended: 100,
+    body: { from: 0, to: 100 },
     actions: [],
     pageChecks: [],
     valueChecks: [],
@@ -112,6 +114,22 @@ for (const row of rows) {
     assert.deepEqual([result.tests[0]?.verdict, result.exitCode, runs], [row.verdict, row.exitCode, row.runs]);
   });
 }
+
+test('tests that need a sign-in run again when the broken sign-in kept them from running', async () => {
+  const row = (title: string): Row => ({ name: title, title, first: {}, plan: click, broken: 'failed', verdict: 'real-pass', exitCode: 0, runs: [] });
+  const chosen = [row('signs in'), row('adds an item')];
+  const { parts } = fakes(chosen);
+  const asked: string[][] = [];
+  const runTests: Parts['runTests'] = async (options) => {
+    if (options.breaks) asked.push([...options.breaks.keys()]);
+    const run = await parts.runTests!(options);
+    return options.breaks?.has('signs in') ? { ...run, tests: run.tests.filter((item) => item.test.id === 'signs in') } : run;
+  };
+  const result = await verify({ cwd: '/shop' }, { ...parts, runTests });
+
+  assert.deepEqual(asked, [['signs in', 'adds an item'], ['adds an item']]);
+  assert.deepEqual(result.tests.map(({ verdict }) => verdict), ['real-pass', 'real-pass']);
+});
 
 test('a run that rejects gives the error and exit code 2', async () => {
   const runTests = async (): Promise<never> => {
