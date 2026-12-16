@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +43,15 @@ export async function runTests(options: RunOptions): Promise<Run> {
       PW_TEST_REPORTER: output ? undefined : reporter,
       PLAYWRIGHT_HTML_OPEN: 'never',
     };
-    const args = ['test', ...options.args, '--retries=0', ...(output ? [`--reporter=${reporter}`, `--output=${output}`] : [])];
+    const args = ['test', ...options.args, '--retries=0'];
+    // Playwright empties its output folder, so it gets one inside.
+    if (output) args.push(`--reporter=${reporter}`, `--output=${path.join(output, 'results')}`);
+    if (output && options.only) {
+      // The first run already took its shard, so the files it ran are not split again.
+      const list = path.join(output, 'retest-files.txt');
+      await writeFile(list, options.only.join('\n'));
+      args.push(`--test-list=${list}`, '--shard=1/1');
+    }
     test = spawn(process.execPath, [playwright.cli, ...args], { cwd: options.cwd, env, stdio: quiet ? 'ignore' : 'inherit' });
     await exitOf(test);
     if (interrupted) throw new Error(STOPPED);
