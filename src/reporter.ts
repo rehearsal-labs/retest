@@ -10,6 +10,9 @@ interface TestCase {
   titlePath(): string[];
   parent: { project(): { name: string } | undefined };
 }
+interface Config {
+  projects: Array<{ dependencies: string[]; teardown?: string }>;
+}
 interface TestResult {
   workerIndex: number;
   startTime: Date;
@@ -27,9 +30,11 @@ interface TestStep {
 
 /** What the reporter tells the relay, one JSON message each. Files are absolute. */
 export type ReporterMessage =
-  | { kind: 'test'; id: string; project: string; file: string; line: number; title: string[]; worker: number; started: number }
+  | { kind: 'test'; id: string; project: string; file: string; line: number; title: string[]; listed: string; setup: boolean; worker: number; started: number }
   /** An `expect` step. `outer` holds the ids of the `expect` steps around it, innermost first. */
   | { kind: 'step'; test: string; id: number; outer: number[]; title: string; place?: Place; started: number; ended: number; passed: boolean }
+  /** The test's own code began (`from`) or ended (`to`). Its fixtures and hooks run outside this time. */
+  | { kind: 'body'; test: string; from?: number; to?: number }
   | { kind: 'end'; test: string; status: Status; ended: number };
 
 /** Tells Retest's relay which test runs on which worker, and how each check ended. Prints nothing. */
@@ -38,6 +43,8 @@ export default class RetestReporter {
   #waiting: string[] = [];
   #ids = new WeakMap<TestStep, number>();
   #nextId = 1;
+  /** The projects other projects depend on, and their teardown projects. */
+  #setups = new Set<string>();
 
   constructor() {
     // Playwright builds its reporters before it starts the workers and the web server, so they never get the address.
@@ -56,13 +63,24 @@ export default class RetestReporter {
     return false;
   }
 
+  onBegin(config: Config): void {
+    this.#setups = new Set(config.projects.flatMap(({ dependencies, teardown }) => [...dependencies, ...(teardown ? [teardown] : [])]));
+  }
+
   onTestBegin(test: TestCase, result: TestResult): void {
     const { file, line } = test.location;
     const project = test.parent.project()?.name ?? '';
-    this.#send({ kind: 'test', id: test.id, project, file, line, title: test.titlePath().slice(3), worker: result.workerIndex, started: result.startTime.getTime() });
+    const [, , spec, ...title] = test.titlePath();
+    const listed = `${project ? `[${project}] › ` : ''}${spec}`;
+    this.#send({ kind: 'test', id: test.id, project, file, line, title, listed, setup: this.#setups.has(project), worker: result.workerIndex, started: result.startTime.getTime() });
+  }
+
+  onStepBegin(test: TestCase, _result: TestResult, step: TestStep): void {
+    if (step.category === 'hook' && step.title === 'After Hooks') this.#send({ kind: 'body', test: test.id, to: step.startTime.getTime() });
   }
 
   onStepEnd(test: TestCase, _result: TestResult, step: TestStep): void {
+    if (step.category === 'hook' && step.title === 'Before Hooks') this.#send({ kind: 'body', test: test.id, from: step.startTime.getTime() + step.duration });
     if (step.category !== 'expect') return;
     const outer: number[] = [];
     for (let parent = step.parent; parent; parent = parent.parent) if (parent.category === 'expect') outer.push(this.#id(parent));

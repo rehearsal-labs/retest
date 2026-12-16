@@ -3,7 +3,7 @@ import type { ReporterMessage } from './reporter.ts';
 import type { Action, AppRequest, Break, PageCheck, Place, Read, Status, TestRecord, ValueCheck } from './types.ts';
 
 /** A test as the reporter announced it, with its end once the reporter told it. Places and files are absolute. */
-export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { status?: Status; ended?: number };
+export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { status?: Status; ended?: number; from?: number; to?: number };
 type StepEntry = Omit<Extract<ReporterMessage, { kind: 'step' }>, 'kind'>;
 
 /** Something the relay saw on the wire of one Playwright worker. */
@@ -78,9 +78,12 @@ export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMa
     const appliedAt = seen.applied.get(test.id);
     return {
       test: { id: test.id, project: test.project, file: path.relative(cwd, test.file), line: test.line, title: test.title },
+      listed: test.listed,
+      ...(test.setup && { setup: true }),
       status: test.status ?? 'interrupted',
       started: test.started,
       ended: test.ended ?? test.started,
+      body: { from: test.from ?? test.started, to: test.to ?? Infinity },
       actions: mine.actions.map(({ worker: _worker, place, ...action }): Action => ({ ...action, ...relative(place) })),
       pageChecks,
       valueChecks,

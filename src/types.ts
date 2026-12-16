@@ -42,10 +42,6 @@ export interface PageCheck {
   negated: boolean;
   passed: boolean;
   place?: Place;
-  /** The check passes when its locator finds nothing: hidden, not visible, not attached. */
-  absence: boolean;
-  /** Set on a passed absence check whose locator the test never acted on: Retest counted the matches itself and found none. */
-  matchedNothing?: true;
   /**
    * Set only on the last page check that passed in its browser context, when it passed while a save to the app was
    * still unanswered. When the test closed that context, Retest waited for the answer and asked the check again. Not
@@ -96,9 +92,15 @@ export interface AppRequest {
  */
 export interface TestRecord {
   test: TestKey;
+  /** The test's project and file as Playwright's `--test-list` names them. */
+  listed: string;
+  /** The test prepares or cleans up for others: its project is a dependency or the teardown of another project. */
+  setup?: true;
   status: Status;
   started: number;
   ended: number;
+  /** When the test's own code ran: after its fixtures and `before` hooks, and before its `after` hooks. */
+  body: { from: number; to: number };
   actions: Action[];
   pageChecks: PageCheck[];
   valueChecks: ValueCheck[];
@@ -115,15 +117,15 @@ export type Break =
   | {
       kind: 'failed-save';
       method: string;
-      /** Origin and path, without the query. */
+      /** Origin and path, without the query. A part of the path that was different in a second run is `*`, such as a new user's name. */
       url: string;
       /** 1 for the test's first request with this method and url. */
       occurrence: number;
     }
   | {
       kind: 'skipped-action';
-      /** 1 for the test's first action. */
-      position: number;
+      /** 1 for the first time the test made this call at this place. */
+      occurrence: number;
       action: string;
       selector: string;
       place?: Place;
@@ -149,7 +151,6 @@ export interface BreakResult {
 export type Reason =
   | 'no-check'
   | 'failed-check-ignored'
-  | 'matched-nothing'
   | 'checked-too-early'
   | 'faked-answer'
   | 'app-stopped'
@@ -193,7 +194,7 @@ export interface Result {
   error?: string;
 }
 
-export type RunKind = 'first' | 'failed-save' | 'skipped-action' | 'control';
+export type RunKind = 'first' | 'control' | 'failed-save' | 'skipped-action';
 
 export interface RunOptions {
   /** The project's folder. */
@@ -203,6 +204,8 @@ export interface RunOptions {
   kind: RunKind;
   /** The break to apply to each test, by test id. */
   breaks?: ReadonlyMap<string, Break>;
+  /** Run only these projects and files, named as in `TestRecord.listed`. Playwright adds the projects they depend on. */
+  only?: string[];
 }
 
 export interface Run {
