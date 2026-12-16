@@ -37,7 +37,7 @@ function place(line: number): Place {
 }
 
 function pageCheck(ended: number): PageCheck {
-  return { at: ended - 1, ended, expression: 'to.have.text', selector: '#total', negated: false, passed: true };
+  return { at: ended - 1, ended, place: place(ended), expression: 'to.have.text', selector: '#total', negated: false, passed: true };
 }
 
 function valueCheck(ended: number): ValueCheck {
@@ -114,13 +114,16 @@ interface OutcomeRow {
   result: Omit<BreakResult, 'break'>;
 }
 
+const passed = record({ pageChecks: [pageCheck(60)] });
+const failed = { ...run(failedSave, { status: 'failed', pageChecks: [{ ...pageCheck(60), passed: false }] }), failure: place(60) };
+const uncertain: OutcomeRow['result'] = { outcome: 'unsure', words: 'Retest could not match the failure to a check that passed in both unchanged runs.' };
 const outcomes: OutcomeRow[] = [
   {
     name: 'a break that was never applied is not-applied',
     plan: failedSave,
     broken: record({ status: 'passed', applied: { break: failedSave } }),
     control: undefined,
-    result: { outcome: 'not-applied', words: 'The save POST /api/cart never came up in this run.' },
+    result: { outcome: 'not-applied', words: 'The POST request never came up in this run.' },
   },
   {
     name: 'a test with no record in the break run is not-applied',
@@ -144,30 +147,58 @@ const outcomes: OutcomeRow[] = [
     result: { outcome: 'unsure', words: 'The app stopped answering in this run.' },
   },
   {
+    name: 'a successful retry makes the outcome uncertain',
+    plan: failedSave,
+    broken: run(failedSave, { requests: [save(45, cart, { answeredBy: 'retest', status: 500 }), save(55, cart, { failed: true })] }),
+    control: passed,
+    result: { outcome: 'unsure', words: 'The app accepted another request to the same address after the 500. The save may have recovered.' },
+  },
+  {
     name: 'a test that still passed survived',
     plan: skippedClick,
     broken: run(skippedClick, { status: 'passed' }),
-    control: undefined,
+    control: passed,
     result: { outcome: 'survived', words: 'The test still passed when the click at line 5 was skipped.' },
   },
   {
     name: 'a test that failed and passed again without the break caught it',
     plan: failedSave,
-    broken: run(failedSave, { status: 'failed' }),
-    control: record({ status: 'passed' }),
-    result: { outcome: 'caught', words: 'The test failed when POST /api/cart answered 500.' },
+    broken: failed,
+    control: passed,
+    result: { outcome: 'caught', words: 'The check at line 60 failed when the POST request answered 500.' },
+  },
+  {
+    name: 'a failure outside a check cannot catch a break',
+    plan: skippedClick,
+    broken: run(skippedClick, { status: 'failed', pageChecks: [pageCheck(60)] }),
+    control: passed,
+    result: uncertain,
+  },
+  {
+    name: 'a check absent from the control cannot catch a break',
+    plan: failedSave,
+    broken: failed,
+    control: record({ pageChecks: [pageCheck(70)] }),
+    result: uncertain,
+  },
+  {
+    name: 'a failed check before the break cannot catch it',
+    plan: failedSave,
+    broken: { ...failed, applied: { break: failedSave, at: 65 } },
+    control: passed,
+    result: uncertain,
   },
   {
     name: 'a test that also failed without the break is unsure',
     plan: skippedClick,
     broken: run(skippedClick, { status: 'failed' }),
     control: record({ status: 'failed' }),
-    result: { outcome: 'unsure', words: 'The test also failed without the break, so this run shows nothing.' },
+    result: { outcome: 'unsure', words: 'The test did not pass the unchanged comparison.' },
   },
 ];
 
 for (const row of outcomes) {
   test(`outcomeOf: ${row.name}`, () => {
-    assert.deepEqual(outcomeOf(row.plan, row.broken, row.control), { break: row.plan, ...row.result });
+    assert.deepEqual(outcomeOf(row.plan, row.broken, row.control, passed), { break: row.plan, ...row.result });
   });
 }
