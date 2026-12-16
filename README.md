@@ -29,7 +29,7 @@ npx retest verify
 
 Everything after `verify` goes to `playwright test`. For example, `npx retest verify tests/cart.spec.ts --project=chromium` verifies one file in Chromium.
 
-First you see Playwright's own output, as in any run. Retest then runs the tests up to three more times: with a save failed, with an action skipped, and once more without a break when it needs to compare. At the end it prints one verdict for each test:
+First you see Playwright's own output, as in any run. When there is something to break, Retest runs the tests again with no break, to compare, then with a save failed and with an action skipped. Tests that depend on each other may take more runs. At the end it prints one verdict for each test:
 
 ```text
 Proves nothing  tests/f-count-too-early.spec.js:3  F the count checked as 0 right after the click (chromium)
@@ -58,13 +58,13 @@ The exit code is `0` when every test is a real pass or passed, and `1` when a te
 
 Retest starts Playwright's own browser server and sits on the connection between your tests and the browser. Every call between a test and the browser passes through Retest, so it records the test's actions, checks, reads and requests.
 
-It judges each pass with fixed rules, such as "This test checks nothing". For each test that keeps to the rules, it looks for the last save and the last action before the test's last check. It runs the tests again with that save answered with status 500, and again with that action skipped. When a test fails with a break, one more run without a break shows whether the break caused the failure.
+It judges each pass with fixed rules, such as "This test checks nothing". For each test that keeps to the rules, it looks for the last save and the last action before the test's last check. It runs those tests once more with no break, then with that save answered with status 500, and then with that action skipped. Shared logins need no configuration: when a broken sign-in test keeps other tests from running, Retest runs those again with the sign-in working.
 
 ## What Retest cannot see
 
 Retest sees only what passes between the test and the browser it holds. It does not see a test that launches its own browser or sets its own `connectOptions`. It does not see requests the test sends itself, with the `request` fixture or `route.fetch()`. Only requests to the host the page came from count as the app's own.
 
-While Retest holds the browser, `download.path()` and `video.path()` do not work, and `saveAs()` does. Retest passes `--retries=0`. Retries set inside a test file with `test.describe.configure()` still apply, and a break is then applied on every attempt. The tests run up to four times, so the app under test must be safe to run them against more than once. Retest answers the failed save inside the browser, so the save never reaches the app's server.
+While Retest holds the browser, `download.path()` and `video.path()` do not work, and `saveAs()` does. Retest passes `--retries=0`. Retries set inside a test file with `test.describe.configure()` still apply, and a break is then applied on every attempt. The tests usually run four times, so the app under test must be safe to run them against more than once. Retest answers the failed save inside the browser, so the save never reaches the app's server.
 
 ## Requirements
 

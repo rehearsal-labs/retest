@@ -6,7 +6,7 @@ Retest is the test verification engine for AI coding agents. It runs your Playwr
 
 A coding agent can write a feature and its test in one go, and both can be wrong in the same way. The test passes, the agent reports success, and nobody has checked that the test would notice a broken app.
 
-A test can pass for reasons that have nothing to do with the app. It checks nothing. Its only check failed inside a `try`. It checked the page before the app answered. It checked that something is hidden, with a locator that matches nothing at all. Each of these tests still passes while the feature is broken.
+A test can pass for reasons that have nothing to do with the app. It checks nothing. Its only check failed inside a `try`. It checked the page before the app answered. It checked that something is hidden, with a misspelt name that is never on the page. Each of these tests still passes while the feature is broken.
 
 Retest asks one question of every test that passes: would it fail if the app broke? The answer is one of five verdicts, such as real pass or proves nothing.
 
@@ -25,8 +25,8 @@ The command goes through these steps:
 1. It runs your tests once, with Playwright's own output, reporters and results.
 2. It judges every test that passed with fixed rules, such as "This test checks nothing". A test that breaks a rule proves nothing.
 3. For each test that keeps to the rules, it picks the last save the test sent to the app and the last action it took before its last check.
-4. It runs the tests again with that save answered with status 500, then again with that action skipped.
-5. When a test failed with a break, it runs the tests once more with no break, to see whether the break caused the failure.
+4. It runs those tests once more with no break, to see that they pass twice in a row.
+5. It runs them again with that save answered with status 500, then again with that action skipped.
 6. It prints one verdict for each test and exits with a code your CI can read.
 
 A test that fails when the app breaks, and passes again without the break, is a real pass. A test that still passes on a broken app proves nothing about that part of the app.
