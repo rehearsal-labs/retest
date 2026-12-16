@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import { urlSource } from './breaks.ts';
 import { testAt, type Observations, type SeenAction, type SeenCheck, type SeenRequest, type TestEntry } from './record.ts';
 import type { ReporterMessage } from './reporter.ts';
 import type { Break, Place } from './types.ts';
@@ -142,6 +143,10 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
         seen.tests.push(withoutKind(message));
       }
       if (message?.kind === 'step') seen.steps.push(withoutKind(message));
+      if (message?.kind === 'body') {
+        const test = seen.tests.findLast((entry) => entry.id === message.test);
+        if (test) Object.assign(test, message.from === undefined ? { to: message.to } : { from: message.from });
+      }
       if (message?.kind === 'end') {
         const test = seen.tests.findLast((entry) => entry.id === message.test);
         if (test) {
@@ -248,7 +253,10 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const test = await waitForTest(conn.worker, at);
     const plan = test && breaks.get(test.id);
     if (!test || plan?.kind !== 'skipped-action') return undefined;
-    if (count(`${test.id} action`) !== plan.position || method !== plan.action || selector !== plan.selector) return undefined;
+    // The place names the call. Its selector may hold a value the test makes anew in each run.
+    const { line, column } = metadata?.location ?? {};
+    const same = method === plan.action && (plan.place ? line === plan.place.line && column === plan.place.column : selector === plan.selector);
+    if (!same || count(`${test.id} action`) !== plan.occurrence) return undefined;
     action.skipped = true;
     seen.applied.set(test.id, at);
     // Playwright's client reads the chosen options from the answer to a `selectOption`.
@@ -310,13 +318,11 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const context: { patterns: unknown[]; ours?: unknown } = { patterns: [] };
     conn.contexts.set(guid, context);
     for (const event of NETWORK) void ask(conn, guid, 'updateSubscription', { event, enabled: true });
-    if (conn.worker === undefined || !plans.some((plan) => plan.kind === 'failed-save')) return;
-    void waitForTest(conn.worker, Date.now()).then((test) => {
-      const plan = test && breaks.get(test.id);
-      if (plan?.kind !== 'failed-save') return;
-      context.ours = { regexSource: `^${plan.url.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}(?:[?#].*)?$`, regexFlags: '' };
-      void ask(conn, guid, 'setNetworkInterceptionPatterns', { patterns: [...context.patterns, context.ours] });
-    });
+    // Every save to break, not only this test's: several tests may share one context.
+    const urls = new Set(plans.flatMap((plan) => (plan.kind === 'failed-save' ? [urlSource(plan.url)] : [])));
+    if (conn.worker === undefined || urls.size === 0) return;
+    context.ours = { regexSource: `^(?:${[...urls].join('|')})(?:[?#].*)?$`, regexFlags: '' };
+    void ask(conn, guid, 'setNetworkInterceptionPatterns', { patterns: [context.ours] });
   }
 
   function onNetwork(conn: Connection, context: string, method: string, params: Params, at: number): void {
@@ -351,8 +357,8 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     conn.requests.set(guid, request);
     const test = testAt(seen.tests, worker, at);
     const plan = test && breaks.get(test.id);
-    if (!test || plan?.kind !== 'failed-save' || plan.method !== request.method || plan.url !== request.url) return;
-    if (count(`${test.id} ${request.method} ${request.url}`) === plan.occurrence) request.target = { test: test.id };
+    if (!test || plan?.kind !== 'failed-save' || plan.method !== request.method || !new RegExp(`^${urlSource(plan.url)}$`).test(request.url)) return;
+    if (count(`${test.id} save`) === plan.occurrence) request.target = { test: test.id };
   }
 
   // A failed save is applied once Retest's answer was taken, the page got the 500, and the request finished.
@@ -374,20 +380,12 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
   async function onCheck(conn: Connection, call: { at: number; guid: string; params: Params; place?: Place }, answer: Message, ended: number): Promise<void> {
     if (conn.worker === undefined) return;
     const { params } = call;
-    const expression = params.expression ?? '';
-    const negated = params.isNot === true;
-    const absence = negated ? expression === 'to.be.visible' || expression === 'to.be.attached' : expression === 'to.be.hidden' || expression === 'to.be.detached';
-    const check: SeenCheck = { worker: conn.worker, at: call.at, ended, expression, selector: params.selector ?? '', negated, passed: answer.error === undefined, absence };
+    const check: SeenCheck = { worker: conn.worker, at: call.at, ended, expression: params.expression ?? '', selector: params.selector ?? '', negated: params.isNot === true, passed: answer.error === undefined };
     if (call.place) check.place = call.place;
     seen.pageChecks.push(check);
     const test = testAt(seen.tests, conn.worker, call.at);
     if (!check.passed || !test) return;
-    // The test's answer waits while the relay counts the matches itself.
     const mine = (item: { worker: number; at: number }) => item.worker === conn.worker && item.at >= test.started;
-    if (absence && !seen.actions.some((action) => mine(action) && action.selector === check.selector)) {
-      const counted = await ask(conn, call.guid, 'queryCount', { selector: check.selector });
-      if (counted.result?.value === 0) check.matchedNothing = true;
-    }
     // A frame sits under its page, and the page under its context. When the test closes that context, its last passed check is looked at again.
     let context = conn.objects.get(call.guid)?.parent;
     while (context !== undefined && !conn.contexts.has(context)) context = conn.objects.get(context)?.parent;
