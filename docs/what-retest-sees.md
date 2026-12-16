@@ -6,9 +6,9 @@ Retest sees what passes between your tests and the browser it holds. This page l
 
 Playwright can run tests against a browser server instead of launching browsers in each worker. Retest uses this. It starts Playwright's own browser server from your project's `@playwright/test`, starts its own relay in front of it, and points Playwright's runner at the relay. Every call a test makes to the browser, and everything the browser sends back, goes through the relay.
 
-Retest also adds a small reporter of its own to the run. The reporter tells the relay when each test starts and ends, and how each `expect()` ended. That is how Retest knows which test each call belongs to, and how it learns about checks that never reach the browser.
+Retest also adds a small reporter of its own to the run. The reporter tells the relay when each test and its own code start and end, and how each `expect()` ended. That is how Retest knows which test each call belongs to, and how it learns about checks that never reach the browser.
 
-Your tests, config and Playwright version stay as they are. Apart from the two breaks, in the runs that apply them, Retest changes nothing in the browser. It may ask the page a question of its own, such as how many elements a locator matches, and such a question changes nothing on the page.
+Your tests, config and Playwright version stay as they are. Apart from the two breaks, in the runs that apply them, Retest changes nothing in the browser. It may ask the page a check of the test a second time, which changes nothing on the page.
 
 ## What it sees
 
@@ -33,12 +33,14 @@ Retest sees only the browser it holds and the requests that browser sends. It ca
 
 - **Requests to another host.** Retest records them, but only requests to the host the page came from, on any port, count as the app's own. A save that a page on `www.example.com` sends to `api.example.com` is never broken, and a check that passed before it was answered is not found.
 - **Earlier saves and actions.** Retest breaks only the last save and the last action before the test's last check. A weak check earlier in the test is not found.
+- **Fixtures and hooks.** Retest records what they do and never picks it for a break, so a sign-in before each test is not mistaken for something the test proves.
+- **An action the app does not need.** When a page searches while the test types, a click on its search button changes nothing. The test passes without the click, and Retest says it proves nothing, also when its checks are good. Remove the click.
 - **The app's server.** Retest answers the failed save inside the browser, so the save never reaches the app's server. A break shows how the page and the test handle a failed save, not how the server fails.
 
 ## What runs differently under Retest
 
 - **Paths of downloads and videos.** While Playwright is connected to a browser server, `download.path()` and `video.path()` do not work. Use `saveAs()` instead, which works.
 - **Retries.** Every run gets `--retries=0`, so the retries your config sets do not apply, and a test that passes only on such a retry is failed under Retest. Retries set inside a test file with `test.describe.configure()` still apply, and a break is then applied on every attempt.
-- **Several runs.** The tests run up to four times against the same app, so the app must be safe to run them against more than once. A test that creates a record with a fixed name may fail in the second run because the record is already there.
+- **Several runs.** The tests usually run four times against the same app, and more often when tests depend on each other, so the app must be safe to run them against more than once. A test that creates a record with a fixed name may fail in the second run because the record is already there.
 - **The last check asked again.** Retest never holds a test while it runs. When the last page check that passed did so while a save of the test was still open, Retest waits up to five seconds for the answer when the test ends, before its browser context closes, and then asks that check again. Such a test takes a little longer to end.
 - **The HTML report.** Retest keeps Playwright's HTML report from opening by itself, and `npx playwright show-report` opens it.

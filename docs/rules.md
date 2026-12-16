@@ -1,8 +1,8 @@
 # The rules
 
-Retest judges every test that passed its first run with five fixed rules. A test that breaks a rule proves nothing, and the report prints one line for each rule it breaks.
+Retest judges every test that passed its first run with four fixed rules. A test that breaks a rule proves nothing, and the report prints one line for each rule it breaks.
 
-The rules are checked in the order of this page, and every rule that applies is reported. A test that keeps to all five goes on to [the breaks](breaks.md). A sixth check, whether the app stopped answering, applies to every test and is at the end of this page.
+The rules are checked in the order of this page, and every rule that applies is reported. A test that keeps to all four goes on to [the breaks](breaks.md). A fifth check, whether the app stopped answering, applies to every test and is at the end of this page.
 
 The rules count two kinds of checks. A page check is an `expect()` on a locator or a page, such as `toHaveText()`, and the browser decides it. A value check is an `expect()` on a plain value, such as `expect(total).toBe(47)`, and the test's own process decides it.
 
@@ -76,6 +76,14 @@ Retest counts the reads, such as `isVisible()`, `textContent()` and `count()`, a
 This test checks nothing. It read the page once and decided nothing with a check.
 ```
 
+A check that comes before the test's first action says nothing about the action. When no check comes after it, Retest names the action:
+
+```text
+This test checks nothing after the click at line 6.
+```
+
+A test in a project that other projects name in `dependencies` or `teardown`, such as a sign-in that saves its session, may check nothing. When a setup project fails, Playwright does not run the tests that need it. Actions in fixtures and hooks do not count here.
+
 To fix the test, end it with a check of what the action changed, without an `if` around it:
 
 ```ts
@@ -115,36 +123,6 @@ await expect(page.getByTestId('count')).toHaveText('1');
 
 In the result of `verify()`, the reason is `checked-too-early`.
 
-## A locator matched nothing
-
-This test checks that an element is hidden, but its test id is misspelt:
-
-```ts
-import { expect, test } from '@playwright/test';
-
-test('adds a desk lamp', async ({ page }) => {
-  await page.goto('/shop');
-  await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
-  await expect(page.getByTestId('cuont')).toBeHidden();
-});
-```
-
-`toBeHidden()`, `not.toBeVisible()` and `not.toBeAttached()` pass when the locator finds nothing, so a locator that matches nothing passes them every time. When such a check passes on a locator the test never acted on, Retest counts the matches itself. It prints:
-
-```text
-The locator at line 6 matched nothing, and the test never used it for anything else.
-```
-
-The rule applies only when every page check that passed is such a check and no value check passed.
-
-To fix the test, correct the locator and check something the action shows:
-
-```ts
-await expect(page.getByTestId('count')).toHaveText('1');
-```
-
-In the result of `verify()`, the reason is `matched-nothing`.
-
 ## The test answered a save itself
 
 This test answers the shop's save with its own route, so the request never reaches the shop:
@@ -180,6 +158,6 @@ Retest checks every test, passed or not, for an app that stopped answering. When
 The app at 127.0.0.1:4411 stopped answering during the test.
 ```
 
-A test that ran while the app was down cannot be judged, so this finding never makes a test prove nothing. Find out why the app stopped, and keep it running for every run. Retest runs the tests up to four times, and each run is a new `playwright test`, so a `webServer` in your Playwright config starts the app again for each run, unless it reuses a server that is already running.
+A test that ran while the app was down cannot be judged, so this finding never makes a test prove nothing. Find out why the app stopped, and keep it running for every run. Retest runs the tests several times, and each run is a new `playwright test`, so a `webServer` in your Playwright config starts the app again for each run, unless it reuses a server that is already running.
 
 In the result of `verify()`, the reason is `app-stopped`.

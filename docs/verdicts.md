@@ -6,7 +6,7 @@ Retest gives every test that ran one of five verdicts and ends with an exit code
 
 | Verdict | What it means |
 | --- | --- |
-| Real pass | The test passed and kept to every rule. It failed with at least one break, passed again without it, and never passed with a break in place. |
+| Real pass | The test passed and kept to every rule. It passed twice without a break, failed with at least one break, and never passed with a break in place. |
 | Passed | The test passed and kept to every rule, but Retest found no save and no action before its last check to break. |
 | Proves nothing | The test passed, but a rule or a break shows that the pass says nothing about the app. |
 | Incomplete | Retest could not judge the test: the app stopped answering, or no break gave a sure result. |
@@ -14,7 +14,7 @@ Retest gives every test that ran one of five verdicts and ends with an exit code
 
 A test that Playwright skipped gets no verdict and is left out of the report. So is a test marked `test.fail()` that fails as expected. A test marked `test.fail()` that passes is failed.
 
-A test that only opens a page and checks what it shows gets passed. Retest has nothing to break in such a test, so it cannot tell whether the test would notice a broken app.
+A test that only opens a page and checks what it shows gets passed, also when a fixture or a hook signs in first. Retest has nothing to break in such a test, so it cannot tell whether the test would notice a broken app. A test that opens a page and only runs `expect(true).toBe(true)` gets passed too.
 
 ## How Retest picks a verdict
 
@@ -25,7 +25,7 @@ Retest goes through these questions in order and stops at the first one that app
 3. Does the test break one of [the rules](rules.md)? Then it proves nothing.
 4. Is there nothing to break? Then it passed.
 5. Did the test still pass with a [break](breaks.md)? Then it proves nothing.
-6. Did the test fail with a break, and pass again without it? Then it is a real pass.
+6. Was at least one break caught? Then it is a real pass.
 7. Otherwise, no break gave a sure result, and the test is incomplete.
 
 A failed test gets no further look. Fix it first, then run Retest again.
