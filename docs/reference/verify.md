@@ -86,7 +86,6 @@ interface Finding {
     | 'failed-check-ignored'
     | 'no-check'
     | 'checked-too-early'
-    | 'matched-nothing'
     | 'faked-answer'
     | 'app-stopped'
     | 'survived-failed-save'
@@ -105,7 +104,7 @@ interface Place {
 }
 ```
 
-The first six reasons are explained in [the rules](../rules.md). `survived-failed-save` and `survived-skipped-action` mean a break survived, and [the breaks](../breaks.md) explains them.
+The first five reasons are explained in [the rules](../rules.md). `survived-failed-save` and `survived-skipped-action` mean a break survived, and [the breaks](../breaks.md) explains them.
 
 ## Breaks
 
@@ -121,15 +120,15 @@ type Break =
   | {
       kind: 'failed-save';
       method: string;
-      /** Origin and path, without the query. */
+      /** Origin and path, without the query. A part that is new in each run is `*`. */
       url: string;
       /** 1 for the test's first request with this method and url. */
       occurrence: number;
     }
   | {
       kind: 'skipped-action';
-      /** 1 for the test's first action. */
-      position: number;
+      /** 1 for the first time the test made this call at this place. */
+      occurrence: number;
       /** Playwright's own name of the call, such as `click` or `fill`. */
       action: string;
       selector: string;

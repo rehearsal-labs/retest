@@ -59,18 +59,6 @@ await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
 await expect(page.getByTestId('count')).toHaveText('1');
 ```
 
-## The locator matched nothing
-
-```ts
-await expect(page.getByTestId('cuont')).toBeHidden();
-```
-
-`toBeHidden()`, `not.toBeVisible()` and `not.toBeAttached()` pass when the locator finds nothing. Fix the locator, and check something the action makes appear:
-
-```ts
-await expect(page.getByTestId('count')).toHaveText('1');
-```
-
 ## The test answered the save itself
 
 ```ts
@@ -95,6 +83,8 @@ await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
 await expect(page.getByTestId('count')).toHaveText('1');
 await expect(page.getByTestId('total')).toHaveText('$47');
 ```
+
+A check that something is hidden passes every time when its locator is misspelt, such as `expect(page.getByTestId('cuont')).toBeHidden()`. Fix the locator, and check something the action makes appear.
 
 With the save answered with 500, the page cannot show a count of 1, and with the click skipped, the count stays 0. The test fails with both breaks and gets a real pass.
 

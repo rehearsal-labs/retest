@@ -19,7 +19,7 @@ npx retest verify
 - Run it after you change app code that tests cover, before you call the change done.
 - Everything after `verify` goes to `playwright test`. `npx retest verify tests/cart.spec.ts --project=chromium` verifies one file in Chromium.
 
-The tests run up to four times, so `npx retest verify` takes longer than `npx playwright test`. The report comes at the end, after Playwright's own output. Retest needs `@playwright/test` 1.66.0 or newer and Node 22 or newer. If the project does not have Retest, install it with `npm install -D retest@beta`.
+The tests usually run four times, so `npx retest verify` takes longer than `npx playwright test`. The report comes at the end, after Playwright's own output. Retest needs `@playwright/test` 1.66.0 or newer and Node 22 or newer. If the project does not have Retest, install it with `npm install -D retest@beta`.
 
 ## Read the verdicts
 
@@ -39,13 +39,13 @@ Each line under a test says what Retest found. Fix what each line names, then ru
 
 - `The check at line 8 failed and the test still passed.` A `try` or a `.catch()` swallowed a failed check. Remove it, so the check can fail the test.
 - `This test checks nothing.` Add an `expect()` at the end for what the test's actions changed on the page.
+- `This test checks nothing after the click at line 6.` Every check comes before the test's first action. Add an `expect()` for what the action changed.
 - `This test checks nothing. It read the page once and decided nothing with a check.` The test reads the page, such as with `isVisible()` in an `if`, and checks nothing. Replace the read with an `expect()`.
 - `The check at line 6 passed before the app answered POST /api/cart. After the answer the check no longer holds.` The check looked at the page before the app answered. Check what the answer changes instead.
-- `The locator at line 6 matched nothing, and the test never used it for anything else.` A `toBeHidden()` or `not.toBeVisible()` check passed on a locator that matches nothing, such as a misspelt test id. Fix the locator, and check something the action makes appear.
 - `The test answered POST /api/cart itself, so the app never handled the save.` A `route.fulfill()` answered the app's save. Remove that route, so the save reaches the app.
 - `The app at 127.0.0.1:4411 stopped answering during the test.` The app went down while the test ran. Find out why, keep the app running for every run, and run again.
 - `The test still passed when POST /api/cart answered 500.` The test's checks passed without that save. Add a check of what the save changes, such as the new count or the saved item.
-- `The test still passed when the click at line 5 was skipped.` The test's checks passed without that action. Add a check of what the action changes.
+- `The test still passed when the click at line 5 was skipped.` The test's checks passed without that action. Add a check of what the action changes. A `toBeHidden()` on a misspelt test id does this: fix the locator. If the app does not need the action, such as a search button on a page that searches while you type, remove the action.
 - `The save POST /api/cart never came up in this run.` or `The click at line 5 never came up in this run.` The test did something else in a later run, often because of data an earlier run left. Give each run its own data.
 - `The test also failed without the break, so this run shows nothing.` The test fails for another reason in a run with no break. Find it, such as data from an earlier run or a check that depends on timing.
 - `The test failed when POST /api/cart answered 500.` This break was caught, as it should be. Nothing to do.
@@ -69,4 +69,4 @@ The goal is a test that fails when the app breaks, not a better verdict.
 
 Retest sees only what passes between the test and the browser it holds. It does not see requests the test sends itself, with the `request` fixture or `route.fetch()`, and it counts only requests to the host the page came from as the app's own. It breaks only the last save and the last action before the test's last check.
 
-The tests run up to four times, so they must be safe to run more than once against the same app. While Retest holds the browser, `download.path()` and `video.path()` do not work, and `saveAs()` does.
+The tests usually run four times, so they must be safe to run more than once against the same app. While Retest holds the browser, `download.path()` and `video.path()` do not work, and `saveAs()` does.
