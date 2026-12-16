@@ -3,7 +3,7 @@ import type { ReporterMessage } from './reporter.ts';
 import type { Action, AppRequest, Break, PageCheck, Place, Read, Status, TestRecord, ValueCheck } from './types.ts';
 
 /** A test as the reporter announced it, with its end once the reporter told it. Places and files are absolute. */
-export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { status?: Status; ended?: number; from?: number; to?: number };
+export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { status?: Status; ended?: number; from?: number; to?: number; failure?: Place };
 type StepEntry = Omit<Extract<ReporterMessage, { kind: 'step' }>, 'kind'>;
 
 /** Something the relay saw on the wire of one Playwright worker. */
@@ -14,11 +14,12 @@ interface Seen {
 export type SeenAction = Action & Seen;
 export type SeenCheck = PageCheck & Seen;
 type SeenRead = Read & Seen;
-export type SeenRequest = AppRequest & Seen;
+export type SeenRequest = AppRequest & Seen & { mainFrame?: true };
 
 /** Everything one run showed, before it is split into tests. */
 export interface Observations {
   tests: TestEntry[];
+  finished?: Extract<ReporterMessage, { kind: 'finished' }>;
   steps: StepEntry[];
   actions: SeenAction[];
   pageChecks: SeenCheck[];
@@ -41,7 +42,7 @@ const placeKey = (place: Place | undefined): string => (place ? `${place.file}:$
 const matcherOf = (title: string): string => /^Expect "(?:(?:poll|soft|not) )*(\w+)/.exec(title)?.[1] ?? title;
 
 /** One record for each test the reporter announced. A test Playwright ran again keeps its last attempt. */
-export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMap<string, Break> = new Map()): TestRecord[] {
+export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMap<string, Break> = new Map()): (TestRecord & { failure?: Place; redirected?: true })[] {
   const relative = (place: Place | undefined): { place?: Place } => (place ? { place: { ...place, file: path.relative(cwd, place.file) } } : {});
   const groups = new Map<TestEntry, { actions: SeenAction[]; checks: SeenCheck[]; reads: SeenRead[]; requests: SeenRequest[]; unreachable: string[] }>();
   const group = (item: Seen) => {
@@ -69,10 +70,13 @@ export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMa
     const pagePlaces = new Set(mine.checks.map((check) => placeKey(check.place)));
 
     const pageChecks = mine.checks
-      .filter((check) => check.passed || !retried(stepOf(check)))
+      .filter((check) => {
+        const step = stepOf(check);
+        return !step?.inHook && (check.passed || !retried(step));
+      })
       .map(({ worker: _worker, place, ...check }): PageCheck => ({ ...check, ...relative(place) }));
     const valueChecks = steps
-      .filter((step) => !pagePlaces.has(placeKey(step.place)) && (step.passed || !retried(step)))
+      .filter((step) => !step.inHook && !pagePlaces.has(placeKey(step.place)) && (step.passed || !retried(step)))
       .map((step): ValueCheck => ({ at: step.started, ended: step.ended, name: matcherOf(step.title), passed: step.passed, ...relative(step.place) }));
     const breakOf = breaks.get(test.id);
     const appliedAt = seen.applied.get(test.id);
@@ -80,7 +84,9 @@ export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMa
       test: { id: test.id, project: test.project, file: path.relative(cwd, test.file), line: test.line, title: test.title },
       listed: test.listed,
       ...(test.setup && { setup: true }),
+      ...(mine.requests.some((item) => item.mainFrame && item.status && [301, 302, 303, 307, 308].includes(item.status)) && { redirected: true as const }),
       status: test.status ?? 'interrupted',
+      ...(test.failure && { failure: { ...test.failure, file: path.relative(cwd, test.failure.file) } }),
       started: test.started,
       ended: test.ended ?? test.started,
       body: { from: test.from ?? test.started, to: test.to ?? Infinity },

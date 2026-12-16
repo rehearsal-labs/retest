@@ -8,15 +8,17 @@ interface TestCase {
   expectedStatus: Status;
   location: Place;
   titlePath(): string[];
-  parent: { project(): { name: string } | undefined };
+  parent: { project(): { name: string; dependencies: string[] } | undefined };
 }
 interface Config {
+  metadata?: { retest?: { concurrency?: unknown } };
   projects: Array<{ dependencies: string[]; teardown?: string }>;
 }
 interface TestResult {
   workerIndex: number;
   startTime: Date;
   status: Status;
+  errors: { location?: Place }[];
 }
 interface TestStep {
   category: string;
@@ -30,12 +32,13 @@ interface TestStep {
 
 /** What the reporter tells the relay, one JSON message each. Files are absolute. */
 export type ReporterMessage =
-  | { kind: 'test'; id: string; project: string; file: string; line: number; title: string[]; listed: string; setup: boolean; worker: number; started: number }
+  | { kind: 'test'; id: string; project: string; file: string; line: number; title: string[]; listed: string; dependencies: string[]; setup: boolean; worker: number; started: number }
   /** An `expect` step. `outer` holds the ids of the `expect` steps around it, innermost first. */
-  | { kind: 'step'; test: string; id: number; outer: number[]; title: string; place?: Place; started: number; ended: number; passed: boolean }
+  | { kind: 'step'; inHook: boolean; test: string; id: number; outer: number[]; title: string; place?: Place; started: number; ended: number; passed: boolean }
   /** The test's own code began (`from`) or ended (`to`). Its fixtures and hooks run outside this time. */
   | { kind: 'body'; test: string; from?: number; to?: number }
-  | { kind: 'end'; test: string; status: Status; ended: number };
+  | { kind: 'end'; test: string; status: Status; ended: number; failure?: Place }
+  | { kind: 'finished'; status: 'passed' | 'failed' | 'timedout' | 'interrupted'; runnerError: boolean; concurrency: number | null };
 
 /** Tells Retest's relay which test runs on which worker, and how each check ended. Prints nothing. */
 export default class RetestReporter {
@@ -43,6 +46,8 @@ export default class RetestReporter {
   #waiting: string[] = [];
   #ids = new WeakMap<TestStep, number>();
   #nextId = 1;
+  #runnerError = false;
+  #concurrency: number | null = 1;
   /** The projects other projects depend on, and their teardown projects. */
   #setups = new Set<string>();
 
@@ -64,15 +69,18 @@ export default class RetestReporter {
   }
 
   onBegin(config: Config): void {
+    const value = config.metadata?.retest?.concurrency;
+    if (value !== undefined) this.#concurrency = typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
     this.#setups = new Set(config.projects.flatMap(({ dependencies, teardown }) => [...dependencies, ...(teardown ? [teardown] : [])]));
   }
 
   onTestBegin(test: TestCase, result: TestResult): void {
     const { file, line } = test.location;
-    const project = test.parent.project()?.name ?? '';
+    const current = test.parent.project();
+    const project = current?.name ?? '';
     const [, , spec, ...title] = test.titlePath();
     const listed = `${project ? `[${project}] › ` : ''}${spec}`;
-    this.#send({ kind: 'test', id: test.id, project, file, line, title, listed, setup: this.#setups.has(project), worker: result.workerIndex, started: result.startTime.getTime() });
+    this.#send({ kind: 'test', id: test.id, project, file, line, title, listed, dependencies: current?.dependencies ?? [], setup: this.#setups.has(project), worker: result.workerIndex, started: result.startTime.getTime() });
   }
 
   onStepBegin(test: TestCase, _result: TestResult, step: TestStep): void {
@@ -83,18 +91,29 @@ export default class RetestReporter {
     if (step.category === 'hook' && step.title === 'Before Hooks') this.#send({ kind: 'body', test: test.id, from: step.startTime.getTime() + step.duration });
     if (step.category !== 'expect') return;
     const outer: number[] = [];
-    for (let parent = step.parent; parent; parent = parent.parent) if (parent.category === 'expect') outer.push(this.#id(parent));
+    let inHook = false;
+    for (let parent = step.parent; parent; parent = parent.parent) {
+      if (parent.category === 'expect') outer.push(this.#id(parent));
+      if (parent.category === 'hook' || parent.category === 'fixture') inHook = true;
+    }
     const started = step.startTime.getTime();
     const place = step.location && { file: step.location.file, line: step.location.line, column: step.location.column };
-    this.#send({ kind: 'step', test: test.id, id: this.#id(step), outer, title: step.title, ...(place && { place }), started, ended: started + step.duration, passed: step.error === undefined });
+    this.#send({ kind: 'step', inHook, test: test.id, id: this.#id(step), outer, title: step.title, ...(place && { place }), started, ended: started + step.duration, passed: step.error === undefined });
   }
 
   onTestEnd(test: TestCase, result: TestResult): void {
     // A test's duration leaves out the time of its worker's fixtures, so it does not give the end on the clock.
-    this.#send({ kind: 'end', test: test.id, status: statusOf(test, result), ended: Date.now() });
+    // Only a single located error can identify the check that failed the test.
+    const failure = result.errors.length === 1 ? result.errors[0]?.location : undefined;
+    this.#send({ kind: 'end', test: test.id, status: statusOf(test, result), ended: Date.now(), ...(failure && { failure }) });
   }
 
-  async onEnd(): Promise<void> {
+  onError(): void {
+    this.#runnerError = true;
+  }
+
+  async onEnd(result: { status: 'passed' | 'failed' | 'timedout' | 'interrupted' }): Promise<void> {
+    this.#send({ kind: 'finished', status: result.status, runnerError: this.#runnerError, concurrency: this.#concurrency });
     const socket = this.#socket;
     if (!socket || socket.readyState === WebSocket.CLOSED) return;
     const closed = new Promise((resolve) => socket.addEventListener('close', resolve));

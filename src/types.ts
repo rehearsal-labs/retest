@@ -117,7 +117,7 @@ export type Break =
   | {
       kind: 'failed-save';
       method: string;
-      /** Origin and path, without the query. A part of the path that was different in a second run is `*`, such as a new user's name. */
+      /** The internal match address. The public result replaces it with [redacted]. */
       url: string;
       /** 1 for the test's first request with this method and url. */
       occurrence: number;
@@ -127,12 +127,13 @@ export type Break =
       /** 1 for the first time the test made this call at this place. */
       occurrence: number;
       action: string;
+      /** The public result replaces the selector with [redacted]. */
       selector: string;
       place?: Place;
     };
 
 export type Outcome =
-  /** The break was applied, the test then failed, and the test passed again without the break. */
+  /** The break was applied and the test failed at a check that passed in both unchanged runs. */
   | 'caught'
   /** The break was applied and the test still passed. */
   | 'survived'
@@ -165,13 +166,13 @@ export interface Finding {
 }
 
 export type Verdict =
-  /** Passed, no finding, at least one break was caught and none survived. */
+  /** Passed, no finding, every planned break was caught. */
   | 'real-pass'
   /** Passed with no finding, and there was nothing to break. */
   | 'passed'
   /** Passed, but a rule or a surviving break shows the pass says nothing about the app. */
   | 'proves-nothing'
-  /** The run cannot be judged: the app stopped answering, or no break gave a sure result. */
+  /** The run cannot be judged: the app stopped answering, or a break gave no sure result and none survived. */
   | 'incomplete'
   /** Playwright says the test did not pass. */
   | 'failed';
