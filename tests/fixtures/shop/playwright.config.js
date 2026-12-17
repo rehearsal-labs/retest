@@ -3,6 +3,7 @@
 //   the eight:  playwright test --project=chromium --grep-invert "shop killed"
 //   E:          playwright test --project=chromium --grep "shop killed"
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { defineConfig } from '@playwright/test';
@@ -10,7 +11,13 @@ import { defineConfig } from '@playwright/test';
 // The workers load this file again and keep what the runner set.
 process.env.SHOP_PORT ||= '4411';
 process.env.SHOP_PASSWORD ||= randomBytes(12).toString('hex');
-const session = path.join(tmpdir(), 'retest-shop-session.json');
+// The runner owns the directory. All workers in this invocation read the same session.
+if (!process.env.RETEST_SHOP_SESSION_DIR) {
+  const directory = mkdtempSync(path.join(tmpdir(), 'retest-shop-'));
+  process.env.RETEST_SHOP_SESSION_DIR = directory;
+  process.once('exit', () => rmSync(directory, { recursive: true, force: true }));
+}
+const session = path.join(process.env.RETEST_SHOP_SESSION_DIR, 'session.json');
 const testIgnore = '**/shared-login/**';
 
 export default defineConfig({
