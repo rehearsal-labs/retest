@@ -18,7 +18,7 @@ await expect(page.getByTestId('total')).toHaveText('$53');
 
 If the check now fails, the page shows another total. Check the expected value against what the feature should do. Never change it to whatever the page shows.
 
-## This test checks nothing
+## Retest saw no Playwright check in the test body
 
 ```ts
 await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
@@ -31,7 +31,7 @@ await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
 await expect(page.getByTestId('count')).toHaveText('1');
 ```
 
-When the line goes on with "It read the page once and decided nothing with a check", the test reads the page without checking it:
+A conditional check might never run. Retest can try skipping the last action before a read to see whether the test still passes.
 
 ```ts
 if (await page.getByText('Order confirmed').isVisible()) {
