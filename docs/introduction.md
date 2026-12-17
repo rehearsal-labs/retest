@@ -8,7 +8,7 @@ A coding agent can write a feature and its test in one go, and both can be wrong
 
 A test can pass for reasons that have nothing to do with the app. It checks nothing. Its only check failed inside a `try`. It checked the page before the app answered. It checked that something is hidden, with a misspelt name that is never on the page. Each of these tests still passes while the feature is broken.
 
-Retest asks one question of every test that passes: would it fail if the app broke? The answer is one of five verdicts, such as real pass or proves nothing.
+Retest checks whether a passing test catches a failed save or a skipped action. The report shows which change it tried and whether the test caught it.
 
 ## How it works
 
@@ -23,13 +23,13 @@ npx retest verify
 The command goes through these steps:
 
 1. It runs your tests once, with Playwright's own output, reporters and results.
-2. It judges every test that passed with fixed rules, such as "This test checks nothing". A test that breaks a rule proves nothing.
+2. It judges every test that passed with fixed rules, such as "Retest saw no Playwright check in the test body". An unobservable check or save can leave the result incomplete.
 3. For each test that keeps to the rules, it picks the last save the test sent to the app and the last action it took before its last check.
 4. It runs those tests once more with no break, to see that they pass twice in a row.
-5. It runs them again with that save answered with status 500, then again with that action skipped.
+5. It tries each failed save and skipped action in a separate run, changing only one test per run.
 6. It prints one verdict for each test and exits with a code your CI can read.
 
-A test that fails when the app breaks, and passes again without the break, is a real pass. A test that still passes on a broken app proves nothing about that part of the app.
+A real pass requires every planned break to fail the test at a check that passed in both unchanged runs. A test that still passes may have missed the change. It may also have other useful checks. Read the finding before changing the test.
 
 ## What the result looks like
 
@@ -37,9 +37,9 @@ This is the end of the report of a real run on a small shop with seven tests:
 
 ```text
 Proves nothing  tests/f-count-too-early.spec.js:3  F the count checked as 0 right after the click (chromium)
-                The check at line 6 passed before the app answered POST /api/cart. After the answer the check no longer holds.
+                The check at line 6 passed before the app answered POST. After the answer the check no longer holds.
 Proves nothing  tests/g-ends-loading.spec.js:3  G a test that ends on a loading state (chromium)
-                The test still passed when POST /api/cart answered 500.
+                The test still passed when the POST request answered 500.
                 The test still passed when the click at line 5 was skipped.
 Real pass       tests/h-control.spec.js:4  H the count and the total after adding a lamp (chromium)
 
