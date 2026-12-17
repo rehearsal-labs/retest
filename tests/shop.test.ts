@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -54,14 +56,201 @@ function seen(result: Result): { error?: string; exitCode: number; tests: Record
   return { ...(result.error !== undefined && { error: result.error }), exitCode: result.exitCode, tests };
 }
 
-test('verify gives each shop test its verdict in three browsers', async () => {
+test('verify gives each shop test its verdict in three browsers', async (context) => {
   const expected: Record<string, Seen> = { ...sharedLogin };
   for (const project of projects) for (const [letter, verdict] of Object.entries(eight)) expected[`${project} ${letter}`] = verdict;
-  assert.deepEqual(seen(await verify({ cwd: shop, args: ['--grep-invert', 'shop killed'] })), { exitCode: 1, tests: expected });
+  const start = performance.now();
+  const result = await verify({ cwd: shop, args: ['--grep-invert', 'shop killed'] });
+  context.diagnostic(`The shop comparison took ${Math.round(performance.now() - start)} ms.`);
+  assert.deepEqual(seen(result), { exitCode: 1, tests: expected });
 
   // E stops the shop, and the shop's port is fixed: one call per project, one after the other.
   for (const project of projects) {
     const result = await verify({ cwd: shop, args: [`--project=${project}`, '--grep', 'shop killed'] });
     assert.deepEqual(seen(result), { exitCode: 2, tests: { [`${project} E`]: killed } });
   }
+});
+
+test('selector waits observe conditions and direct keyboard input can be skipped without revealing it', async (context) => {
+  const cwd = await mkdtemp(path.join(shop, '..', 'input-'));
+  context.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(path.join(cwd, 'input.spec.js'), `
+    import { test, expect } from '@playwright/test';
+    test.beforeEach(async ({ page }) => {
+      await page.setContent('<input autofocus><h1>Editor</h1>');
+      await page.waitForSelector('input');
+      await page.locator('input').focus();
+    });
+    test('A checks a visible warning', async ({ page }) => {
+      await page.waitForSelector('h1');
+    });
+    test('B checks nothing after setup', async () => {});
+    test('C ignores a timeout', async ({ page }) => {
+      await page.waitForSelector('aside', { timeout: 100 }).catch(() => {});
+    });
+    test('D checks typed text', async ({ page }) => {
+      await page.keyboard.type('test input');
+      await expect(page.locator('input')).toHaveValue('test input', { timeout: 500 });
+    });
+    test('E does not check the shortcut', async ({ page }) => {
+      await page.keyboard.press('Shift+X');
+      await expect(page.locator('h1')).toHaveText('Editor');
+    });
+    test('F checks the second key from a helper', async ({ page }) => {
+      const press = () => page.keyboard.press('x');
+      await press();
+      await press();
+      expect(await page.locator('input').inputValue()).toBe('xx');
+    });
+    test('G waits after a key press', async ({ page }) => {
+      await page.locator('input').evaluate(input => input.oninput = () => input.className = 'changed');
+      await page.keyboard.insertText('sample text');
+      await page.locator('.changed').waitFor({ timeout: 500 });
+    });
+  `);
+  const result = await verify({ cwd, args: ['--workers=1', `--output=${path.join(cwd, 'results')}`] });
+  assert.deepEqual(result.tests.map(({ verdict, breaks }) => {
+    const attempt = breaks[0];
+    const plan = attempt?.break;
+    return plan?.kind === 'skipped-action' ? [verdict, plan.action, plan.occurrence, attempt?.outcome] : [verdict];
+  }), [
+    ['passed'],
+    ['proves-nothing'],
+    ['incomplete'],
+    ['real-pass', 'keyboardType', 1, 'caught'],
+    ['proves-nothing', 'keyboardPress', 1, 'survived'],
+    ['real-pass', 'keyboardPress', 2, 'caught'],
+    ['incomplete', 'keyboardInsertText', 1, 'unsure'],
+  ]);
+  assert.equal(result.exitCode, 1);
+  assert.doesNotMatch(JSON.stringify(result), /test input|Shift\+X|sample text/);
+});
+
+test('one test cannot catch another test’s break or a cleanup error', async (context) => {
+  // Keep the project under the package so Playwright resolves the same local installation.
+  const cwd = await mkdtemp(path.join(shop, '..', 'verification-'));
+  context.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(path.join(cwd, 'cart.spec.js'), `
+    import { test, expect } from '@playwright/test';
+    let count = 0;
+    test.beforeEach(async ({ page }) => {
+      await page.setContent('<button onclick="this.textContent=1">0</button><h1>Cart</h1>');
+    });
+    test('A adds an item', async ({ page }) => {
+      await page.locator('button').click();
+      count = Number(await page.locator('button').innerText());
+      expect(count).toBe(1);
+    });
+    test('B clicks an unrelated heading', async ({ page }) => {
+      await page.locator('h1').click();
+      expect(count).toBe(1);
+    });
+    test.describe('cleanup', () => {
+      test.afterEach(async ({ page }) => {
+        if (await page.locator('button').innerText() === '0') throw new Error('Cleanup failed.');
+      });
+      test('C checks only the heading', async ({ page }) => {
+        await page.locator('button').click();
+        await expect(page.locator('h1')).toHaveText('Cart');
+      });
+    });
+  `);
+  const output = `--output=${path.join(cwd, 'results')}`;
+  const result = await verify({ cwd, args: [output, '--workers=1'] });
+  assert.deepEqual(result.tests.map(({ verdict, breaks }) => [verdict, breaks[0]?.outcome]), [
+    ['real-pass', 'caught'],
+    ['proves-nothing', 'survived'],
+    ['incomplete', 'unsure'],
+  ]);
+  assert.equal(result.exitCode, 1);
+
+  const config = path.join(cwd, 'playwright.config.js');
+  await writeFile(config, 'export default { metadata: { retest: { concurrency: 2 } } };');
+  const parallel = await verify({ cwd, args: [output, '--workers=1'] });
+  assert.deepEqual(parallel, result);
+
+  await writeFile(config, 'export default { metadata: { retest: { concurrency: 0 } } };');
+  const invalid = await verify({ cwd, args: [output, '--grep', 'adds an item'] });
+  assert.equal(invalid.exitCode, 2);
+  assert.match(invalid.error ?? '', /metadata\.retest\.concurrency/);
+
+  await writeFile(config, "export default { globalTeardown: './teardown.js' };");
+  await writeFile(path.join(cwd, 'teardown.js'), "export default async function teardown() { throw new Error('Global teardown failed.'); }");
+  const stopped = await verify({ cwd, args: [output, '--grep', 'adds an item'] });
+  assert.equal(stopped.exitCode, 2);
+  assert.match(stopped.error ?? '', /Playwright did not finish cleanly/);
+});
+
+test('verify separates a login from the body and withholds uncertain results', async (context) => {
+  const cwd = await mkdtemp(path.join(shop, '..', 'evidence-'));
+  context.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(path.join(cwd, 'playwright.config.js'), `
+    import shop from '../shop/playwright.config.js';
+    export default { ...shop, testDir: '.', workers: 1, projects: [{ name: 'checks' }],
+      webServer: { ...shop.webServer, command: 'node ../shop/shop.js' } };
+  `);
+  await writeFile(path.join(cwd, 'evidence.spec.js'), `
+    import { test as plain, expect } from '@playwright/test';
+    import { test } from '../shop/shop-test.js';
+    import assert from 'node:assert/strict';
+
+    plain.describe('with a login', () => {
+      plain.beforeEach(async ({ page }) => {
+        await page.goto('/login');
+        await page.getByLabel('Username').fill('sam');
+        await page.getByLabel('Password').fill(process.env.SHOP_PASSWORD);
+        await page.getByRole('button').click();
+        await expect(page.getByText('Signed in as sam.')).toBeVisible();
+      });
+      plain('A only checks in the hook', async ({ page }) => { await page.goto('/missing'); });
+    });
+    plain('B only checks absence after redirect', async ({ page }) => {
+      await page.goto('/shop');
+      await expect(page.getByTestId('cart-error')).toBeHidden();
+    });
+    plain('C sends a form to another host', async ({ page, baseURL }) => {
+      await page.goto('/login');
+      await page.locator('form').evaluate((form, url) => form.action = url, baseURL.replace('127.0.0.1', 'localhost') + '/login');
+      await page.getByLabel('Username').fill('sam');
+      await page.getByLabel('Password').fill(process.env.SHOP_PASSWORD);
+      await page.getByRole('button').click();
+      await expect(page.getByText('Signed in as sam.')).toBeVisible({ timeout: 1500 });
+    });
+    test('D forwards a real save', async ({ page }) => {
+      await page.goto('/shop');
+      await page.route('**/api/cart', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        await route.fulfill({ response: await route.fetch() });
+      });
+      await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
+      await expect(page.getByTestId('count')).toHaveText('1');
+      await page.reload();
+      await expect(page.getByTestId('count')).toHaveText('1');
+    });
+    test('E verifies through Node', async ({ page }) => {
+      await page.goto('/shop');
+      await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
+      await page.getByText('Items: 1').waitFor({ timeout: 2000 });
+      assert.equal(await page.getByTestId('total').innerText(), '$47');
+    });
+    test('F retries a failed save', async ({ page }) => {
+      await page.goto('/shop');
+      await page.evaluate(async () => {
+        const add = () => fetch('/api/cart', { method: 'POST', body: 'desk' });
+        if (!(await add()).ok) await add();
+      });
+      await page.reload();
+      await expect(page.getByTestId('count')).toHaveText('1');
+    });
+  `);
+  const result = await verify({ cwd, args: [`--output=${path.join(cwd, 'results')}`] });
+  assert.deepEqual(seen(result), { exitCode: 1, tests: {
+    'checks A': { verdict: 'proves-nothing', reasons: ['no-check'], breaks: [] },
+    'checks B': { verdict: 'incomplete', reasons: ['no-check'], breaks: [] },
+    'checks C': { verdict: 'real-pass', reasons: [], breaks: ['skipped-action caught'] },
+    'checks D': { verdict: 'incomplete', reasons: ['faked-answer'], breaks: [] },
+    'checks E': { verdict: 'incomplete', reasons: [], breaks: ['failed-save unsure', 'skipped-action unsure'] },
+    'checks F': { verdict: 'incomplete', reasons: [], breaks: ['failed-save unsure'] },
+  } });
+  assert.doesNotMatch(JSON.stringify(result), /api[/]cart|internal:role/);
 });
