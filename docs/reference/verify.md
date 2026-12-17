@@ -120,7 +120,7 @@ type Break =
   | {
       kind: 'failed-save';
       method: string;
-      /** Origin and path, without the query. A part that is new in each run is `*`. */
+      /** Always [redacted] in the result. */
       url: string;
       /** 1 for the test's first request with this method and url. */
       occurrence: number;
@@ -131,6 +131,7 @@ type Break =
       occurrence: number;
       /** Playwright's own name of the call, such as `click` or `fill`. */
       action: string;
+      /** Always [redacted] in the result. */
       selector: string;
       place?: Place;
     };
