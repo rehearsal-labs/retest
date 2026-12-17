@@ -107,12 +107,12 @@ export function readPackageFacts(): PackageFacts {
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
     version?: string;
     engines?: { node?: string };
-    dependencies?: { playwright?: string };
+    peerDependencies?: { '@playwright/test'?: string };
   };
   return {
     version: pkg.version || '0.0.0',
     nodeVersion: (pkg.engines?.node ?? '').replace(/^[>=^~\s]+/, ''),
-    playwrightVersion: pkg.dependencies?.playwright ?? '',
+    playwrightVersion: (pkg.peerDependencies?.['@playwright/test'] ?? '').replace(/^[>=^~\s]+/, ''),
   };
 }
 
@@ -626,8 +626,8 @@ export function getLlmsIndex(): string {
 
   return [
     `# Retest (${site.version})`,
-    '> Open-source test runner for browsers, iOS simulators, macOS apps and Electron.',
-    `Retest is \`retest\` under the Apache-2.0 licence. It runs on Node.js ${site.nodeVersion} or later with Playwright ${site.playwrightVersion}. Docs live at ${SITE_ORIGIN}.`,
+    '> Retest checks whether Playwright tests catch a failed save or a skipped action.',
+    `Retest is \`retest\` under the Apache-2.0 licence. It runs on Node.js ${site.nodeVersion} or later with \`@playwright/test\` ${site.playwrightVersion} or later. Docs live at ${SITE_ORIGIN}.`,
     ...sections,
   ].join('\n\n') + '\n';
 }
@@ -636,7 +636,7 @@ export function getLlmsFull(): string {
   const site = loadSite();
   const header = [
     `# Retest docs (${site.version})`,
-    '> Open-source test runner for browsers, iOS simulators, macOS apps and Electron.',
+    '> Retest checks whether Playwright tests catch a failed save or a skipped action.',
   ].join('\n\n');
   const pages = site.listedPages.map(page => `Source: ${SITE_ORIGIN}${page.meta.path}\n\n${page.markdown.trimEnd()}`);
   return `${[header, ...pages].join('\n\n---\n\n')}\n`;

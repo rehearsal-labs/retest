@@ -1,6 +1,6 @@
 export const SITE_ORIGIN = 'https://retest.rehearsal.dev';
 export const SITE_NAME = 'Retest';
-export const SITE_DESCRIPTION = 'Open-source test runner for browsers, iOS simulators, macOS apps and Electron.';
+export const SITE_DESCRIPTION = 'Retest checks whether Playwright tests catch a failed save or a skipped action.';
 
 export const RETEST_REPOSITORY_URL = 'https://github.com/rehearsal-labs/retest';
 export const RETEST_ENTIRE_URL = 'https://entire.io/gh/rehearsal-labs/retest';
