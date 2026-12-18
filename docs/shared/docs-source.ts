@@ -626,7 +626,7 @@ export function getLlmsIndex(): string {
 
   return [
     `# Retest (${site.version})`,
-    '> Retest checks whether Playwright tests catch a failed save or a skipped action.',
+    '> Retest helps developers and AI coding agents verify the effectiveness of their tests.',
     `Retest is \`retest\` under the Apache-2.0 licence. It runs on Node.js ${site.nodeVersion} or later with \`@playwright/test\` ${site.playwrightVersion} or later. Docs live at ${SITE_ORIGIN}.`,
     ...sections,
   ].join('\n\n') + '\n';
@@ -636,7 +636,7 @@ export function getLlmsFull(): string {
   const site = loadSite();
   const header = [
     `# Retest docs (${site.version})`,
-    '> Retest checks whether Playwright tests catch a failed save or a skipped action.',
+    '> Retest helps developers and AI coding agents verify the effectiveness of their tests.',
   ].join('\n\n');
   const pages = site.listedPages.map(page => `Source: ${SITE_ORIGIN}${page.meta.path}\n\n${page.markdown.trimEnd()}`);
   return `${[header, ...pages].join('\n\n---\n\n')}\n`;
