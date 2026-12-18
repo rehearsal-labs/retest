@@ -10,7 +10,7 @@
     fill="currentColor"
     role="img"
     :style="brandColor ? { color: `light-dark(${icon.light}, ${icon.dark})` } : undefined"
-    viewBox="0 0 24 24"
+    :viewBox="icon.viewBox ?? '0 0 24 24'"
     xmlns="http://www.w3.org/2000/svg"
   >
     <path :d="icon.path" />
