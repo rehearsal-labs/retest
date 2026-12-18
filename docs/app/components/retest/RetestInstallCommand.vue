@@ -15,7 +15,7 @@
        site's focus outline round the pill, and round the card while it is
        open over it, so a closed picker still shows where focus is. A copy the
        browser refused selects the command instead, and the caller says so
-       under its row (RetestActionRow). -->
+       under its row (RetestWaysIn). -->
   <div
     ref="root"
     :class="cn('relative text-13 sm:text-sm', props.class)"
@@ -29,7 +29,7 @@
       :aria-controls="`${id}-list`"
       :aria-expanded="open"
       aria-haspopup="listbox"
-      aria-label="Copy install command"
+      :aria-label="`Copy ${command(chosen)}`"
       class="flex h-10 w-full cursor-pointer items-center gap-2 rounded-full bg-surface-2 pr-1 pl-4 font-mono
         text-foreground ring-1 ring-border ring-inset focus-visible:outline-2 focus-visible:outline-offset-2
         focus-visible:outline-primary sm:pl-5"
@@ -41,12 +41,14 @@
       @keydown="onKeydown"
     >
       <span class="grid min-w-0 flex-1 text-left">
-        <!-- Every command, hidden, holds the pill at the longest one's width. -->
+        <!-- Every command, hidden, holds the pill at the longest one's width.
+             Below 1024px the pill takes the room it has instead, and a
+             command longer than that ends in an ellipsis. -->
         <span
           v-for="manager in MANAGERS"
           :key="manager.label"
           aria-hidden="true"
-          class="invisible col-start-1 row-start-1 whitespace-nowrap"
+          class="invisible col-start-1 row-start-1 whitespace-nowrap max-lg:hidden"
         ><span class="font-semibold">{{ manager.label }}</span>{{ manager.rest }}</span>
         <code
           ref="current"
@@ -101,14 +103,14 @@
             :ref="(element) => keepRow(manager, element)"
             :animate="{ opacity: 1, y: 0 }"
             :aria-selected="index === highlighted"
-            class="flex h-10 cursor-pointer items-center whitespace-nowrap pr-11 pl-4 sm:pl-5"
+            class="flex h-10 min-w-0 cursor-pointer items-center whitespace-nowrap pr-11 pl-4 sm:pl-5"
             :initial="index === 0 ? false : { opacity: 0, y: -4 }"
             role="option"
             :transition="rowTransition(index)"
             @click="copy(manager)"
             @pointerenter="highlighted = index"
           >
-            <code><span class="font-semibold">{{ manager.label }}</span>{{ manager.rest }}</code>
+            <code class="truncate"><span class="font-semibold">{{ manager.label }}</span>{{ manager.rest }}</code>
           </motion.div>
         </div>
       </motion.div>
@@ -156,7 +158,13 @@ function retestCommands(packageName: string): [string, ...string[]] {
   ];
 }
 
-/** A command's first word is its manager, which names its tab in the docs. */
+// The install and verify commands use different executables for the same manager.
+function managerName(label: string): string {
+  if (label === 'npx') return 'npm';
+  if (label === 'bunx') return 'bun';
+  return label;
+}
+
 function managerOf(command: string): Manager {
   const space = command.indexOf(' ');
   return { label: command.slice(0, space), rest: command.slice(space) };
@@ -208,12 +216,13 @@ const remembered = useLocalStorage(`rehearsal-docs-tabs-${SYNC}`, '', {
 
 const chosen = computed(() => {
   const label = choices.value[SYNC] || remembered.value;
-  return MANAGERS.find(manager => manager.label === label) ?? FIRST_MANAGER;
+  return MANAGERS.find(manager => managerName(manager.label) === managerName(label)) ?? FIRST_MANAGER;
 });
 
 function choose(manager: Manager) {
-  choices.value = { ...choices.value, [SYNC]: manager.label };
-  remembered.value = manager.label;
+  const name = managerName(manager.label);
+  choices.value = { ...choices.value, [SYNC]: name };
+  remembered.value = name;
 }
 
 const root = useTemplateRef<HTMLDivElement>('root');
