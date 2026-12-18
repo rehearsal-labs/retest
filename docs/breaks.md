@@ -1,89 +1,49 @@
-# The breaks
+# Simulating failures
 
-For each test that passed and kept to [the rules](rules.md), Retest breaks the app in up to two small ways and runs the tests again. A test that still passes on a broken app proves nothing about the part that was broken.
+Retest changes one thing at a time to see whether a passing test notices. The API calls each change a `break`.
 
-## The two breaks
+## What changes
 
-Retest picks both breaks from what the test's own code did in its first run, up to the moment its last check ended. It never picks what fixtures and hooks do, such as a sign-in in `beforeEach`. The last check is the later of the last page check and the last value check that passed.
+Retest selects up to two steps in the test body before the last successful check finishes.
 
-- **A failed save.** Retest takes the last save the test sent to the app before that moment, and answers it with status 500 and a small JSON error. A save is a request to the host the page came from, on any port, with a method other than GET, HEAD or OPTIONS. A save that the test answered with its own route is never picked.
-- **A skipped action.** Retest takes the last action the test took before that moment and answers it as done, without sending it to the browser. An action is a click, double click, fill, key press, typing, check, uncheck, option selection or tap. This includes direct keyboard calls to `press()`, `type()` and `insertText()`. Retest skips the entire call. It leaves separate `down()` and `up()` calls together and never skips a navigation such as `page.goto()`.
+- **Failed save.** Retest returns HTTP 500 for the last eligible write. The browser receives the error and the request never reaches the server.
+- **Skipped action.** Retest skips the last eligible interaction, such as a click, a selection, or a key press. Playwright continues as if the action completed.
 
-Retest answers the failed save inside the browser, so the save never reaches the app's server. When the test sent the same request more than once, only the same one as in the first run fails, such as the second `POST /api/cart`, and the others reach the app as usual.
+A save is a request to the page’s host on any port, using a method other than `GET`, `HEAD`, or `OPTIONS`. Retest excludes responses supplied by test routes. It matches the request occurrence across runs, even when a path segment changes with new test data.
 
-A test that creates its own data often saves to a new address in each run, such as `/users/ann/notes` and then `/users/bob/notes`. Retest compares two runs without a break to match the changing part internally. The public result hides the address and the action selector.
+Retest leaves navigation, fixtures, and hooks alone. If the test has no Playwright assertion, a page read may still give Retest an action to skip. See the [verification rules](rules.md#missing-checks).
 
-A test with no such save and no such action gets no break. Its verdict is passed.
+## How many times a test runs
 
-## The runs
+Playwright runs your selection first. Retest repeats each affected project and file unchanged for comparison, then starts a separate run for each simulated failure. Tests with the same selection share a comparison.
 
-The first run uses your reporters and output folder. For each project and file with breaks to try, Retest runs the file once unchanged for comparison. It then starts a separate Playwright run for each break on each test. For example, two tests in one file with two breaks each take six runs in total.
-
-Playwright includes the projects the file depends on. For setup, Retest selects the dependent files that ran. It keeps the original selection if it cannot identify those files. Identical selections share one unchanged comparison.
-
-Later runs use only Retest's reporter and write to a temporary folder. Every run gets `--retries=0`. Retries set inside a test file with `test.describe.configure()` still apply, and a break is then applied on every attempt.
+For example, two tests in one file with two changes each take six runs. That includes the original run, one comparison, and four simulations. Use fresh data each time.
 
 ## Shared logins and tests in a fixed order
 
-Playwright's usual way to share a login is a setup project: one test signs in and saves the session, and the tests that need it load that session. Retest checks the sign-in separately. When Retest breaks an action or save in a dependent test, Playwright runs the sign-in normally. Each test can still see server data left by another test. Give each run fresh data.
+Use a Playwright setup project to sign in once per Playwright run.
 
-Set the dependent project's `dependencies` to the setup project's name. Save the signed-in browser state in setup and load that file with `use.storageState` in the dependent project. The login is shared within a Playwright invocation. Retest can start several invocations.
+1. In setup, sign in with a test account. Assert that the page shows the expected identity, then save the browser state with `context.storageState({ path })`.
+2. Set the dependent project’s `dependencies` to the setup project name in an array. Set `use.storageState` to the same path.
+3. In each dependent test, check the signed-in identity or content that only this account can see.
 
-Check the signed-in identity or a private page in the test body. An expired session can redirect to a login page where a negative check also passes. A session file alone cannot tell you which account the app accepted. Use a fresh path per invocation, keep it out of version control, and remove it after the run.
+Retest evaluates the setup test separately. If it only saves browser state after signing in, Retest may report **Passed** without simulating a failure. When Retest changes a step in a dependent test, Playwright runs setup normally. Setup may run again for every comparison and simulation. In a serial group, earlier tests run unchanged before a later test.
 
-In a group with `mode: 'serial'`, earlier tests run unchanged when Retest checks a later test.
+Use a fresh session file for each invocation. Keep it out of version control and delete it afterward. A saved file alone can’t tell you whether the session is still valid.
 
-## What a break shows
+If setup fails, Playwright skips dependent tests. If a required setup project skips every test but a dependent test passes, Retest stops with exit code `2`. Check the setup filters and remove stale state before trying again.
 
-Each break has one of four outcomes, and the words in the report say which:
+## Interpreting a simulation
 
-| Outcome | When | Retest prints |
-| --- | --- | --- |
-| Caught | The test failed at a check that passed in both unchanged runs. | The check at line 6 failed when the POST request answered 500. |
-| Survived | The test still passed with the break. | The test still passed when the click at line 5 was skipped. |
-| Not applied | The test did not run in any of the runs with this break. | The test did not run in this run, so the break was not tried. |
-| Not applied | The save or the action never came up in the break's run, or Retest could not confirm that it applied the break. | The POST request never came up in this run. |
-| Unsure | The comparison failed, the app stopped answering or the failure could not be matched to a check. | Retest could not match the failure to a check that passed in both unchanged runs. |
+| API outcome | What happened |
+| --- | --- |
+| `caught` | An assertion failed after the change. That assertion passed in both unchanged runs. |
+| `survived` | Retest confirmed the change and the test still passed. |
+| `not-applied` | The test skipped the step, didn’t run, or Retest couldn’t confirm the change. |
+| `unsure` | The comparison failed, the app stopped responding, or the evidence was ambiguous. |
 
-Retest looks for a single error at the location of a failed check in the test body. The check must end after the break and match the location and matcher in both unchanged runs. For a browser check, the selector and negation must match too. A selector wait timing out, the whole test timing out or a cleanup failure cannot establish a catch. An unrelated change to the app can still make the same check fail.
+Retest matches an assertion by location and matcher. Page assertions must also match the selector and negation. A timeout or cleanup failure alone is inconclusive.
 
-If a break survived, the verdict is proves nothing. A test that caught every planned break gets a real pass. Otherwise the test is incomplete.
+If the app successfully repeats a request after a simulated 500, it may have recovered. Retest reports `unsure`. Check retries and shared data before changing your assertions.
 
-A second successful request with the same method and address after an injected 500 can indicate a retry. Retest marks that break unsure. It cannot tell whether the app recovered or another save succeeded.
-
-## Fix a test that survived
-
-This test adds a lamp to the cart and checks the shop's heading:
-
-```ts
-import { expect, test } from '@playwright/test';
-
-test('adds a desk lamp', async ({ page }) => {
-  await page.goto('/shop');
-  await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
-  await expect(page.getByRole('heading', { name: 'Lamp shop' })).toBeVisible();
-});
-```
-
-The heading is there before the click, after it, and when the save fails, so the test survives both breaks:
-
-```text
-The test still passed when the POST request answered 500.
-The test still passed when the click at line 5 was skipped.
-```
-
-To fix the test, check what the save changes on the page:
-
-```ts
-await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
-await expect(page.getByTestId('count')).toHaveText('1');
-await expect(page.getByTestId('total')).toHaveText('$47');
-```
-
-With the save answered with 500, the page cannot show a count of 1, and with the click skipped, the count stays 0. The test fails with both breaks, passes without them, and gets a real pass.
-
-## When a break is not applied or unsure
-
-A break is not applied when the test does something else in the break's run, so the save or the action never comes up. A test that depends on data an earlier run left behind does this, such as a test that creates an account with a fixed email address. Give each run its own data, such as a name with a random part, so the test does the same thing every time.
-
-An unsure result can mean the unchanged comparison failed or the failure came from somewhere else, such as cleanup. Check whether earlier runs left data behind or a check depends on timing. Run `npx playwright test` a few times in a row to find that reason, fix it, and run Retest again.
+[Read the verdicts](verdicts.md) or [review the limits](what-retest-sees.md).
