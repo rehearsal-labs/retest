@@ -16,7 +16,7 @@
 
 Retest is an open-source tool that helps developers and AI coding agents verify the effectiveness of their tests.
 
-Our goal is to make verifying a test as easy as running it. Retest introduces failures into your application and checks whether your tests catch them.
+Our goal is to make verifying a test as easy as running it. Retest simulates a failed save or a skipped click in the browser and shows you which tests catch it.
 
 ## Supported frameworks
 
