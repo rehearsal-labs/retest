@@ -76,7 +76,6 @@ const COLUMNS: SiteLink[][] = [
   [
     { label: 'Docs', to: '/docs' },
     { label: 'Get started', to: '/docs/start' },
-    { label: 'Changelog', to: '/docs/changelog' },
   ],
   [
     { label: 'GitHub', to: RETEST_REPOSITORY_URL },
