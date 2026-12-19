@@ -12,6 +12,7 @@ Read `README.md`, `CONTRIBUTING.md`, `src/types.ts` and the files you change bef
 - A verdict comes from fixed rules in code on what the relay saw. No model and no guess from page text decides one.
 - A claim that a browser or a behaviour works needs a real run that shows it, such as the shop tests in `tests/fixtures/shop/`. A unit test with fake parts proves the logic, not the wire.
 - Do not copy code, secrets, environment files, customer data, or private product logic from sibling repositories (such as Rehearsal), except the docs site code under `docs/`. Public upstream code requires its license and attribution obligations to be respected.
+- Follow [WORKTREES.md](WORKTREES.md) in the permanent checkout. Register temporary worktrees before creation and remove them when done. If access is blocked, ask to use the existing checkout.
 - Local use must not require Rehearsal credentials or cloud services.
 
 ## Scope control
