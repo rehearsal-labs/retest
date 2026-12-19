@@ -1,9 +1,9 @@
 <template>
   <!-- Retest's top bar, over its own page and over its docs: Rehearsal's
        lockup home to the main site, a hairline, then Retest's own name home to
-       this site. The docs, the reference and the changelog are centred on the bar
-       itself, the way the site's bar centres its sections (SiteNav), and the
-       repository with its stars and the theme stand on the right. Like the
+       this site. The guides, the API reference and changelog are centred on
+       the bar itself, the way the site's bar centres its sections (SiteNav), and the
+       repository's mark and the theme stand on the right. Like the
        site's bar it is 64px tall, which the docs sidebar stands under, and
        transparent until the page moves under it. Below 768px the centre links
        are in the menu, and on a phone the actions are too. -->
@@ -36,7 +36,18 @@
       </nav>
 
       <div class="relative z-10 flex items-center gap-2">
-        <RetestGithubStars class="hidden sm:inline-flex" />
+        <Button
+          aria-label="Retest on GitHub"
+          as="a"
+          class="hidden text-muted-foreground hover:text-foreground sm:inline-flex"
+          :href="RETEST_REPOSITORY_URL"
+          rel="noopener"
+          size="icon-sm"
+          target="_blank"
+          variant="ghost"
+        >
+          <BrandMark aria-hidden="true" class="size-4.5" name="github" />
+        </Button>
         <RetestThemeToggle class="hidden sm:inline-flex" />
 
         <!-- The menu drops over the bar from the top, and its own top row is
@@ -83,7 +94,7 @@
                 Menu
               </SheetTitle>
               <SheetDescription class="sr-only">
-                Go to the docs, the reference or the changelog.
+                Go to the guides, API reference or changelog.
               </SheetDescription>
 
               <nav
@@ -110,7 +121,18 @@
               </nav>
 
               <div class="grid border-t border-border pt-5 pb-6">
-                <RetestGithubStars size="lg" />
+                <Button
+                  as="a"
+                  class="dark:bg-surface-1 dark:hover:bg-surface-2"
+                  :href="RETEST_REPOSITORY_URL"
+                  rel="noopener"
+                  size="lg"
+                  target="_blank"
+                  variant="outline"
+                >
+                  <BrandMark aria-hidden="true" class="size-4" name="github" />
+                  GitHub
+                </Button>
               </div>
             </div>
           </SheetContent>
@@ -127,15 +149,17 @@ import { cn } from '~/lib/utils';
 
 const route = useRoute();
 
+const DOCS_ROOT = '/docs';
 const REFERENCE_ROOT = '/docs/reference';
 const CHANGELOG = '/docs/changelog';
 
-// Docs holds every page of the docs except the two the bar names on their own.
+// Guide holds every page of the docs except the reference and the changelog,
+// which the bar names on their own; its link leads to the first guide.
 function isCurrent(item: SiteLink): boolean {
   const path = route.path.replace(/\/+$/, '');
   if (item.to.startsWith(REFERENCE_ROOT)) return path.startsWith(REFERENCE_ROOT);
   if (item.to === CHANGELOG) return path === CHANGELOG;
-  const inDocs = path === item.to || path.startsWith(`${item.to}/`);
+  const inDocs = path === DOCS_ROOT || path.startsWith(`${DOCS_ROOT}/`);
   return inDocs && !path.startsWith(REFERENCE_ROOT) && path !== CHANGELOG;
 }
 

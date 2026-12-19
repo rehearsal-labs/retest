@@ -1,0 +1,138 @@
+name: Docs
+run-name: ${{ inputs.deploy && 'Deploy docs' || 'Preview docs' }} from ${{ github.sha }}
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the checked site from main to retest.rehearsal.dev
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retest-docs-${{ github.event_name }}-${{ inputs.deploy && 'production' || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: docs
+
+env:
+  NUXT_TELEMETRY_DISABLED: '1'
+  WRANGLER_SEND_METRICS: 'false'
+
+jobs:
+  preview:
+    name: Docs build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.12.0
+          package-manager-cache: false
+      - name: Build and validate the Worker
+        run: |
+          npm ci --no-audit --no-fund --ignore-scripts
+          npm run generate
+          npm run typecheck
+          ./node_modules/.bin/wrangler deploy --dry-run --env production
+      # Keep the preview available for diagnosing broken links.
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: retest-site
+          path: docs/.output/public
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - name: Check generated pages and internal links
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          from urllib.parse import urljoin, urlsplit
+
+          root = Path('.output/public')
+          origin = 'https://retest.rehearsal.dev'
+          missing = set()
+
+          class Links(HTMLParser):
+              def handle_starttag(self, tag, attrs):
+                  href = dict(attrs).get('href')
+                  if tag != 'a' or not href:
+                      return
+                  url = urlsplit(urljoin(origin + route, href))
+                  if url.hostname != 'retest.rehearsal.dev':
+                      return
+                  path = url.path.strip('/')
+                  if not any((root / file).is_file() for file in (path, path + '.html', path + '/index.html' if path else 'index.html')):
+                      missing.add((route, url.path))
+
+          for file in ['index.html', 'docs.html', 'docs/start.html', 'docs/verdicts.html', 'sitemap.xml']:
+              if not (root / file).is_file():
+                  missing.add(('required', file))
+          for page in root.rglob('*.html'):
+              route = '/' + str(page.relative_to(root).with_suffix(''))
+              Links().feed(page.read_text())
+          for source, target in sorted(missing):
+              print(f'Missing link from {source} to {target}')
+          if missing:
+              raise SystemExit('Fix the missing pages before deploying.')
+          PY
+      - name: Require main for deployment
+        if: inputs.deploy
+        run: test "$GITHUB_REF" = refs/heads/main
+
+  deploy:
+    needs: preview
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main' && github.repository == 'rehearsal-labs/retest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: docs
+      url: https://retest.rehearsal.dev
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version: 24.12.0
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: retest-site
+          path: docs/.output/public
+      - name: Check the release revision and the install instructions
+        run: |
+          set -euo pipefail
+          head="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)"
+          test "$head" = "$GITHUB_SHA"
+          test "$(npm view retest@latest version)" = "$(node -p "require('../package.json').version")"
+      - name: Deploy the previewed assets
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          test -n "$CLOUDFLARE_ACCOUNT_ID" && test -n "$CLOUDFLARE_API_TOKEN" || {
+            echo "::error::Configure CF_ACCOUNT_ID and CF_API_TOKEN in the docs environment."
+            exit 1
+          }
+          ./node_modules/.bin/wrangler deploy --env production
+      - name: Verify the live quick start
+        run: |
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+            https://retest.rehearsal.dev/docs/getting-started.md -o "$RUNNER_TEMP/getting-started.md"
+          cmp .output/public/docs/getting-started.md "$RUNNER_TEMP/getting-started.md"

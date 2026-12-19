@@ -1,29 +1,13 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
+  // cli.ts is the source of the `retest` bin. Playwright loads reporter.ts by its path.
   "entry": [
-    "src/runner/child.ts",
-    "src/session/holder-main.ts",
-    "scripts/**/*.ts",
-    "tests/conformance/run.ts",
-    "tests/unit/**/*.test.ts",
-    "tests/integration/**/*.test.ts",
-    "tests/unit/engine-expectations-suite.ts"
+    "src/cli.ts",
+    "src/reporter.ts",
+    "tests/**/*.test.ts"
   ],
   "project": [
     "src/**/*.ts",
-    "scripts/**/*.ts",
     "tests/**/*.ts"
-  ],
-  "ignore": [
-    "tests/support/**/*.retest.ts",
-    "tests/types/fixtures/**",
-    "tests/fixtures/**"
-  ],
-  "ignoreDependencies": [
-    "agent-device"
-  ],
-  "ignoreBinaries": [
-    "taskkill.exe",
-    "firefox.exe"
   ]
 }

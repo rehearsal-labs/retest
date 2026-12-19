@@ -1,6 +1,0 @@
-import { expect, test } from 'retest'
-
-test('leaves an exit behind', () => {
-  setTimeout(() => process.exit(3), 60)
-  expect(1).toBe(1)
-})

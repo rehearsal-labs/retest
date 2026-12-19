@@ -74,9 +74,8 @@ const LINK = 'inline-block py-1 text-13 text-muted-foreground transition-colors 
 // which makes it.
 const COLUMNS: SiteLink[][] = [
   [
-    { label: 'Docs', to: '/docs' },
-    { label: 'Get started', to: '/docs/start' },
-    { label: 'Changelog', to: '/docs/changelog' },
+    { label: 'Guide', to: '/docs/getting-started' },
+    { label: 'Reference', to: '/docs/reference/cli' },
   ],
   [
     { label: 'GitHub', to: RETEST_REPOSITORY_URL },

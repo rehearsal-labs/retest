@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
-import { getPrerenderRoutes, readPackageFacts } from './shared/docs-source.ts';
+import { DOCS_REDIRECTS, getPrerenderRoutes, readPackageFacts } from './shared/docs-source.ts';
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const STYLESHEET_LINK = /<link rel="stylesheet" href="(\/_nuxt\/[^"]+\.css)"[^>]*>/g;
@@ -45,7 +45,14 @@ export default defineNuxtConfig({
     head: {
       htmlAttrs: { lang: 'en' },
       link: [
-        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+        // Rehearsal's icons, as rehearsal.dev serves them: a browser fetches the
+        // one nearest the size it draws, a 1 to 3 KB file for a tab.
+        // favicon.ico stays for clients that ask for it by name.
+        { rel: 'icon', type: 'image/png', href: '/favicon-16.png', sizes: '16x16' },
+        { rel: 'icon', type: 'image/png', href: '/favicon-32.png', sizes: '32x32' },
+        { rel: 'icon', type: 'image/png', href: '/favicon-48.png', sizes: '48x48' },
+        { rel: 'icon', type: 'image/png', href: '/favicon-192.png', sizes: '192x192' },
+        { rel: 'apple-touch-icon', href: '/apple-touch-icon.png', sizes: '180x180' },
         { rel: 'preload', as: 'font', type: 'font/woff2', href: '/fonts/geist-latin-wght-normal.woff2', crossorigin: 'anonymous' },
       ],
       script: [
@@ -70,6 +77,13 @@ export default defineNuxtConfig({
       });
     },
   },
+
+  // `/docs` opens the first guide, and the old addresses lead to the pages
+  // that took their place. A generated site writes each as a page that moves on.
+  routeRules: Object.fromEntries(Object.entries(DOCS_REDIRECTS).map(([from, to]) => [
+    from,
+    { redirect: { to, statusCode: 301 as const } },
+  ])),
 
   nitro: {
     prerender: {

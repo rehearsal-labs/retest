@@ -1,74 +1,114 @@
 <template>
-  <!-- The opening is one centred column: what the latest release adds, the
-       heading, the line under it, the two ways in and one quiet line of facts.
-       Under the column, the stage: one test driving an iPhone simulator app, a
-       browser and a Mac app, with the test running in a band beneath them.
+  <!-- The opening is one centred column: where Retest stands, the heading in
+       two lines, the line under it, the command to start, where Retest lives,
+       and the Playwright and coding agents it works with. The grid of what
+       Retest does follows it.
 
        The words rise into place one after another as the page first paints,
-       and the stage arrives after them. Both are drawn by the stylesheet, so
-       neither waits for the app, and a slow app changes nothing about how
-       they arrive. -->
+       drawn by the stylesheet, so they never wait for the app. -->
   <section class="retest-opening" :data-entrance="entrance">
-    <div class="site-container pt-12 text-center md:pt-16">
-      <div class="retest-entrance flex justify-center" :style="{ '--entrance-step': 0 }">
-        <RetestAnnouncement />
+    <div class="relative">
+      <!-- The dot field runs under the words, faded at the edges and cleared
+           under the heading, as on rehearsal.dev. -->
+      <div aria-hidden="true" class="retest-hero-field pointer-events-none absolute inset-0">
+        <ClientOnly>
+          <RetestHeroField :gap="medium ? 20 : 16" :interactive="wide" />
+        </ClientOnly>
       </div>
 
-      <h1
-        class="retest-entrance display mx-auto mt-8 max-w-5xl text-balance text-4xl leading-tight text-foreground
-          sm:text-5xl md:mt-10"
-        :style="{ '--entrance-step': 1 }"
-      >
-        One test across web, mobile and desktop.
-      </h1>
+      <div class="site-container relative z-10 pt-12 text-center md:pt-16">
+        <div class="retest-entrance flex justify-center" :style="{ '--entrance-step': 0 }">
+          <RetestAnnouncement />
+        </div>
 
-      <p
-        class="retest-entrance mx-auto mt-5 max-w-2xl text-pretty text-lg leading-relaxed
-          text-muted-foreground"
-        :style="{ '--entrance-step': 2 }"
-      >
-        Retest drives browsers, an iPhone simulator and a Mac app in the same test. Check that a change made in one
-        shows up in the others.
-      </p>
-
-      <RetestActionRow class="retest-entrance mt-9" :style="{ '--entrance-step': 3 }" />
-
-      <!-- The licence, and Retest's page on Entire with Entire's mark before
-           it. What Retest needs to run is the quick start's to say. -->
-      <p
-        class="retest-entrance mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-13
-          text-muted-foreground"
-        :style="{ '--entrance-step': 4 }"
-      >
-        <a
-          class="rounded-sm underline-offset-4 transition-colors hover:text-foreground hover:underline"
-          :href="RETEST_LICENCE_URL"
-          rel="noopener"
-          target="_blank"
-        >Apache-2.0</a>
-        <span aria-hidden="true">·</span>
-        <a
-          class="inline-flex items-center gap-1.5 rounded-sm underline-offset-4 transition-colors
-            hover:text-foreground hover:underline"
-          :href="RETEST_ENTIRE_URL"
-          rel="noopener"
-          target="_blank"
+        <h1
+          class="retest-entrance display mx-auto mt-8 max-w-6xl text-balance text-4xl leading-[1.05] sm:text-5xl md:mt-10
+            md:text-6xl xl:text-7xl"
+          :style="{ '--entrance-step': 1 }"
         >
-          <EntireMark aria-hidden="true" class="size-3.5" />
-          See Retest on Entire
-          <ArrowUpRightIcon aria-hidden="true" class="size-3.5" />
-        </a>
-      </p>
-    </div>
+          <span class="block text-foreground">The test verification engine</span>
+          <span class="block text-muted-foreground">for AI coding agents.</span>
+        </h1>
 
-    <div class="site-container mt-14 md:mt-16">
-      <RetestStage class="retest-stage-entrance" />
+        <p
+          class="retest-entrance mx-auto mt-6 max-w-3xl text-pretty text-lg leading-relaxed text-muted-foreground
+            md:text-xl"
+          :style="{ '--entrance-step': 2 }"
+        >
+          Retest is an open-source tool that helps developers and AI coding agents verify the effectiveness of their
+          tests.
+        </p>
+
+        <!-- The one command to start, the same as in the close. -->
+        <RetestWaysIn class="retest-entrance mt-10" :style="{ '--entrance-step': 3 }" />
+
+        <!-- Where Retest lives, GitHub and Entire side by side, and under them
+             the Playwright and coding agents it works with, each in its own
+             colour. The agents are named for screen readers and search. -->
+        <div class="retest-entrance mt-10 flex flex-col items-center gap-5" :style="{ '--entrance-step': 4 }">
+          <div class="flex items-center gap-6 text-sm text-muted-foreground">
+            <a
+              v-for="link in LINKS"
+              :key="link.label"
+              class="inline-flex items-center gap-1.5 rounded-sm underline-offset-4 transition-colors
+                hover:text-foreground hover:underline"
+              :href="link.to"
+              rel="noopener"
+              target="_blank"
+            >
+              <BrandMark v-if="link.label === 'GitHub'" aria-hidden="true" class="size-4" name="github" />
+              <EntireMark v-else aria-hidden="true" class="size-4" />
+              {{ link.label }}
+              <ArrowUpRightIcon aria-hidden="true" class="size-3.5" />
+            </a>
+          </div>
+          <!-- Playwright and the coding agents, each line after its marks and
+               leading down to its own chapter. -->
+          <div class="flex flex-col items-center gap-2.5 text-13 text-muted-foreground sm:flex-row sm:gap-6">
+            <a
+              class="flex items-center gap-2 rounded-sm underline-offset-4 transition-colors hover:text-foreground
+                hover:underline"
+              href="#playwright"
+            >
+              <BrandMark aria-hidden="true" brandColor class="size-4" name="playwright" />
+              Works with Playwright
+            </a>
+            <a
+              class="flex items-center gap-3 rounded-sm underline-offset-4 transition-colors hover:text-foreground
+                hover:underline"
+              href="#agents"
+            >
+              <span class="flex items-center gap-2">
+                <BrandMark
+                  v-for="agent in AGENTS"
+                  :key="agent"
+                  aria-hidden="true"
+                  brandColor
+                  class="size-4"
+                  :name="agent"
+                />
+              </span>
+              Works with all coding agents
+              <span class="sr-only">, such as Claude Code, Codex, Grok Build and Antigravity</span>
+            </a>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
+import type { BrandIconKey } from '~/utils/brand-icons';
 import { ArrowUpRightIcon } from '@lucide/vue';
+
+/** Claude Code, Codex, Grok Build (Cursor's cube) and Antigravity, in the order the line names them. */
+const AGENTS: BrandIconKey[] = ['claude', 'openai', 'cursor', 'antigravity'];
+
+const LINKS = [
+  { label: 'GitHub', to: RETEST_REPOSITORY_URL },
+  { label: 'Entire', to: RETEST_ENTIRE_URL },
+];
 
 // The first page a visit loads plays the whole entrance, from the stylesheet
 // and the first paint. A page reached by moving inside the site plays a short
@@ -76,35 +116,40 @@ import { ArrowUpRightIcon } from '@lucide/vue';
 // render, so the attribute never changes and no animation starts twice.
 const nuxtApp = useNuxtApp();
 const entrance = import.meta.server || nuxtApp.isHydrating ? 'load' : 'quick';
+
+// The pointer lifts the dots only on a wide screen; the dots are closer on a small one.
+const wide = useMediaQuery('(min-width: 64rem)');
+const medium = useMediaQuery('(min-width: 48rem)');
 </script>
 
 <style>
+/* The field's mask: faded towards the bottom and the sides, and cleared in an
+   oval under the words, so the heading and the commands stand on calm ground
+   and the dots and their rings stay to the sides. */
+.retest-hero-field {
+  mask-image:
+    linear-gradient(to bottom, black 60%, transparent 100%),
+    linear-gradient(to right, transparent, black 12%, black 88%, transparent),
+    radial-gradient(ellipse 32% 48% at 50% 48%, transparent 45%, black 100%);
+  mask-composite: intersect;
+}
+
 /* Unscoped, because the starting state hangs off a class on the document
    (`reveal-armed`) that a scoped rule cannot reach; the names are the
    opening's own. CSS animations rather than motion-v, so the starting state
    holds from the first paint, before the app runs, as the site's other
    openings do. Every rule sits behind the reduced-motion query: a reader who
-   asked for less motion gets the words and the stage in place, as does a
-   browser that runs no scripts, since the hidden start exists only under
-   `reveal-armed`. */
+   asked for less motion gets the words in place, as does a browser that runs
+   no scripts, since the hidden start exists only under `reveal-armed`. */
 @media (prefers-reduced-motion: no-preference) {
   .reveal-armed .retest-opening[data-entrance='load'] .retest-entrance {
     animation: retest-entrance-rise 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
     animation-delay: calc(80ms + var(--entrance-step) * 85ms);
   }
 
-  /* The stage arrives as the last line of words settles. */
-  .reveal-armed .retest-opening[data-entrance='load'] .retest-stage-entrance {
-    animation: retest-stage-arrive 800ms cubic-bezier(0.22, 1, 0.36, 1) 560ms both;
-  }
-
   .retest-opening[data-entrance='quick'] .retest-entrance {
     animation: retest-entrance-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
     animation-delay: calc(var(--entrance-step) * 40ms);
-  }
-
-  .retest-opening[data-entrance='quick'] .retest-stage-entrance {
-    animation: retest-stage-arrive 420ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
   }
 }
 
@@ -112,18 +157,6 @@ const entrance = import.meta.server || nuxtApp.isHydrating ? 'load' : 'quick';
   from {
     opacity: 0;
     transform: translateY(10px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes retest-stage-arrive {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
   }
 
   to {

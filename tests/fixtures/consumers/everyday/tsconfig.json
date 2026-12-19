@@ -1,4 +1,0 @@
-{
-  "extends": "./tsconfig.base",
-  "include": ["retest.config.ts", "tests", "support"]
-}

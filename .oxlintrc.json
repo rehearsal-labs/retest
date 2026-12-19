@@ -10,7 +10,6 @@
   },
   "rules": {
     "no-debugger": "error",
-    "no-control-regex": "off",
     "no-unused-expressions": [
       "error",
       {
@@ -36,20 +35,12 @@
         "ts-check": false
       }
     ],
-    "typescript/no-this-alias": "off",
     "unicorn/filename-case": [
       "error",
       {
         "case": "kebabCase"
       }
-    ],
-    "unicorn/no-new-array": "off",
-    "unicorn/no-single-promise-in-promise-methods": "off",
-    "unicorn/no-thenable": "off",
-    "unicorn/no-useless-fallback-in-spread": "off",
-    "unicorn/no-useless-spread": "off",
-    "unicorn/prefer-string-starts-ends-with": "off",
-    "oxc/erasing-op": "off"
+    ]
   },
   "overrides": [
     {
@@ -67,13 +58,7 @@
   "ignorePatterns": [
     "dist/**",
     "node_modules/**",
-    ".retest/**",
     ".claude/**",
-    "tests/fixtures/**",
-    "examples/**",
-    "crates/supervisor/**",
-    "coverage/**",
-    "tests/types/fixtures/**",
     "docs/**"
   ]
 }

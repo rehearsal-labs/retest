@@ -1,11 +1,20 @@
 name: CI
-run-name: ${{ inputs.commit && 'Release gates' || inputs.suite || 'all' }} on ${{ inputs.commit || inputs.ref }}
+run-name: CI on ${{ inputs.ref || github.ref_name }}
 
-# Manual debugging can choose a suite, platform and exact files. The fast suite runs build, types, the Rust builds and
-# unit files on the selected platforms and, when macOS is selected, its short integration files, to find what fails
-# before the full matrix. Promotion calls
-# this with only a commit, which always plans the full matrix. No push, tag or schedule starts this workflow.
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+    outputs:
+      version:
+        value: ${{ jobs.check.outputs.version }}
   workflow_dispatch:
     inputs:
       ref:
@@ -13,430 +22,62 @@ on:
         required: true
         type: string
         default: main
-      suite:
-        description: Full release coverage, a fast first look, or a focused check.
-        type: choice
-        options: [all, fast, checks, unit, integration]
-        default: all
-      platform:
-        description: Platforms to check.
-        type: choice
-        options: [all, linux-x64, linux-arm64, macos-arm64, windows-x64]
-        default: all
-      files:
-        description: Optional space-separated test paths. Requires the unit or integration suite.
-        type: string
-        default: ''
-  workflow_call:
-    inputs:
-      commit:
-        description: The full commit SHA to check with every gate.
-        required: true
-        type: string
 
 permissions:
   contents: read
 
-# The oldest Rust the supervisor crate supports, its rust-version. A job that builds the crate installs the Rust it names
-# through rustup, so its result never depends on the Rust its runner image happens to carry.
-env:
-  RETEST_CI_RUST: '1.88.0'
-
-# New manual work replaces old work in the same suite/platform. Promotion has a run-specific group and is never cancelled here.
 concurrency:
-  group: ${{ inputs.commit && format('retest-ci-promotion-{0}', github.run_id) || format('retest-ci-manual-{0}-{1}-{2}', github.ref, inputs.suite || 'all', inputs.platform || 'all') }}
-  cancel-in-progress: ${{ !inputs.commit }}
+  group: retest-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  commit:
-    name: Resolve the commit and assign every test file
+  check:
+    # A manual run can check a different revision from the triggering commit.
+    name: ${{ inputs.ref && 'Check selected revision' || 'Retest CI' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 20
     outputs:
-      commit: ${{ steps.resolve.outputs.commit }}
-      full: ${{ steps.plan.outputs.full }}
-      checks: ${{ steps.plan.outputs.checks }}
-      unit: ${{ steps.plan.outputs.unit }}
-      linux: ${{ steps.plan.outputs.linux }}
-      macos: ${{ steps.plan.outputs.macos }}
-      windows: ${{ steps.plan.outputs.windows }}
-      requested: ${{ steps.plan.outputs.requested }}
-      rust: ${{ steps.rust.outputs.rust }}
-      rust-jobs: ${{ steps.rust.outputs.rust-jobs }}
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.commit || inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
           node-version: 24.12.0
-      - name: Resolve the commit
-        id: resolve
-        run: |
-          set -euo pipefail
-          commit="$(git rev-parse HEAD)"
-          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
-          printf 'Commit `%s`.\n\n' "$commit" >> "$GITHUB_STEP_SUMMARY"
-      - name: Assign every selected test file once per platform
-        id: plan
-        env:
-          RETEST_CI_SCOPE: ${{ inputs.suite }}
-          RETEST_CI_PLATFORM: ${{ inputs.platform }}
-          RETEST_CI_TEST_FILES: ${{ inputs.files }}
-        run: node scripts/ci/write-test-plan.ts
-      # The supervisor crate is built where a user builds it, on Windows x64. A focused unit or integration run builds none.
-      - name: Choose the platforms whose Rust builds are checked
-        id: rust
-        env:
-          RETEST_CI_SCOPE: ${{ inputs.suite }}
-          RETEST_CI_CHECKS: ${{ steps.plan.outputs.checks }}
-        run: |
-          node --input-type=module <<'JS'
-          import { appendFileSync } from 'node:fs'
-          const focused = process.env.RETEST_CI_SCOPE === 'unit' || process.env.RETEST_CI_SCOPE === 'integration'
-          const builds = focused ? [] : JSON.parse(process.env.RETEST_CI_CHECKS).filter((job) => job.platform === 'windows-x64')
-          appendFileSync(process.env.GITHUB_OUTPUT, `rust=${JSON.stringify(builds)}\nrust-jobs=${builds.length}\n`)
-          JS
-
-  checks:
-    name: Build and types ${{ matrix.platform }}
-    needs: commit
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.commit.outputs.checks) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ needs.commit.outputs.commit }}
-          persist-credentials: false
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
-        with:
-          node-version: ${{ matrix.platform == 'macos-arm64' && '24.12.0' || '24' }}
       - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run typecheck
       - run: npm run build
-      - if: ${{ matrix.platform == 'linux-x64' }}
-        run: npm run check:docs
-      - if: ${{ matrix.platform == 'linux-x64' }}
-        run: npm run lint
-      - if: ${{ matrix.platform == 'linux-x64' }}
-        run: npm run typecheck
-      - if: ${{ matrix.platform == 'linux-x64' }}
-        run: npm run test:types
-
-  site:
-    name: Docs site build and types
-    needs: commit
-    if: ${{ inputs.suite != 'unit' && inputs.suite != 'integration' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ needs.commit.outputs.commit }}
-          persist-credentials: false
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
-        with:
-          node-version: 24.12.0
-      - name: Build and typecheck the docs site
-        working-directory: docs
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm test
+      - name: Test the npm tarball in a fresh project
+        id: pack
         run: |
           set -euo pipefail
-          npm ci --no-audit --no-fund --ignore-scripts
-          npm run generate
-          npm run typecheck
-
-  # A user builds the supervisor with the Rust they have, and a new Rust reaches users before it reaches the runner
-  # images. It is installed here as a user installs it, through its installer, from nothing, with the oldest Rust it
-  # supports and with the current stable. Integration does not wait for this job; the result job requires it.
-  rust:
-    name: Rust builds ${{ matrix.platform }}
-    needs: commit
-    if: ${{ needs.commit.outputs.rust != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.commit.outputs.rust) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+          version="$(node -p "require('./package.json').version")"
+          archive="$(npm pack --silent)"
+          test "$archive" = "retest-$version.tgz"
+          mv "$archive" retest.tgz
+          project="$(mktemp -d)"
+          echo '{"private":true}' > "$project/package.json"
+          npm install --prefix "$project" --ignore-scripts --no-audit --no-fund ./retest.tgz @playwright/test@1.66.0
+          cmp README.md "$project/node_modules/retest/README.md"
+          cmp skill/SKILL.md "$project/node_modules/retest/skill/SKILL.md"
+          cmp skill/references/fixes.md "$project/node_modules/retest/skill/references/fixes.md"
+          cd "$project"
+          help="$(node_modules/.bin/retest)"
+          test "$help" = "$(node_modules/.bin/retest --help)"
+          grep -Fq "npx retest init" <<< "$help"
+          grep -Fq "npx retest verify" <<< "$help"
+          test "$(node_modules/.bin/retest --version)" = "$version"
+          node --input-type=module -e 'import { verify } from "retest"; if (typeof verify !== "function") process.exit(1)'
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          ref: ${{ needs.commit.outputs.commit }}
-          persist-credentials: false
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
-        with:
-          node-version: ${{ matrix.platform == 'macos-arm64' && '24.12.0' || '24' }}
-      - run: npm ci --no-audit --no-fund
-      - run: npm run build
-      - name: Install the supervisor with Rust ${{ env.RETEST_CI_RUST }} and with the current stable
-        shell: bash
-        run: |
-          set -euo pipefail
-          cache="$(cygpath -u "$LOCALAPPDATA")/retest"
-          for toolchain in "$RETEST_CI_RUST" stable; do
-            rustup toolchain install "$toolchain" --profile minimal
-            rustup default "$toolchain"
-            # An install already recorded is not built again, so each Rust starts from an empty cache.
-            rm -rf "$cache/supervisor"
-            node dist/cli/main.js install supervisor
-          done
-
-  unit:
-    name: Unit ${{ matrix.platform }} ${{ matrix.shard }}/${{ matrix.total }}
-    needs: commit
-    if: ${{ needs.commit.outputs.unit != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.commit.outputs.unit) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ needs.commit.outputs.commit }}
-          persist-credentials: false
-      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
-        with:
-          node-version: ${{ matrix.platform == 'macos-arm64' && '24.12.0' || '24' }}
-      - run: npm ci --no-audit --no-fund
-      - run: npm run build
-      # Windows starts every process through retest-supervisor, which holds it in a Job Object; the unit files that start
-      # processes need the real one. It is built with the oldest Rust the crate supports, as integration builds it; the
-      # Rust builds job covers the current stable. The crate's locked dependencies are fetched once.
-      - name: Restore cached Windows process supervisor
-        id: supervisor-cache
-        if: ${{ matrix.platform == 'windows-x64' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/AppData/Local/retest/supervisor
-          key: retest-supervisor-win-x64-${{ env.RETEST_CI_RUST }}-${{ hashFiles('crates/supervisor/Cargo.toml', 'crates/supervisor/Cargo.lock', 'crates/supervisor/build.rs', 'crates/supervisor/src/**') }}
-      - name: Build the process supervisor
-        if: ${{ matrix.platform == 'windows-x64' && steps.supervisor-cache.outputs.cache-hit != 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup toolchain install "$RETEST_CI_RUST" --profile minimal
-          rustup default "$RETEST_CI_RUST"
-          cargo fetch --locked --manifest-path crates/supervisor/Cargo.toml
-          CARGO_NET_OFFLINE=true node dist/cli/main.js install supervisor
-      - name: Save cached Windows process supervisor
-        if: ${{ matrix.platform == 'windows-x64' && steps.supervisor-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/AppData/Local/retest/supervisor
-          key: ${{ steps.supervisor-cache.outputs.cache-primary-key }}
-      # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
-      - name: Read which files earlier attempts of this job passed
-        if: ${{ github.run_attempt != '1' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: unit-${{ matrix.platform }}-${{ matrix.shard }}-*
-          path: ${{ runner.temp }}/retest-ci-earlier
-      - name: Run assigned unit files one at a time
-        env:
-          RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
-          RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-        shell: bash
-        run: node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
-      - name: Keep file results and timings
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: unit-${{ matrix.platform }}-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retest-ci-results/results.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # Integration waits for build and types, not for the unit shards; the result job still refuses a failed unit shard.
-  linux:
-    name: Integration ${{ matrix.platform }} ${{ matrix.shard }}/${{ matrix.total }}
-    needs: [commit, checks]
-    if: ${{ needs.commit.outputs.linux != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.commit.outputs.linux) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ needs.commit.outputs.commit }}
-          persist-credentials: false
-      # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
-      - name: Read which files earlier attempts of this job passed
-        if: ${{ github.run_attempt != '1' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: integration-${{ matrix.platform }}-${{ matrix.shard }}-*
-          path: ${{ runner.temp }}/retest-ci-earlier
-      - name: Run assigned integration files in the Linux harness
-        env:
-          RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
-          RETEST_LINUX_RESULTS: ${{ runner.temp }}/retest-ci-results
-          RETEST_LINUX_EARLIER: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-        run: sh docker/linux/run.sh sh -c 'npm run build && exec node scripts/ci/run-tests.ts "$1" /home/node/ci-results' retest-ci "$RETEST_CI_FILES"
-      - name: Keep file results and timings
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: integration-${{ matrix.platform }}-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retest-ci-results/results.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  macos:
-    name: Integration macOS ${{ matrix.lane }} ${{ matrix.shard }}/${{ matrix.total }}
-    needs: [commit, checks]
-    if: ${{ needs.commit.outputs.macos != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.commit.outputs.macos) }}
-    runs-on: ${{ matrix.runner }}
-    # A web shard's set-up takes about six minutes; the longest file, diagnostics-engines, is planned alone at about 500
-    # seconds, so 25 minutes keeps every shard, set-up included, within two thirds of its limit.
-    timeout-minutes: ${{ matrix.lane == 'native' && 75 || 25 }}
-    env:
-      RETEST_TEST_BROWSER: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ needs.commit.outputs.commit }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-macos-integration
-        with:
-          native: ${{ matrix.lane == 'native' }}
-      # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
-      - name: Read which files earlier attempts of this job passed
-        if: ${{ github.run_attempt != '1' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: integration-macos-${{ matrix.lane }}-${{ matrix.shard }}-*
-          path: ${{ runner.temp }}/retest-ci-earlier
-      - name: Run assigned integration files one at a time
-        id: integration
-        env:
-          RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
-          RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          export RETEST_CI_CHROME_LIFECYCLE_LOG="$RUNNER_TEMP/retest-chrome-lifecycle.jsonl"
-          : > "$RETEST_CI_CHROME_LIFECYCLE_LOG"
-          show_diagnostics() {
-            integration_status=$?
-            trap - EXIT
-            cat "$RETEST_CI_CHROME_LIFECYCLE_LOG" || true
-            exit "$integration_status"
-          }
-          trap show_diagnostics EXIT
-          trap 'exit 143' TERM
-          trap 'exit 130' INT
-          export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--import=$GITHUB_WORKSPACE/scripts/ci/chrome-lifecycle.ts"
-          node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
-      - name: Keep file results and timings
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: integration-macos-${{ matrix.lane }}-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retest-ci-results/results.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  windows:
-    name: Integration Windows ${{ matrix.shard }}/${{ matrix.total }}
-    needs: [commit, checks]
-    if: ${{ needs.commit.outputs.windows != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.commit.outputs.windows) }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ needs.commit.outputs.commit }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-windows-integration
-      # A re-run of this job runs only the files none of its earlier attempts passed; their kept results say which did.
-      - name: Read which files earlier attempts of this job passed
-        if: ${{ github.run_attempt != '1' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: integration-windows-x64-${{ matrix.shard }}-*
-          path: ${{ runner.temp }}/retest-ci-earlier
-      - name: Run assigned integration files one at a time
-        env:
-          RETEST_CI_FILES: ${{ toJSON(matrix.files) }}
-          RETEST_CI_EARLIER_RESULTS: ${{ github.run_attempt != '1' && format('{0}/retest-ci-earlier', runner.temp) || '' }}
-        shell: bash
-        run: node scripts/ci/run-tests.ts "$RETEST_CI_FILES" "$RUNNER_TEMP/retest-ci-results"
-      - name: Keep file results and timings
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: integration-windows-x64-${{ matrix.shard }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/retest-ci-results/results.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  result:
-    name: Verify every requested job finished
-    needs: [commit, checks, site, rust, unit, linux, macos, windows]
-    if: ${{ always() && needs.commit.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    # The plan's job counts and each lane's result, never the file lists: those grow with every shard.
-    env:
-      RETEST_CI_REQUESTED: ${{ needs.commit.outputs.requested }}
-      RETEST_CI_FULL: ${{ needs.commit.outputs.full }}
-      RETEST_CI_CHECKS: ${{ needs.checks.result }}
-      RETEST_CI_SITE: ${{ needs.site.result }}
-      RETEST_CI_SITE_JOBS: ${{ inputs.suite != 'unit' && inputs.suite != 'integration' && '1' || '0' }}
-      RETEST_CI_RUST_BUILDS: ${{ needs.rust.result }}
-      RETEST_CI_RUST_BUILD_JOBS: ${{ needs.commit.outputs.rust-jobs }}
-      RETEST_CI_UNIT: ${{ needs.unit.result }}
-      RETEST_CI_LINUX: ${{ needs.linux.result }}
-      RETEST_CI_MACOS: ${{ needs.macos.result }}
-      RETEST_CI_WINDOWS: ${{ needs.windows.result }}
-    steps:
-      - name: Refuse failed, cancelled or missing requested jobs
-        run: |
-          node --input-type=module <<'JS'
-          import { appendFileSync } from 'node:fs'
-          const requested = { ...JSON.parse(process.env.RETEST_CI_REQUESTED), site: Number.parseInt(process.env.RETEST_CI_SITE_JOBS, 10), rust: Number.parseInt(process.env.RETEST_CI_RUST_BUILD_JOBS, 10) }
-          const results = { checks: process.env.RETEST_CI_CHECKS, site: process.env.RETEST_CI_SITE, rust: process.env.RETEST_CI_RUST_BUILDS, unit: process.env.RETEST_CI_UNIT, linux: process.env.RETEST_CI_LINUX, macos: process.env.RETEST_CI_MACOS, windows: process.env.RETEST_CI_WINDOWS }
-          for (const [name, result] of Object.entries(results)) {
-            const count = requested[name]
-            if (!Number.isInteger(count) || count < 0) throw new Error(`${name}: the plan gave no job count`)
-            const expected = count > 0 ? 'success' : 'skipped'
-            if (result !== expected) throw new Error(`${name}: expected ${expected}, got ${result}`)
-          }
-          const full = process.env.RETEST_CI_FULL === 'true'
-          appendFileSync(process.env.GITHUB_STEP_SUMMARY, full ? 'Every job in the full release matrix succeeded.\n' : 'The requested focused checks succeeded. Full release coverage was not run.\n')
-          JS
-      # A promotion can publish the commit a full run passed without running the gates a second time. The receipt
-      # names that commit. Only a run of the full matrix writes one, and only here, once every job in it has succeeded.
-      - name: Write the gates receipt
-        if: ${{ needs.commit.outputs.full == 'true' }}
-        env:
-          COMMIT: ${{ needs.commit.outputs.commit }}
-        run: |
-          set -euo pipefail
-          mkdir -p receipt
-          jq -nc --arg commit "$COMMIT" '{commit: $commit, full: true}' > receipt/gates.json
-      - name: Keep the gates receipt
-        if: ${{ needs.commit.outputs.full == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: gates-receipt-${{ github.run_attempt }}
-          path: receipt/gates.json
+          name: retest-package
+          path: retest.tgz
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
+          overwrite: true

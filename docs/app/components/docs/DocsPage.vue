@@ -47,7 +47,7 @@ useHead({
           '@context': 'https://schema.org',
           '@type': 'BreadcrumbList',
           'itemListElement': [
-            { '@type': 'ListItem', 'position': 1, 'name': 'Retest', 'item': `${SITE_ORIGIN}/docs` },
+            { '@type': 'ListItem', 'position': 1, 'name': 'Retest', 'item': `${SITE_ORIGIN}/docs/getting-started` },
             { '@type': 'ListItem', 'position': 2, 'name': page.value.meta.title, 'item': `${SITE_ORIGIN}${page.value.meta.path}` },
           ],
         },

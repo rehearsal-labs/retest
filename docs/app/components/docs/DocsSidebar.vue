@@ -59,11 +59,24 @@
       />
       llms.txt
     </a>
+
+    <!-- The version these pages describe, and what changed in it. -->
+    <NuxtLink
+      class="mt-3 flex items-center gap-2 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
+      to="/docs/changelog"
+      @click="emit('navigate')"
+    >
+      <TagIcon
+        aria-hidden="true"
+        class="size-3.5"
+      />
+      v{{ manifest.version }}
+    </NuxtLink>
   </nav>
 </template>
 
 <script setup lang="ts">
-import { ArrowLeftIcon, FileTextIcon } from '@lucide/vue';
+import { ArrowLeftIcon, FileTextIcon, TagIcon } from '@lucide/vue';
 import { cn } from '~/lib/utils';
 
 const emit = defineEmits<{ navigate: [] }>();

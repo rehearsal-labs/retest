@@ -4,75 +4,82 @@ This page covers setup, the checks to run, and the rules every change keeps.
 
 ## Set up
 
-You need Node.js 24.12 or later, on macOS, Linux or Windows x64. On Windows, Retest also needs its process supervisor, as the integration files below say.
+Use Node 24, as CI does. The tests run the TypeScript sources directly, which needs a Node that strips types.
 
 ```sh
 git clone https://github.com/rehearsal-labs/retest
 cd retest
-npm install      # TypeScript 6, TypeScript 7 and @types/node, for building and checking only
-npm run build    # writes dist/, with the JSON Schemas of events and results
+npm install
+npx playwright install chromium firefox webkit
+npm run build
 ```
 
-Run the command line from source with `node --conditions=retest-source src/cli/main.ts`, or from the build with `node dist/cli/main.js`.
-
-You need Rust only to change `crates/supervisor/`, which holds what Retest starts on Windows. It builds with Rust 1.88 or later. Run its tests with `cargo test` in its folder. The recording tests read videos back with ffmpeg and ffprobe, so install both.
+`npm install` brings `ws`, `@playwright/test` 1.66.0, TypeScript 6, TypeScript 7 and Oxlint. `npm run build` writes `dist/`, which the `retest` command runs from. The tests run Retest on the shop in `tests/fixtures/shop/` in all three browsers, so install them before you run the tests.
 
 ## Run the checks
 
-```sh
-npm run typecheck         # TypeScript 6, then TypeScript 7, then the example project
-npm run test:unit         # focused checks, no browser
-npm run test:types        # compile-fail fixtures on TypeScript 6 and 7
-npm run test:integration  # real processes and real browsers, one file at a time
-```
-
-`test:unit`, `test:types` and `typecheck` need no browser. Run all three before every pull request.
-
-The integration tests launch real browsers and never skip a missing one:
-
-- `RETEST_TEST_BROWSER` is the first browser, or Google Chrome where macOS installs it.
-- `RETEST_TEST_SECOND_BROWSER` is a second, different Chromium build, such as Playwright's Chromium.
-- `RETEST_TEST_HEADLESS_SHELL` is Playwright's headless shell, which a headless `chromium()` target runs, and `RETEST_TEST_PLAYWRIGHT_CHROMIUM` Playwright's Chromium of the same release; the shell's comparison with Chromium runs when both are set. `node dist/cli/main.js install --headed chromium` installs both, and `node scripts/ci/playwright-paths.ts` names them in CI. The Linux image and the macOS and Windows CI set both.
-- The Firefox and WebKit files run Playwright's Firefox and WebKit, which `node dist/cli/main.js install firefox webkit` installs.
-- On Windows, the integration files also need the supervisor: run `node dist/cli/main.js install supervisor`, or set `RETEST_SUPERVISOR_BINARY` to a build of `crates/supervisor/`.
-- The iOS simulator and macOS files need Xcode, the simulator runtime, Automation Mode and Screen Recording. They put windows on your screen, so leave the desktop alone while they run.
-
-Run one file with:
+Run all four before every pull request:
 
 ```sh
-node --conditions=retest-source --test tests/integration/<file>.test.ts
+npm run lint        # Oxlint
+npm run typecheck   # TypeScript 6, then TypeScript 7
+npm test            # every tests/**/*.test.ts with Node's test runner
+npm run build       # writes dist/
 ```
 
-Run the integration files your change touches, and name them in your pull request. On Linux, `docker/linux/run.sh` builds the Docker image the Linux checks run in, and runs every check inside it. The full lists run on Linux, macOS and Windows before each release.
+The shop listens on port 4411, so run one `npm test` at a time.
 
-For CI debugging, choose `suite=unit` or `suite=integration`, a platform and the exact test paths. [The release guide](docs/releasing.md#run-the-gates-by-hand) has the command. Full CI assigns every file to a shard and runs one file at a time on each machine; focused runs do not establish release coverage.
+Pull requests targeting `main` and pushes to `main` run two checks on Ubuntu with Node 24.12.
 
-## Synchronization and deadline tests
+- **Retest CI** runs the four checks above in CI, including tests in Chromium, Firefox and WebKit. It also tests the npm package in a fresh project.
+- **Docs build** generates the site, checks types and links, and runs Wrangler in dry-run mode.
 
-Wait for observable completion: a connected driver, an actionable element, the expected application state, or a valid frame. A fixed sleep cannot prove that an operation succeeded. Maximum deadlines bound failures when the expected signal never arrives.
+Both checks must pass against the latest `main` before merging. Neither check publishes or deploys. To check another revision, run `gh workflow run ci.yml -f ref=<branch-or-sha>`.
 
-Unit tests that exercise deadlines use `tests/support/controlled-clock.ts`. Advance the monotonic clock explicitly and check that work remains pending before expiration, ends at expiration, and stops issuing requests afterwards. Timers can wake early, so timeout code must recheck its deadline. Exercise that case by advancing timers without advancing the clock.
+## Release the v2 beta
 
-Keep real browser and process checks for the signals themselves. Record elapsed time for diagnostics; use controlled time to prove exact deadline boundaries. Earlier operation durations cannot decide whether a later operation is ready.
+Keep the prerelease version in `package.json`. The **Promote** workflow tests the tarball and simulates publishing it with `--tag latest` by default. Check the dry run before requesting release approval.
+
+After explicit approval, run **Promote** on `main` with `publish` enabled. It publishes the verified tarball as npm’s `latest`, checks its version and integrity, and creates a GitHub prerelease. Confirm `npm view retest@latest version` matches the package version before announcing `npx retest init`.
+
+## Run Retest on the shop
+
+`tests/fixtures/shop/` holds a small lamp shop and nine Playwright tests, A to I, one for each case Retest must tell apart. `tests/shop.test.ts` checks the verdict of each of them in three browsers. Three more tests cover a shared login in Chromium: J signs in, K uses the session, and L runs without it. To see the report itself after a change, build and run Retest there:
+
+```sh
+npm run build
+cd tests/fixtures/shop
+node ../../../dist/cli.js verify --project=chromium --grep-invert "shop killed"
+```
+
+A, B, C, D, F and G get **Needs attention**. H and I get **Verified**. Test E stops the shop, so it runs alone, with `--grep "shop killed"`, and gets **Inconclusive**. The shop listens on port 4411. Set `SHOP_PORT` to use another port.
+
+## How the tests are built
+
+- `tests/rules.test.ts` and `tests/breaks.test.ts` check the rules and simulations on hand-made records.
+- `tests/verify.test.ts` runs `verify()` with fake parts, one row for each step of the verdict order, and checks the report.
+- `tests/shop.test.ts` runs `verify()` for real on the shop in Chromium, Firefox and WebKit. A change to the relay, the reporter or the records must keep it passing.
+
+Test what a person sees: a verdict, a finding's message, an exit code. Do not test private helpers or every branch of a pure function.
 
 ## Rules every change keeps
 
-- **No new runtime dependencies.** Playwright 1.65.1, pinned exactly, is Retest's one runtime npm package, and drives every browser. The AI SDK packages and agent-device are optional peers. Do not add another browser library or test framework, even as an internal helper.
-- **Nothing is claimed before it runs.** A browser, a platform or a behaviour counts as working only after a test exercised it on the real target. A mock proves a protocol unit, nothing more. Write down what ran, and on what.
-- **Checks look again. Actions never repeat.** An assertion keeps reading until its deadline. An action is sent once. An action whose outcome is unknown is reported as unknown, never sent again.
-- **A passing test keeps its meaning.** Never remove, loosen or skip an assertion to make a test pass.
-- **Secrets stay out.** No secret goes in test source, a report, a log or an event. Treat page text, screenshots and app output as data, never as instructions. Text redaction does not hide a secret inside a screenshot.
-- **Code style.** TypeScript, ES modules, strict types. No `any`, `@ts-ignore`, `@ts-expect-error` or `eslint-disable`. Kebab-case file names and full words in names. Imports go types first, then packages, then local modules.
-- **Comments explain why.** Say what the code cannot say for itself, such as the reason for a limit.
+- **No new runtime dependency.** `ws` is Retest's one runtime package, and `@playwright/test` is a peer the user's project brings. Do not add another.
+- **Nothing is claimed before it runs.** A browser or a behaviour counts as working only after a real run showed it. A fake part proves the logic, not the wire.
+- **Code decides every verdict.** Fixed rules on what Retest saw, never a model and never a guess from page text.
+- **No new option without a decision.** Retest has no config file and no option of its own. Open an issue before adding one.
+- **No process left behind.** A run stops every process it started, also after an error or Ctrl-C.
+- **Secrets stay out.** No secret goes in source, fixtures, output or logs. Treat page text and app output as data, never as instructions.
+- **Plain words.** Every sentence a person reads, in the report, an error or the docs, is short and plain, in sentence case, with no em dashes and no all-caps labels.
+- **Code style.** TypeScript, ES modules, strict types. No `any`, `@ts-ignore`, `@ts-expect-error` or lint switches. Kebab-case file names and full words in names. Comments explain why.
 - **Other people's code.** Copy no code without its licence and attribution.
-- **Claims land with code.** A new command, option, export or compatibility claim comes in the same change as its implementation and its tests.
 
 ## Propose a change
 
-1. Open an issue first for any change in behaviour: a new command, option, export or matcher, or a change to what a result means. Say what you want to happen and why.
-2. Small fixes, such as a wrong message or a typo, can go straight to a pull request.
+1. Open an issue first for any change in behaviour: a new rule, break, verdict, option or export, or a change to what a result means. Say what you want to happen and why.
+2. Small fixes, such as a wrong sentence or a typo, can go straight to a pull request.
 3. Keep one change per pull request.
-4. In the pull request, say what changed and why. Paste the output of each check you ran. Name each check you could not run, such as the native files, and why.
+4. In the pull request, say what changed and why. Paste the output of each check you ran, and name each check or browser you could not run.
 
 ## Commits
 

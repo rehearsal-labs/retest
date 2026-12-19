@@ -1,8 +1,19 @@
 {
   "name": "retest",
-  "version": "0.0.0",
-  "description": "The open-source deterministic verification engine for coding agents. End-to-end tests across web, mobile, and desktop that refuse to pass when your app is broken.",
-  "keywords": ["testing", "e2e", "playwright", "coding-agents", "claude-code", "cursor", "codex", "mcp", "mutation-testing", "verification", "mobile-testing", "electron"],
+  "version": "2.0.0-beta.0",
+  "description": "The test verification engine for AI coding agents. Verify the effectiveness of your existing Playwright tests.",
+  "keywords": [
+    "testing",
+    "e2e",
+    "end-to-end",
+    "playwright",
+    "playwright-test",
+    "verification",
+    "test-verification",
+    "fault-injection",
+    "coding-agents",
+    "ai-agents"
+  ],
   "type": "module",
   "license": "Apache-2.0",
   "repository": {
@@ -14,10 +25,10 @@
     "url": "https://github.com/rehearsal-labs/retest/issues"
   },
   "engines": {
-    "node": ">=24.12"
+    "node": ">=22"
   },
   "bin": {
-    "retest": "dist/cli/main.js"
+    "retest": "dist/cli.js"
   },
   "exports": {
     ".": {
@@ -25,111 +36,39 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./runner": {
-      "retest-source": "./src/runner/index.ts",
-      "types": "./dist/runner/index.d.ts",
-      "default": "./dist/runner/index.js"
-    },
-    "./protocol": {
-      "retest-source": "./src/protocol/index.ts",
-      "types": "./dist/protocol/index.d.ts",
-      "default": "./dist/protocol/index.js"
-    },
-    "./playwright": {
-      "retest-source": "./src/playwright/index.ts",
-      "types": "./dist/playwright/index.d.ts",
-      "default": "./dist/playwright/index.js"
-    },
-    "./agent": {
-      "retest-source": "./src/agent/index.ts",
-      "types": "./dist/agent/index.d.ts",
-      "default": "./dist/agent/index.js"
-    },
-    "./evaluation/ai-sdk": {
-      "retest-source": "./src/evaluation/ai-sdk.ts",
-      "types": "./dist/evaluation/ai-sdk.d.ts",
-      "default": "./dist/evaluation/ai-sdk.js"
-    },
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
-    "docs/start.md",
-    "docs/write.md",
-    "docs/run.md",
-    "docs/verify.md",
-    "docs/score.md",
-    "docs/fix.md",
-    "docs/ci.md",
-    "docs/rules.md",
-    "docs/from-playwright.md",
-    "docs/phones-and-desktop.md",
-    "docs/coding-agents.md",
-    "docs/reference/*.md",
-    "docs/compatibility/playwright.md",
-    "docs/compatibility/conformance.md",
-    "docs/compatibility/firefox.md",
-    "docs/compatibility/webkit.md",
-    "docker/linux/chromium-seccomp.json",
-    "CHANGELOG.md",
-    "crates/supervisor/Cargo.toml",
-    "crates/supervisor/Cargo.lock",
-    "crates/supervisor/build.rs",
-    "crates/supervisor/src/*.rs",
-    "crates/supervisor/NOTICES",
     "LICENSE",
+    "NOTICE",
+    "README.md",
+    "CHANGELOG.md",
     "skill/SKILL.md",
-    "skill/references/*.md",
-    "NOTICE"
+    "skill/references/*.md"
   ],
   "publishConfig": {
     "access": "public",
     "provenance": true
   },
   "scripts": {
-    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/write-schemas.ts",
-    "prepack": "node -e \"if (!fs.existsSync('dist/cli/main.js')) { console.error('npm pack needs the built dist/. Run npm run build first.'); process.exit(1) }\"",
+    "build": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json",
+    "prepack": "node -e \"if (!fs.existsSync('dist/cli.js')) { console.error('npm pack needs the built dist/. Run npm run build first.'); process.exit(1) }\"",
     "lint": "oxlint",
-    "check:docs": "node scripts/ci/check-agent-docs.ts",
     "check:knip": "npx --yes knip",
-    "check:changed": "node scripts/ci/check-changed.ts",
-    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript-7/bin/tsc -p tsconfig.json && node node_modules/typescript/bin/tsc -p examples/tasks/tsconfig.json",
-    "test:unit": "node --conditions=retest-source --test \"tests/unit/**/*.test.ts\"",
-    "test:types": "node tests/types/run.ts",
-    "test:integration": "node --conditions=retest-source --test --test-concurrency=1 \"tests/integration/**/*.test.ts\"",
-    "test": "npm run test:unit && npm run test:types && npm run test:integration",
-    "bench": "node benchmarks/run.ts"
+    "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.json && node node_modules/typescript-7/bin/tsc -p tsconfig.json",
+    "test": "node --conditions=retest-source --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
-    "playwright": "1.65.1"
+    "ws": "^8.23.2"
   },
   "peerDependencies": {
-    "@ai-sdk/anthropic": "^4.0.71",
-    "@ai-sdk/azure": "^4.0.90",
-    "@ai-sdk/openai": "^4.0.83",
-    "agent-device": "0.21.36",
-    "ai": "^7.0.127"
-  },
-  "peerDependenciesMeta": {
-    "@ai-sdk/anthropic": {
-      "optional": true
-    },
-    "@ai-sdk/azure": {
-      "optional": true
-    },
-    "@ai-sdk/openai": {
-      "optional": true
-    },
-    "agent-device": {
-      "optional": true
-    },
-    "ai": {
-      "optional": true
-    }
+    "@playwright/test": ">=1.66.0"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "@types/node": "24.19.0",
-    "agent-device": "0.21.36",
+    "@types/ws": "8.18.2",
     "oxlint": "1.97.0",
     "typescript": "6.0.3",
     "typescript-7": "npm:typescript@7.0.2"
