@@ -21,7 +21,7 @@
           <Button as="a" href="/" size="lg">
             Go to the home page
           </Button>
-          <Button as="a" href="/docs" size="lg" variant="outline">
+          <Button as="a" href="/docs/getting-started" size="lg" variant="outline">
             Open docs
           </Button>
         </div>

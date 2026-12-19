@@ -8,15 +8,15 @@
 <p align="center"><b>The test verification engine for AI coding agents.</b></p>
 
 <p align="center">
-  <a href="docs/start.md">Getting started</a> ·
-  <a href="docs/introduction.md">Documentation</a> ·
+  <a href="docs/getting-started.md">Getting started</a> ·
+  <a href="docs/how-it-works.md">How it works</a> ·
   <a href="skill/SKILL.md">Agent skill</a> ·
-  <a href="docs/reference/verify.md">API reference</a>
+  <a href="docs/reference/cli.md">Reference</a>
 </p>
 
 Retest is an open-source tool that helps developers and AI coding agents verify the effectiveness of their tests.
 
-Our goal is to make verifying a test as easy as running it. Retest simulates a failed save or a skipped click in the browser and shows you which tests catch it.
+Our goal is to make verifying a test as easy as running it. Retest simulates failures in the browser and shows you which tests detect them.
 
 ## Supported frameworks
 
@@ -25,24 +25,25 @@ Retest currently supports [Playwright](https://playwright.dev/) for end-to-end w
 ## Features
 
 - Works with your existing tests, fixtures, and configuration
-- [Simulates failures](docs/breaks.md) in the browser without changing your app
-- Flags [tests that pass too early or ignore failed assertions](docs/rules.md)
-- [Reports](docs/verdicts.md) what each test caught, what it missed, and when the evidence is inconclusive
+- [Simulates failures](docs/how-it-works.md#simulated-failures) in the browser without changing your app
+- Flags [tests that pass too early or ignore failed assertions](docs/how-it-works.md#verification-rules)
+- [Reports](docs/understanding-results.md) what each test detected, what it missed, and when the evidence is inconclusive
 - Runs locally in Chromium, Firefox, and WebKit with no AI model required
-- Includes a [coding agent skill](skill/SKILL.md), a [command-line interface](docs/ci.md), and a [TypeScript API](docs/reference/verify.md)
+- Includes a [coding agent skill](skill/SKILL.md), a [command-line interface](docs/reference/cli.md), and a [TypeScript API](docs/reference/javascript-api.md)
 
 ## Getting started
 
-Install the beta in your Playwright project. You’ll need Node.js 22+ and `@playwright/test` 1.66.0+.
+From your Playwright project, run the beta with Node.js 22+ and `@playwright/test` 1.66.0+.
 
 ```sh
-npm install -D retest@beta
-npx retest verify
+npx retest init
 ```
 
-Use a test environment with data you can reset. Retest reruns your tests, including sign-ins and writes.
+Choose projects and tests. Retest offers to install a development dependency, add the bundled skill for your coding agents and set up GitHub Actions. Each step is optional. Confirm the initial run only when sign-ins and writes are safe to repeat.
 
-Explore the [quick start](docs/start.md) or learn [what Retest can verify](docs/what-retest-sees.md).
+Open the HTML report at `retest-report/index.html` to compare Playwright results with Retest verdicts. **Verified** means the test detected every simulated failure. **No simulation** means there was no eligible action or write request. For later runs, agents and CI, use `npx retest verify`. It runs without prompts and forwards arguments to Playwright.
+
+Read [Getting started](docs/getting-started.md) or learn [how Retest works](docs/how-it-works.md).
 
 ## Contributing
 

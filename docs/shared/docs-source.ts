@@ -20,16 +20,29 @@ export const SITE_ORIGIN = 'https://retest.rehearsal.dev';
 export const RETEST_REPOSITORY_URL = 'https://github.com/rehearsal-labs/retest';
 
 const USER_PAGE_ORDER = [
-  'introduction',
-  'start',
-  'verdicts',
-  'rules',
-  'breaks',
-  'what-retest-sees',
-  'ci',
-  'reference/verify',
+  'getting-started',
+  'how-it-works',
+  'understanding-results',
+  'authentication',
+  'continuous-integration',
+  'reference/cli',
+  'reference/configuration',
+  'reference/javascript-api',
   'changelog',
 ] as const;
+
+/** Addresses that moved, and the page each one now leads to. `/docs` itself opens the first guide. */
+export const DOCS_REDIRECTS: Record<string, string> = {
+  '/docs': '/docs/getting-started',
+  '/docs/introduction': '/docs/getting-started',
+  '/docs/start': '/docs/getting-started',
+  '/docs/verdicts': '/docs/understanding-results',
+  '/docs/rules': '/docs/how-it-works',
+  '/docs/breaks': '/docs/how-it-works',
+  '/docs/what-retest-sees': '/docs/how-it-works',
+  '/docs/ci': '/docs/continuous-integration',
+  '/docs/reference/verify': '/docs/reference/javascript-api',
+};
 
 const USER_PAGE_RANK = new Map<string, number>(
   USER_PAGE_ORDER.map((slug, index) => [slug, index]),
@@ -59,11 +72,52 @@ const LANGUAGE_LABEL: Record<DocCodeLanguage, string> = {
 };
 
 // Lucide's icons, drawn as the docs components draw them.
-const icon = (paths: string, extra = ''): string => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-3.5 shrink-0${extra}" aria-hidden="true">${paths}</svg>`;
+const icon = (paths: string, className = 'size-3.5 shrink-0'): string => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="${className}" aria-hidden="true">${paths}</svg>`;
 const TERMINAL_ICON = icon('<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>');
 const FILE_ICON = icon('<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>');
-const COPY_ICON = icon('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>', ' docs-copy-idle');
-const CHECK_ICON = icon('<path d="M20 6 9 17l-5-5"/>', ' docs-copy-done');
+const COPY_ICON = icon('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>', 'size-3.5 shrink-0 docs-copy-idle');
+const CHECK_ICON = icon('<path d="M20 6 9 17l-5-5"/>', 'size-3.5 shrink-0 docs-copy-done');
+const CIRCLE = '<circle cx="12" cy="12" r="10"/>';
+
+// A GitHub alert (`> [!NOTE]` on its own line) is drawn as a callout, and GitHub
+// draws the same file as its own alert.
+type CalloutTone = 'note' | 'tip' | 'warning';
+const CALLOUT_MARKER = /^\[!(note|tip|warning)\][ \t]*(?:\r?\n|$)/i;
+const CALLOUTS: Record<CalloutTone, { label: string; icon: string }> = {
+  note: { label: 'Note', icon: icon(`${CIRCLE}<path d="M12 16v-4"/><path d="M12 8h.01"/>`, 'size-4 shrink-0') },
+  tip: { label: 'Tip', icon: icon('<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>', 'size-4 shrink-0') },
+  warning: { label: 'Warning', icon: icon('<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>', 'size-4 shrink-0') },
+};
+
+// A verdict named alone in bold or as a whole heading is drawn as the badge the
+// home page gives it, in the same status colours and marks.
+type VerdictTone = 'neutral' | 'pass' | 'fail' | 'block';
+const VERDICT_MARK = 'docs-verdict-mark shrink-0';
+const PASS_MARK = icon(`${CIRCLE}<path d="m16 9-5.5 5.5L8 12"/>`, VERDICT_MARK);
+const VERDICTS = new Map<string, { tone: VerdictTone; icon: string }>([
+  ['Verified', { tone: 'pass', icon: PASS_MARK }],
+  ['No simulation', { tone: 'neutral', icon: icon(`${CIRCLE}<path d="M8 12h8"/>`, VERDICT_MARK) }],
+  ['Needs attention', { tone: 'fail', icon: icon(`${CIRCLE}<path d="M12 8v4"/><path d="M12 16h.01"/>`, VERDICT_MARK) }],
+  ['Test failed', { tone: 'fail', icon: icon(`${CIRCLE}<path d="m15 9-6 6"/><path d="m9 9 6 6"/>`, VERDICT_MARK) }],
+  ['Inconclusive', { tone: 'block', icon: icon('<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>', VERDICT_MARK) }],
+]);
+
+function verdictBadge(text: string, tag: 'strong' | 'span'): string | null {
+  const verdict = VERDICTS.get(text);
+  return verdict ? `<${tag} class="docs-verdict docs-verdict-${verdict.tone}">${verdict.icon}` : null;
+}
+
+// Adjacent `sh npm`, `sh pnpm`, `sh yarn` and `sh bun` blocks are one block with
+// a tab per package manager. GitHub shows them one under the other.
+const PACKAGE_MANAGER_FENCE = /^(?:sh|bash|shell)\s+(npm|pnpm|yarn|bun)$/i;
+const PACKAGE_MANAGERS = ['npm', 'pnpm', 'yarn', 'bun'];
+// The install pill reads a command's manager from its first word.
+const PILL_COMMAND = /^(npm|npx|pnpm|yarn|bun|bunx) \S[^\n]*$/;
+const PILL_MANAGER: Record<string, string> = { npm: 'npm', npx: 'npm', pnpm: 'pnpm', yarn: 'yarn', bun: 'bun', bunx: 'bun' };
+type PackageTab = { manager: string; source: string };
+type FenceMeta = { tabs?: PackageTab[] };
+type BlockquoteMeta = { callout?: CalloutTone };
+type HeadingMeta = { id: string; text: string; verdict: boolean };
 
 // Inline code this short stays on one line, as the docs components keep it.
 const UNBROKEN_CODE_LENGTH = 32;
@@ -232,18 +286,15 @@ function normalizeLanguage(info: string): { lang: DocCodeLanguage; label: string
   if (raw === 'yaml' || raw === 'yml') {
     return { lang: 'yaml', label: LANGUAGE_LABEL.yaml };
   }
+  if (raw === 'prompt') return { lang: 'text', label: 'Prompt' };
   if (raw && raw !== 'text' && raw !== 'txt') {
     return { lang: 'text', label: raw.toUpperCase() };
   }
   return { lang: 'text', label: LANGUAGE_LABEL.text };
 }
 
-function renderCodeBlock(source: string, info: string): string {
-  const { lang, label } = normalizeLanguage(info);
-  const trimmed = source.trimEnd();
-  const lines = highlight(trimmed, lang);
-  const copyPayload = encodeURIComponent(codeToCopy(trimmed, lang));
-  const renderedLines = lines.map((line) => {
+function renderLines(source: string, lang: DocCodeLanguage): string {
+  const renderedLines = highlight(source, lang).map((line) => {
     const spans = line.map((token) => {
       const cls = TONE_CLASS[token.tone];
       const aria = token.tone === 'prompt' ? ' aria-hidden="true"' : '';
@@ -252,18 +303,126 @@ function renderCodeBlock(source: string, info: string): string {
     }).join('');
     return `<span class="docs-code-line">${spans}</span>`;
   }).join('');
+  return `<pre class="docs-code-pre"><code>${renderedLines}</code></pre>`;
+}
 
+// What a terminal colours in a run's output, and nothing more: Retest's verdict
+// word at the start of its line, as `src/report.ts` colours it, and the marks,
+// counts and dimmed timings of Playwright's list reporter. Everything else in
+// an output block stays plain, as it prints.
+const OUTPUT_MARKS: { pattern: RegExp; className: string }[] = [
+  { pattern: /^No simulation(?= {2}|$)/, className: 'text-muted-foreground' },
+  { pattern: /^Verified(?= {2}|$)/, className: 'text-mark-pass-text' },
+  { pattern: /^(?:Needs attention|Test failed)(?= {2}|$)/, className: 'text-mark-fail-text' },
+  { pattern: /^Inconclusive(?= {2}|$)/, className: 'text-mark-block-text' },
+  { pattern: /(?<=^\s*)✓/, className: 'text-mark-pass-text' },
+  { pattern: /(?<=^\s*)✘/, className: 'text-mark-fail-text' },
+  { pattern: /(?<=^\s*)\d+ passed\b/, className: 'text-mark-pass-text' },
+  { pattern: /(?<=^\s*)\d+ failed\b/, className: 'text-mark-fail-text' },
+  { pattern: /(?<=^\s*)\d+ (?:flaky|skipped)\b/, className: 'text-mark-block-text' },
+  { pattern: /\(\d+(?:\.\d+)?m?s\)$/, className: 'text-muted-foreground' },
+];
+
+function renderOutputLine(line: string): string {
+  const marks = OUTPUT_MARKS.flatMap(({ pattern, className }) => {
+    const match = pattern.exec(line);
+    return match ? [{ at: match.index, end: match.index + match[0].length, className }] : [];
+  }).sort((first, second) => first.at - second.at);
+  let html = '';
+  let last = 0;
+  for (const mark of marks) {
+    if (mark.at < last) continue;
+    html += `${escapeHtml(line.slice(last, mark.at))}<span class="${mark.className}">${escapeHtml(line.slice(mark.at, mark.end))}</span>`;
+    last = mark.end;
+  }
+  return `${html}${escapeHtml(line.slice(last))}`;
+}
+
+function renderOutput(source: string): string {
+  const renderedLines = source.split('\n').map(line => `<span class="docs-code-line">${renderOutputLine(line)}</span>`).join('');
+  return `<pre class="docs-code-pre"><code>${renderedLines}</code></pre>`;
+}
+
+function renderCopyButton(source: string, lang: DocCodeLanguage, label: string, attributes = ''): string {
+  const copyPayload = encodeURIComponent(codeToCopy(source, lang));
+  return `<button type="button" class="docs-code-copy" data-copy-code="${copyPayload}" aria-label="${escapeHtml(label)}"${attributes}>`
+    + `${COPY_ICON}${CHECK_ICON}<span aria-live="polite">Copy</span></button>`;
+}
+
+function renderCodeBlock(source: string, info: string): string {
+  const { lang, label } = normalizeLanguage(info);
+  const trimmed = source.trimEnd();
   return [
     '<figure class="docs-code-block">',
     '<figcaption class="docs-code-head">',
     lang === 'shell' ? TERMINAL_ICON : FILE_ICON,
     `<span class="min-w-0 flex-1 truncate font-mono">${escapeHtml(label)}</span>`,
-    `<button type="button" class="docs-code-copy" data-copy-code="${copyPayload}" aria-label="${lang === 'shell' ? 'Copy the commands' : 'Copy the code'}">`,
-    `${COPY_ICON}${CHECK_ICON}<span aria-live="polite">Copy</span></button>`,
+    renderCopyButton(trimmed, lang, lang === 'shell' ? 'Copy the commands' : 'Copy the code'),
     '</figcaption>',
-    `<pre class="docs-code-pre"><code>${renderedLines}</code></pre>`,
+    label === LANGUAGE_LABEL.text ? renderOutput(trimmed) : renderLines(trimmed, lang),
     '</figure>',
   ].join('');
+}
+
+// The tabs show the first manager until the page mounts; DocsArticle then shows
+// the reader's choice in every group and keeps it as they pick another.
+function renderPackageTabs(tabs: PackageTab[], group: number): string {
+  const tabId = (tab: PackageTab) => `docs-tabs-${group}-${tab.manager}`;
+  const buttons = tabs.map((tab, index) => `<button type="button" role="tab" class="docs-tab" id="${tabId(tab)}" `
+    + `aria-controls="${tabId(tab)}-panel" aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}" `
+    + `data-tab="${tab.manager}">${tab.manager}</button>`).join('');
+  const copies = tabs.map((tab, index) => renderCopyButton(
+    tab.source.trimEnd(),
+    'shell',
+    `Copy the ${tab.manager} commands`,
+    ` data-tab="${tab.manager}"${index === 0 ? '' : ' hidden'}`,
+  )).join('');
+  const panels = tabs.map((tab, index) => `<div role="tabpanel" class="docs-tab-panel" id="${tabId(tab)}-panel" `
+    + `aria-labelledby="${tabId(tab)}" tabindex="0" data-tab="${tab.manager}"${index === 0 ? '' : ' hidden'}>`
+    + `${renderLines(tab.source.trimEnd(), 'shell')}</div>`).join('');
+  return [
+    '<div class="docs-code-block" data-tabs="package-manager">',
+    `<div class="docs-code-head">${TERMINAL_ICON}`,
+    `<div class="docs-tabs-list" role="tablist" aria-label="Package manager">${buttons}</div>`,
+    `${copies}</div>`,
+    panels,
+    '</div>',
+  ].join('');
+}
+
+// A group whose every tab is one command is the home page's install pill
+// instead, which DocsArticle mounts here (RetestInstallCommand). Until then,
+// and without scripts, this draws the pill with the npm command and no copy
+// button, held at the longest command's width as the pill is.
+function installCommands(tabs: PackageTab[]): string[] | null {
+  const ordered = PACKAGE_MANAGERS.flatMap(manager => tabs.filter(tab => tab.manager === manager));
+  const commands = ordered.map(tab => tab.source.trim());
+  const oneLineEach = ordered.every((tab, index) => {
+    const word = commands[index]?.match(PILL_COMMAND)?.[1];
+    return word !== undefined && PILL_MANAGER[word] === tab.manager;
+  });
+  return oneLineEach ? commands : null;
+}
+
+function renderInstallPill(commands: string[]): string {
+  const line = (command: string, attributes: string, tag: string) => {
+    const space = command.indexOf(' ');
+    return `<${tag}${attributes}><span class="font-semibold">${escapeHtml(command.slice(0, space))}</span>`
+      + `${escapeHtml(command.slice(space))}</${tag}>`;
+  };
+  return [
+    `<div class="docs-install" data-install-commands="${escapeHtml(JSON.stringify(commands))}">`,
+    '<div class="docs-install-fallback"><span>',
+    ...commands.map(command => line(command, ' aria-hidden="true"', 'span')),
+    line(commands[0] ?? '', '', 'code'),
+    '</span></div></div>',
+  ].join('');
+}
+
+// A `steps` block: one step per line, drawn as boxes joined by a line.
+function renderSteps(source: string, renderInline: (text: string) => string): string {
+  const steps = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return `<ol class="docs-steps">${steps.map(step => `<li class="docs-step">${renderInline(step)}</li>`).join('')}</ol>`;
 }
 
 function inlinePlainText(children: MarkdownToken['children']): string {
@@ -378,7 +537,7 @@ function loadSite(): LoadedSite {
     const title = h1 ?? humanizeSlug(slug);
     const description = extractDescription(rest);
     const folder = slug === 'changelog' ? 'project' : slug.includes('/') ? slug.split('/')[0] ?? '' : '';
-    const groupTitle = folder ? humanizeSlug(folder) : 'Guides';
+    const groupTitle = folder ? humanizeSlug(folder) : 'Guide';
     const path = slug ? `/docs/${slug}` : '/docs';
     const mdPath = slug ? `/docs/${slug}.md` : '/docs.md';
 
@@ -400,9 +559,69 @@ function loadSite(): LoadedSite {
   }
 
   const md = new MarkdownIt({ html: false, linkify: false, typographer: false });
+
+  // The authoring conventions, read from the block structure before inline parsing.
+  md.core.ruler.after('block', 'docs_conventions', (state) => {
+    const tokens = state.tokens;
+    let headers: string[] = [];
+    let column = 0;
+    for (let index = 0; index < tokens.length; index += 1) {
+      const token = tokens[index];
+      if (!token) continue;
+
+      if (token.type === 'blockquote_open' && tokens[index + 1]?.type === 'paragraph_open') {
+        const inline = tokens[index + 2];
+        const marker = inline?.type === 'inline' ? inline.content.match(CALLOUT_MARKER) : null;
+        const close = tokens.slice(index + 1).find(next => next.type === 'blockquote_close' && next.level === token.level);
+        if (!inline || !marker?.[1] || !close) continue;
+        const meta: BlockquoteMeta = { callout: marker[1].toLowerCase() as CalloutTone };
+        token.meta = meta;
+        close.meta = meta;
+        inline.content = inline.content.slice(marker[0].length);
+        // The marker stood alone, so its paragraph goes with it.
+        if (!inline.content.trim()) tokens.splice(index + 1, 3);
+        continue;
+      }
+
+      if (token.type === 'fence') {
+        const tabs: PackageTab[] = [];
+        for (let next = tokens[index]; next?.type === 'fence'; next = tokens[index + tabs.length]) {
+          const manager = next.info.trim().match(PACKAGE_MANAGER_FENCE)?.[1];
+          if (!manager) break;
+          tabs.push({ manager: manager.toLowerCase(), source: next.content });
+        }
+        if (tabs.length < 2) continue;
+        const meta: FenceMeta = { tabs };
+        token.meta = meta;
+        tokens.splice(index + 1, tabs.length - 1);
+        continue;
+      }
+
+      // On a phone every row is a card, so each cell carries its column's name.
+      if (token.type === 'thead_open') headers = [];
+      else if (token.type === 'tr_open') column = 0;
+      else if (token.type === 'th_open') headers.push(stripInlineSyntax(tokens[index + 1]?.content ?? ''));
+      else if (token.type === 'td_open') {
+        const label = headers[column];
+        column += 1;
+        if (label) token.attrSet('data-label', label);
+      }
+    }
+  });
+
+  // Each page's tab groups are numbered from one, for their ids.
+  let tabGroup = 0;
   md.renderer.rules.fence = (tokens, idx) => {
     const token = tokens[idx];
     if (!token) return '';
+    const tabs = (token.meta as FenceMeta | null)?.tabs;
+    if (tabs) {
+      const commands = installCommands(tabs);
+      if (commands) return renderInstallPill(commands);
+      tabGroup += 1;
+      return renderPackageTabs(tabs, tabGroup);
+    }
+    if (token.info.trim() === 'steps') return renderSteps(token.content, text => md.renderInline(text));
     return renderCodeBlock(token.content, token.info);
   };
   md.renderer.rules.code_inline = (tokens, idx) => {
@@ -410,15 +629,35 @@ function loadSite(): LoadedSite {
     const unbroken = content.length <= UNBROKEN_CODE_LENGTH ? ' class="whitespace-nowrap"' : '';
     return `<code${unbroken}>${escapeHtml(content)}</code>`;
   };
+  md.renderer.rules.blockquote_open = (tokens, idx, options, _env, self) => {
+    const tone = (tokens[idx]?.meta as BlockquoteMeta | null)?.callout;
+    if (!tone) return self.renderToken(tokens, idx, options);
+    const { label, icon: mark } = CALLOUTS[tone];
+    return `<div class="docs-callout docs-callout-${tone}" role="note"><p class="docs-callout-label">${mark}${label}</p>`;
+  };
+  md.renderer.rules.blockquote_close = (tokens, idx, options, _env, self) => {
+    const tone = (tokens[idx]?.meta as BlockquoteMeta | null)?.callout;
+    return tone ? '</div>' : self.renderToken(tokens, idx, options);
+  };
+  md.renderer.rules.strong_open = (tokens, idx, options, _env, self) => {
+    const text = tokens[idx + 1];
+    const alone = text?.type === 'text' && tokens[idx + 2]?.type === 'strong_close';
+    return (alone && verdictBadge(text.content, 'strong')) || self.renderToken(tokens, idx, options);
+  };
   md.renderer.rules.table_open = () => '<div class="docs-table-wrap"><table>';
   md.renderer.rules.table_close = () => '</table></div>';
+  md.renderer.rules.heading_open = (tokens, idx, options, _env, self) => {
+    const meta = tokens[idx + 2]?.meta as HeadingMeta | undefined;
+    const badge = meta?.verdict ? verdictBadge(meta.text, 'span') : null;
+    return `${self.renderToken(tokens, idx, options)}${badge ?? ''}`;
+  };
   md.renderer.rules.heading_close = (tokens, idx, options, _env, self) => {
     const token = tokens[idx];
-    const meta = token?.meta as { id: string; text: string } | undefined;
+    const meta = token?.meta as HeadingMeta | undefined;
     const anchor = meta
       ? `<a class="docs-anchor" href="#${escapeHtml(meta.id)}"><span aria-hidden="true">#</span><span class="sr-only">Link to ${escapeHtml(meta.text)}</span></a>`
       : '';
-    return `${anchor}${self.renderToken(tokens, idx, options)}`;
+    return `${meta?.verdict ? '</span>' : ''}${anchor}${self.renderToken(tokens, idx, options)}`;
   };
 
   const allPages: LoadedDoc[] = [];
@@ -470,7 +709,9 @@ function loadSite(): LoadedSite {
 
       if (token.type === 'fence' || token.type === 'code_block') {
         const currentSection = searchSections.at(-1);
-        const snippet = token.content.trim().slice(0, 300);
+        const tabs = (token.meta as FenceMeta | null)?.tabs;
+        const source = tabs ? tabs.map(tab => tab.source).join(' ') : token.content;
+        const snippet = source.trim().slice(0, 300);
         if (snippet && currentSection) {
           currentSection.text = currentSection.text ? `${currentSection.text} ${snippet}` : snippet;
         }
@@ -501,13 +742,16 @@ function loadSite(): LoadedSite {
 
         const close = tokens[index + 2];
         if (close?.type === 'heading_close') {
-          close.meta = { id, text };
+          const alone = inline.children?.length === 1 && inline.children[0]?.type === 'text';
+          const meta: HeadingMeta = { id, text, verdict: alone && VERDICTS.has(text) };
+          close.meta = meta;
         }
       }
     }
 
     // The first paragraph is the page's summary, shown under its title.
     const lead = tokens[0]?.type === 'paragraph_open' ? tokens.splice(0, 3)[1]?.children ?? [] : [];
+    tabGroup = 0;
     const html = md.renderer.render(tokens, md.options, {});
     const resolvedMarkdown = rewriteMarkdownLinks(entry.plainSource, entry.filePath, docsDir, repoRoot, slugByFile).trimEnd();
     const markdown = `${resolvedMarkdown}\n`;
@@ -600,7 +844,7 @@ export function getPrerenderRoutes(): string[] {
   const site = loadSite();
   const routes = new Set<string>([
     '/',
-    '/docs',
+    ...Object.keys(DOCS_REDIRECTS),
     '/docs-manifest.json',
     '/llms.txt',
     '/llms-full.txt',
@@ -644,7 +888,7 @@ export function getLlmsFull(): string {
 
 export function getSitemapXml(): string {
   const site = loadSite();
-  const paths = new Set<string>(['/', '/docs', ...site.listedPages.map(page => page.meta.path)]);
+  const paths = new Set<string>(['/', ...site.listedPages.map(page => page.meta.path)]);
   const urls = [...paths].map(path => `  <url><loc>${SITE_ORIGIN}${path}</loc></url>`);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

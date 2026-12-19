@@ -42,7 +42,7 @@ Follow `## Scope control` in `AGENTS.md`:
 Every subagent brief must stand alone and include:
 
 1. Exact file paths owned by the slice and what already exists.
-2. Exact deliverable, explicit **Out of scope** boundaries, rough size, and relevant `docs/` references (`docs/rules.md`, `docs/breaks.md`, `docs/verdicts.md`).
+2. Exact deliverable, explicit **Out of scope** boundaries, rough size, and relevant `docs/` references (`docs/how-it-works.md`, `docs/understanding-results.md`).
 3. Binding constraints: never commit, push, or publish; never kill processes or browsers you did not start; run the heavy gate (`typecheck`) through `/tmp/retest-heavy-gate.lock`; add no new runtime dependency beyond `ws`; and stop to report instead of expanding past the brief's files or interface.
 4. Verification requirement: exercise a real run, such as the shop in `tests/fixtures/shop/`, for any claimed browser behaviour (never claim from fake parts alone).
 5. Reporting requirement: list what changed with diff size (`+X/-Y`), what could not be verified (most important first), and any out-of-scope observations on a **Later** list without implementing them.
@@ -56,7 +56,7 @@ Never accept a subagent's word for a change. Read the diff, run the gates yourse
 When a body of work is finished, run **one** read-only reviewer subagent that wrote none of it before the pull request. The orchestrator still reads every diff itself.
 
 - The reviewer is read-only: it writes no file and runs no git command that changes anything.
-- Make the brief self-contained: list the scope file by file, the relevant rules, breaks and verdict order (`docs/rules.md`, `docs/breaks.md`, `docs/verdicts.md`), and any paths that were unit-tested but not exercised in a real run.
+- Make the brief self-contained: list the scope file by file, the relevant rules, simulations and verdict order (`docs/how-it-works.md`, `docs/understanding-results.md`), and any paths that were unit-tested but not exercised in a real run.
 - Give the reviewer the code and the brief, never the builder's report or your own conclusions.
 - Ask the reviewer **only what is broken** in the scoped change (file path, line number, concrete failure scenario, most severe first). Never ask what is missing or what users will want.
 - Treat findings as claims, not facts. Verify each against the code and apply one bar:

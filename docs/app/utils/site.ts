@@ -10,10 +10,10 @@ export const MAKER_NAME = 'Rehearsal Labs, Inc.';
 
 export type SiteLink = { label: string; to: string };
 
-// Retest's top bar: its docs, the reference and what changed.
+// Retest's top bar: the guide, the reference and what changed.
 export const retestNav: SiteLink[] = [
-  { label: 'Docs', to: '/docs' },
-  { label: 'Reference', to: '/docs/reference/verify' },
+  { label: 'Guide', to: '/docs/getting-started' },
+  { label: 'Reference', to: '/docs/reference/cli' },
   { label: 'Changelog', to: '/docs/changelog' },
 ];
 
