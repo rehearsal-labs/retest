@@ -1,7 +1,8 @@
 <template>
   <!-- The opening is one centred column: where Retest stands, the heading in
-       two lines, the line under it, the quick start, where Retest lives, the
-       Playwright it works with and the coding agents its skill serves. The grid of what Retest does follows it.
+       two lines, the line under it, the command to start, where Retest lives,
+       and the Playwright and coding agents it works with. The grid of what
+       Retest does follows it.
 
        The words rise into place one after another as the page first paints,
        drawn by the stylesheet, so they never wait for the app. -->
@@ -38,26 +39,12 @@
           tests.
         </p>
 
-        <div class="retest-entrance mt-10 flex justify-center" :style="{ '--entrance-step': 3 }">
-          <!-- Moves down the page to the commands in the close; the site's
-               smooth scrolling holds for anyone who has not asked for less
-               motion. -->
-          <Button asChild class="group hover:bg-primary-hover" size="lg">
-            <a href="#start">
-              Get started
-              <ArrowDownIcon
-                aria-hidden="true"
-                class="transition-transform duration-200 ease-out group-hover:translate-y-0.5
-                  motion-reduce:transition-none"
-              />
-            </a>
-          </Button>
-        </div>
+        <!-- The one command to start, the same as in the close. -->
+        <RetestWaysIn class="retest-entrance mt-10" :style="{ '--entrance-step': 3 }" />
 
         <!-- Where Retest lives, GitHub and Entire side by side, and under them
-             the Playwright it works with and the coding agents its skill
-             serves, each in its own colour. The agents are named for screen
-             readers and search. -->
+             the Playwright and coding agents it works with, each in its own
+             colour. The agents are named for screen readers and search. -->
         <div class="retest-entrance mt-10 flex flex-col items-center gap-5" :style="{ '--entrance-step': 4 }">
           <div class="flex items-center gap-6 text-sm text-muted-foreground">
             <a
@@ -75,14 +62,22 @@
               <ArrowUpRightIcon aria-hidden="true" class="size-3.5" />
             </a>
           </div>
-          <!-- The Playwright it works with, and the coding agents its skill is
-               for, each line after its marks. -->
+          <!-- Playwright and the coding agents, each line after its marks and
+               leading down to its own chapter. -->
           <div class="flex flex-col items-center gap-2.5 text-13 text-muted-foreground sm:flex-row sm:gap-6">
-            <p class="flex items-center gap-2">
+            <a
+              class="flex items-center gap-2 rounded-sm underline-offset-4 transition-colors hover:text-foreground
+                hover:underline"
+              href="#playwright"
+            >
               <BrandMark aria-hidden="true" brandColor class="size-4" name="playwright" />
-              Works with Playwright Test 1.66 and newer
-            </p>
-            <p class="flex items-center gap-3">
+              Works with Playwright
+            </a>
+            <a
+              class="flex items-center gap-3 rounded-sm underline-offset-4 transition-colors hover:text-foreground
+                hover:underline"
+              href="#agents"
+            >
               <span class="flex items-center gap-2">
                 <BrandMark
                   v-for="agent in AGENTS"
@@ -93,9 +88,9 @@
                   :name="agent"
                 />
               </span>
-              Ships with a skill for coding agents
-              <span class="sr-only">, such as Claude Code, Codex, Grok Build and Antigravity.</span>
-            </p>
+              Works with all coding agents
+              <span class="sr-only">, such as Claude Code, Codex, Grok Build and Antigravity</span>
+            </a>
           </div>
         </div>
       </div>
@@ -105,7 +100,7 @@
 
 <script setup lang="ts">
 import type { BrandIconKey } from '~/utils/brand-icons';
-import { ArrowDownIcon, ArrowUpRightIcon } from '@lucide/vue';
+import { ArrowUpRightIcon } from '@lucide/vue';
 
 /** Claude Code, Codex, Grok Build (Cursor's cube) and Antigravity, in the order the line names them. */
 const AGENTS: BrandIconKey[] = ['claude', 'openai', 'cursor', 'antigravity'];

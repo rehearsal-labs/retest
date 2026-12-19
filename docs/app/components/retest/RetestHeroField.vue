@@ -50,10 +50,10 @@ const PROBES = [
 const HUE_PROBE: Record<SubagentHue, number> = { sky: 1, emerald: 2, violet: 3, teal: 4, indigo: 5, orange: 6 };
 
 /** A dot's ink near the logo and far from it. */
-const INK = { near: 0.42, far: 0.08 };
+const INK = { near: 0.5, far: 0.13 };
 /** How far the brightness reaches from the logo, as shares of the box's width and height. */
 const REACH = { x: 0.52, y: 0.9 };
-const DOT_RADIUS = 0.95;
+const DOT_RADIUS = 1.05;
 /** The slow ring of light from the logo: how often it leaves, how fast it travels and how wide it is. */
 const PULSE = { everyMs: 7000, speed: 0.14, width: 60, gain: 0.16 };
 /** The pointer lifts the dots within this reach by up to this much. */

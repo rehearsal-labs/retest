@@ -42,13 +42,14 @@
     >
       <span class="grid min-w-0 flex-1 text-left">
         <!-- Every command, hidden, holds the pill at the longest one's width.
-             Below 1024px the pill takes the room it has instead, and a
-             command longer than that ends in an ellipsis. -->
+             Below 1024px the pill takes the room it has instead, unless it is
+             fitted, and a command longer than that ends in an ellipsis. -->
         <span
           v-for="manager in MANAGERS"
           :key="manager.label"
           aria-hidden="true"
-          class="invisible col-start-1 row-start-1 whitespace-nowrap max-lg:hidden"
+          class="invisible col-start-1 row-start-1 whitespace-nowrap"
+          :class="props.fitted ? 'min-w-0' : 'max-lg:hidden'"
         ><span class="font-semibold">{{ manager.label }}</span>{{ manager.rest }}</span>
         <code
           ref="current"
@@ -68,13 +69,13 @@
       <motion.div
         v-if="open"
         :id="`${id}-list`"
-        :animate="{ opacity: 1, scale: 1 }"
+        :animate="{ opacity: 1 }"
         aria-label="Package managers"
-        class="absolute -inset-x-1 -top-1 z-30 origin-top rounded-3xl bg-background p-1 font-mono text-foreground
+        class="absolute -inset-x-1 -top-1 z-30 rounded-3xl bg-background p-1 font-mono text-foreground
           shadow-lg ring-1 ring-border dark:bg-surface-1 dark:ring-border-strong"
         :class="keyboardFocus ? 'outline-2 outline-offset-2 outline-primary' : ''"
-        :exit="{ opacity: 0, scale: 0.97 }"
-        :initial="{ opacity: 0, scale: 0.97 }"
+        :exit="{ opacity: 0 }"
+        :initial="{ opacity: 0 }"
         role="listbox"
         :transition="cardTransition"
         @mousedown.prevent
@@ -104,7 +105,7 @@
             :animate="{ opacity: 1, y: 0 }"
             :aria-selected="index === highlighted"
             class="flex h-10 min-w-0 cursor-pointer items-center whitespace-nowrap pr-11 pl-4 sm:pl-5"
-            :initial="index === 0 ? false : { opacity: 0, y: -4 }"
+            :initial="index === 0 ? false : { opacity: 0, y: -8 }"
             role="option"
             :transition="rowTransition(index)"
             @click="copy(manager)"
@@ -135,10 +136,16 @@ const props = withDefaults(defineProps<{
    * installs Retest under `packageName`.
    */
   commands?: [string, ...string[]];
+  /**
+   * Holds the longest command's width at every screen width, narrower only
+   * where the column is, as the docs pages' pills do.
+   */
+  fitted?: boolean;
   class?: HTMLAttributes['class'];
 }>(), {
   packageName: 'retest',
   commands: undefined,
+  fitted: false,
   class: undefined,
 });
 const emit = defineEmits<{ failed: [] }>();
@@ -346,9 +353,9 @@ async function copy(manager: Manager) {
   }
 }
 
-// The card grows from the pill and the rows follow it down, the highlight
-// glides from row to row, and nothing moves for a reader who asked for less
-// motion.
+// The card fades in over the pill without growing, and its rows slide down
+// into place after it, one by one; the highlight glides from row to row, and
+// nothing moves for a reader who asked for less motion.
 const reducedMotion = usePreferredReducedMotion();
 const still = computed(() => reducedMotion.value === 'reduce');
 const cardTransition = computed(() => (still.value ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' as const }));
@@ -357,6 +364,6 @@ const glideTransition = computed(() => (still.value
   : { type: 'spring' as const, stiffness: 520, damping: 42, mass: 0.8 }));
 
 function rowTransition(index: number) {
-  return still.value ? { duration: 0 } : { duration: 0.16, ease: 'easeOut' as const, delay: 0.02 * index };
+  return still.value ? { duration: 0 } : { duration: 0.22, ease: 'easeOut' as const, delay: 0.035 * index };
 }
 </script>

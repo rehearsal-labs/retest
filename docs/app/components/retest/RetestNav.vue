@@ -149,15 +149,17 @@ import { cn } from '~/lib/utils';
 
 const route = useRoute();
 
+const DOCS_ROOT = '/docs';
 const REFERENCE_ROOT = '/docs/reference';
 const CHANGELOG = '/docs/changelog';
 
-// Docs holds every page of the docs except the two the bar names on their own.
+// Guide holds every page of the docs except the reference and the changelog,
+// which the bar names on their own; its link leads to the first guide.
 function isCurrent(item: SiteLink): boolean {
   const path = route.path.replace(/\/+$/, '');
   if (item.to.startsWith(REFERENCE_ROOT)) return path.startsWith(REFERENCE_ROOT);
   if (item.to === CHANGELOG) return path === CHANGELOG;
-  const inDocs = path === item.to || path.startsWith(`${item.to}/`);
+  const inDocs = path === DOCS_ROOT || path.startsWith(`${DOCS_ROOT}/`);
   return inDocs && !path.startsWith(REFERENCE_ROOT) && path !== CHANGELOG;
 }
 

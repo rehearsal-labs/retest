@@ -284,7 +284,7 @@
     @apply text-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:decoration-foreground;
   }
 
-  .docs-prose :not(pre) > code {
+  .docs-prose :not(pre) > code:not(.docs-install code) {
     font-size: 0.875em;
     @apply rounded-xs bg-muted px-1 py-0.5 font-mono text-foreground break-words;
   }
@@ -370,5 +370,174 @@
 
   .docs-prose tbody tr:last-child td {
     @apply border-b-0;
+  }
+}
+
+/* The authoring conventions (shared/docs-source.ts): callouts, package-manager
+   tabs, verdict badges, step diagrams and tables that stack on a phone. Each is
+   as quiet as the text around it. */
+@layer components {
+  /* One command per package manager is the home page's install pill, which
+     DocsArticle mounts here. Until then it is drawn with its first command,
+     as wide as the pill and without its copy button. */
+  .docs-prose .docs-install {
+    @apply mt-5;
+  }
+
+  .docs-prose .docs-install-fallback {
+    @apply flex h-10 w-fit max-w-full items-center rounded-full bg-surface-2 pr-11 pl-4 font-mono text-13 text-foreground ring-1 ring-border ring-inset sm:pl-5 sm:text-sm;
+  }
+
+  .docs-prose .docs-install-fallback > span {
+    @apply grid min-w-0 flex-1;
+  }
+
+  .docs-prose .docs-install-fallback > span > * {
+    @apply col-start-1 row-start-1 min-w-0 truncate;
+  }
+
+  .docs-prose .docs-install-fallback [aria-hidden] {
+    @apply invisible;
+  }
+
+  /* A note, a tip and a warning share one box, the page's own quiet surface.
+     Only the label and its mark carry the tone. */
+  .docs-prose .docs-callout {
+    @apply mt-5 rounded-xl border border-border bg-surface-1 px-4 py-3.5 text-sm leading-6 text-foreground/85;
+  }
+
+  .docs-prose .docs-callout > * {
+    margin-top: 0.75rem;
+  }
+
+  .docs-prose .docs-callout > .docs-callout-label {
+    @apply mt-0 flex items-center gap-2 font-medium text-foreground;
+  }
+
+  .docs-prose .docs-callout > .docs-callout-label + * {
+    margin-top: 0.25rem;
+  }
+
+  .docs-prose .docs-callout-note .docs-callout-label svg {
+    @apply text-muted-foreground;
+  }
+
+  .docs-prose .docs-callout-tip .docs-callout-label {
+    @apply text-sky-800 dark:text-sky-300;
+  }
+
+  .docs-prose .docs-callout-warning .docs-callout-label {
+    @apply text-amber-800 dark:text-amber-300;
+  }
+
+  /* A verdict, in the home page's status colours on a tint of the same hue. */
+  .docs-prose .docs-verdict {
+    @apply inline-flex items-center gap-1 rounded-full px-2 align-baseline font-semibold whitespace-nowrap;
+
+    font-size: 0.875em;
+    line-height: 1.6;
+  }
+
+  .docs-prose .docs-verdict-mark {
+    width: 1.05em;
+    height: 1.05em;
+  }
+
+  .docs-prose :is(h2, h3, h4) .docs-verdict {
+    @apply px-2.5;
+
+    font-size: 0.8em;
+  }
+
+  .docs-prose .docs-verdict-neutral {
+    @apply bg-surface-2 text-muted-foreground;
+  }
+
+  .docs-prose .docs-verdict-pass {
+    @apply bg-mark-pass/10 text-mark-pass-text;
+  }
+
+  .docs-prose .docs-verdict-fail {
+    @apply bg-mark-fail/10 text-mark-fail-text;
+  }
+
+  .docs-prose .docs-verdict-block {
+    @apply bg-mark-block/10 text-amber-700 dark:text-mark-block-text;
+  }
+
+  /* One code block with a tab per package manager in its strip. */
+  .docs-prose .docs-tabs-list {
+    @apply flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto;
+  }
+
+  .docs-prose .docs-tab {
+    @apply inline-flex h-6 shrink-0 items-center rounded-sm px-2 font-mono text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50;
+  }
+
+  .docs-prose .docs-tab[aria-selected='true'] {
+    @apply bg-muted text-foreground;
+  }
+
+  .docs-prose .docs-tab-panel {
+    @apply outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset;
+  }
+
+  /* A short sequence drawn as boxes joined by a line, in reading order. */
+  .docs-prose ol.docs-steps {
+    @apply mt-5 flex max-w-md list-none flex-col pl-0;
+  }
+
+  .docs-prose .docs-steps > .docs-step {
+    @apply relative m-0 rounded-lg border border-border bg-surface-1 px-3.5 py-2 text-center text-sm leading-6 text-foreground;
+  }
+
+  .docs-prose .docs-steps > .docs-step + .docs-step {
+    margin-top: 1.25rem;
+  }
+
+  .docs-prose .docs-steps > .docs-step + .docs-step::before {
+    @apply absolute left-1/2 h-5 w-px bg-border-strong;
+
+    top: calc(-1.25rem - 1px);
+    content: '';
+  }
+
+  /* On a phone a table is one card per row, each cell under its column's name. */
+  @media (width < 40rem) {
+    .docs-prose .docs-table-wrap {
+      @apply overflow-visible rounded-none border-0;
+    }
+
+    .docs-prose .docs-table-wrap :is(table, tbody, tr, td) {
+      display: block;
+    }
+
+    .docs-prose .docs-table-wrap thead {
+      display: none;
+    }
+
+    .docs-prose .docs-table-wrap tbody {
+      @apply flex flex-col gap-3;
+    }
+
+    .docs-prose .docs-table-wrap tbody tr {
+      @apply rounded-xl border border-border;
+    }
+
+    .docs-prose .docs-table-wrap tbody tr td {
+      @apply border-b border-border px-4 py-2.5;
+
+      text-align: start !important;
+    }
+
+    .docs-prose .docs-table-wrap tbody tr td:last-child {
+      @apply border-b-0;
+    }
+
+    .docs-prose .docs-table-wrap td[data-label]::before {
+      @apply block text-13 leading-5 font-medium text-muted-foreground;
+
+      content: attr(data-label);
+    }
   }
 }
