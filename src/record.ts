@@ -1,9 +1,9 @@
 import path from 'node:path';
 import type { ReporterMessage } from './reporter.ts';
-import type { Action, AppRequest, Break, PageCheck, Place, Read, Status, TestRecord, ValueCheck } from './types.ts';
+import type { Action, AppRequest, Simulation, PageCheck, SourceLocation, Read, PlaywrightStatus, TestRecord, ValueCheck } from './types.ts';
 
 /** A test as the reporter announced it, with its end once the reporter told it. Places and files are absolute. */
-export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { status?: Status; ended?: number; from?: number; to?: number; failure?: Place };
+export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { status?: PlaywrightStatus; ended?: number; from?: number; to?: number; failure?: SourceLocation };
 type StepEntry = Omit<Extract<ReporterMessage, { kind: 'step' }>, 'kind'>;
 
 /** Something the relay saw on the wire of one Playwright worker. */
@@ -26,7 +26,7 @@ export interface Observations {
   reads: SeenRead[];
   requests: SeenRequest[];
   unreachable: Array<Seen & { host: string }>;
-  /** When a break was proven applied, by test id. */
+  /** When a simulation was proven applied, by test id. */
   applied: Map<string, number>;
 }
 
@@ -37,13 +37,13 @@ export function testAt(tests: readonly TestEntry[], worker: number, at: number):
   return found;
 }
 
-const placeKey = (place: Place | undefined): string => (place ? `${place.file}:${place.line}:${place.column}` : '');
+const locationKey = (location: SourceLocation | undefined): string => (location ? `${location.file}:${location.line}:${location.column}` : '');
 // `Expect "not toBe"` is the step of `expect(value).not.toBe()`. A custom message replaces the whole title.
 const matcherOf = (title: string): string => /^Expect "(?:(?:poll|soft|not) )*(\w+)/.exec(title)?.[1] ?? title;
 
 /** One record for each test the reporter announced. A test Playwright ran again keeps its last attempt. */
-export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMap<string, Break> = new Map()): (TestRecord & { failure?: Place; redirected?: true })[] {
-  const relative = (place: Place | undefined): { place?: Place } => (place ? { place: { ...place, file: path.relative(cwd, place.file) } } : {});
+export function buildRecords(seen: Observations, cwd: string, simulations: ReadonlyMap<string, Simulation> = new Map()): (TestRecord & { failure?: SourceLocation; redirected?: true })[] {
+  const relative = (location: SourceLocation | undefined): { location?: SourceLocation } => (location ? { location: { ...location, file: path.relative(cwd, location.file) } } : {});
   const groups = new Map<TestEntry, { actions: SeenAction[]; checks: SeenCheck[]; reads: SeenRead[]; requests: SeenRequest[]; unreachable: string[] }>();
   const group = (item: Seen) => {
     const test = testAt(seen.tests, item.worker, item.at);
@@ -66,19 +66,19 @@ export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMa
     // A failed check inside a retrying check (`toPass`, `expect.poll`) that passed in the end is left out.
     const retried = (step: StepEntry | undefined) => step?.outer.some((id) => passedSteps.has(id)) === true;
     const stepOf = (check: SeenCheck) =>
-      steps.filter((step) => placeKey(step.place) === placeKey(check.place) && step.started <= check.at).sort((a, b) => b.started - a.started)[0];
-    const pagePlaces = new Set(mine.checks.map((check) => placeKey(check.place)));
+      steps.filter((step) => locationKey(step.location) === locationKey(check.location) && step.started <= check.at).sort((a, b) => b.started - a.started)[0];
+    const pagePlaces = new Set(mine.checks.map((check) => locationKey(check.location)));
 
     const pageChecks = mine.checks
       .filter((check) => {
         const step = stepOf(check);
         return !step?.inHook && (check.passed || !retried(step));
       })
-      .map(({ worker: _worker, place, ...check }): PageCheck => ({ ...check, ...relative(place) }));
+      .map(({ worker: _worker, location, ...check }): PageCheck => ({ ...check, ...relative(location) }));
     const valueChecks = steps
-      .filter((step) => !step.inHook && !pagePlaces.has(placeKey(step.place)) && (step.passed || !retried(step)))
-      .map((step): ValueCheck => ({ at: step.started, ended: step.ended, name: matcherOf(step.title), passed: step.passed, ...relative(step.place) }));
-    const breakOf = breaks.get(test.id);
+      .filter((step) => !step.inHook && !pagePlaces.has(locationKey(step.location)) && (step.passed || !retried(step)))
+      .map((step): ValueCheck => ({ at: step.started, ended: step.ended, name: matcherOf(step.title), passed: step.passed, ...relative(step.location) }));
+    const simulationOf = simulations.get(test.id);
     const appliedAt = seen.applied.get(test.id);
     return {
       test: { id: test.id, project: test.project, file: path.relative(cwd, test.file), line: test.line, title: test.title },
@@ -90,10 +90,10 @@ export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMa
       started: test.started,
       ended: test.ended ?? test.started,
       body: { from: test.from ?? test.started, to: test.to ?? Infinity },
-      actions: mine.actions.map(({ worker: _worker, place, ...action }): Action => ({ ...action, ...relative(place) })),
+      actions: mine.actions.map(({ worker: _worker, location, ...action }): Action => ({ ...action, ...relative(location) })),
       pageChecks,
       valueChecks,
-      reads: mine.reads.map(({ worker: _worker, place, ...read }): Read => ({ ...read, ...relative(place) })),
+      reads: mine.reads.map(({ worker: _worker, location, ...read }): Read => ({ ...read, ...relative(location) })),
       requests: mine.requests.map(
         ({ at, ended, method, url, status, failed, own, save, answeredBy }): AppRequest => ({
           at,
@@ -108,7 +108,7 @@ export function buildRecords(seen: Observations, cwd: string, breaks: ReadonlyMa
         }),
       ),
       ...(mine.unreachable[0] !== undefined && { appUnreachable: mine.unreachable[0] }),
-      ...(breakOf && { applied: { break: breakOf, ...(appliedAt !== undefined && { at: appliedAt }) } }),
+      ...(simulationOf && { applied: { simulation: simulationOf, ...(appliedAt !== undefined && { at: appliedAt }) } }),
     };
   });
 }

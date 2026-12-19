@@ -15,8 +15,8 @@ const reporter = path.join(path.dirname(here), `reporter${path.extname(here)}`);
 /** Runs the project's Playwright tests once, with Retest between the tests and the browser. */
 export async function runTests(options: RunOptions, session: { server?: Server; signal: AbortSignal }): Promise<Run & { dependents?: Map<string, string[]>; concurrency?: number }> {
   const playwright = findPlaywright(options.cwd);
-  const breaks = options.breaks ?? new Map();
-  const quiet = options.kind !== 'first';
+  const simulations = options.simulations ?? new Map();
+  const quiet = options.kind !== 'initial';
   const { signal } = session;
   signal.throwIfAborted();
   let relay: Relay | undefined;
@@ -24,7 +24,7 @@ export async function runTests(options: RunOptions, session: { server?: Server; 
   try {
     // Only the launcher is shared. Each worker connection still launches a fresh browser.
     session.server ??= await startServer(playwright, options.cwd);
-    relay = await startRelay(session.server.endpoint, breaks, options.cwd);
+    relay = await startRelay(session.server.endpoint, simulations, options.cwd);
     if (quiet) output = await mkdtemp(path.join(tmpdir(), 'retest-'));
     // The quiet runs report only to Retest and write to a folder of their own, so the first run's results stay.
     // Playwright's HTML reporter would otherwise serve its report after a failure and wait for Ctrl-C.
@@ -55,14 +55,14 @@ export async function runTests(options: RunOptions, session: { server?: Server; 
     }
     signal.throwIfAborted();
     await relay.settled();
-    const tests = buildRecords(relay.seen, options.cwd, breaks);
-    if (tests.length === 0) throw new Error('Playwright ended without starting any test.');
+    const tests = buildRecords(relay.seen, options.cwd, simulations);
+    if (tests.length === 0) throw new Error('No tests were executed. Check your project and filters with npx playwright test --list.');
     const { finished } = relay.seen;
     // Mutation runs normally exit 1. Only an observed test failure can explain that exit.
     const failed = tests.some(({ status }) => status === 'failed' || status === 'timedOut');
     const expected = failed ? 1 : 0;
     if (!finished || finished.runnerError || finished.status !== (failed ? 'failed' : 'passed') || test.exitCode !== expected) {
-      throw new Error('Playwright did not finish cleanly. Check the runner output for errors outside the tests.');
+      throw new Error('Playwright did not finish cleanly. Check Playwright setup, teardown and runner errors.');
     }
     const skipped = new Set(tests.filter((record) => record.setup && record.status === 'skipped').map((record) => record.test.project));
     for (const record of tests) if (record.status === 'passed') skipped.delete(record.test.project);

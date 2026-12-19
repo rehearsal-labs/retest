@@ -1,4 +1,4 @@
-import type { AppRequest, Finding, PageCheck, Place, Reason, TestRecord } from '../src/types.ts';
+import type { AppRequest, Finding, PageCheck, SourceLocation, FindingCode, TestRecord } from '../src/types.ts';
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -8,45 +8,45 @@ import { judge } from '../src/rules.ts';
 interface Row {
   name: string;
   record: Partial<TestRecord>;
-  reasons: Reason[];
+  reasons: FindingCode[];
   /** The finding of the rule the row is about. */
   finding?: Finding;
 }
 
 const cart = 'http://127.0.0.1:4411/api/cart';
 const early = { save: 'POST /api/cart', holdsAfter: false };
-const click = { at: 10, kind: 'click', selector: '#add', place: place(10) };
+const click = { at: 10, kind: 'click', selector: '#add', location: location(10) };
 
 const rows: Row[] = [
   {
     name: 'a check failed',
     record: { pageChecks: [pageCheck(18, { passed: false })] },
-    reasons: ['failed-check-ignored'],
-    finding: { reason: 'failed-check-ignored', place: place(18), words: 'The check at line 18 failed and the test still passed.' },
+    reasons: ['ignored-assertion-failure'],
+    finding: { code: 'ignored-assertion-failure', location: location(18), message: 'The assertion on line 18 failed, but the test passed.' },
   },
   {
     name: 'only reads',
     record: { reads: [{ at: 4, kind: 'isVisible', selector: '.count' }, { at: 7, kind: 'textContent', selector: '.count' }] },
-    reasons: ['no-check'],
-    finding: { reason: 'no-check', words: 'Retest saw no Playwright check in the test body. It read the page 2 times.' },
+    reasons: ['missing-assertion'],
+    finding: { code: 'missing-assertion', message: 'Retest detected no Playwright checks in the test body. It read the page 2 times.' },
   },
   {
     name: 'the last check passed too early',
     record: { pageChecks: [pageCheck(9, { early })] },
-    reasons: ['checked-too-early'],
-    finding: { reason: 'checked-too-early', place: place(9), words: 'The check at line 9 passed before the app answered POST /api/cart. After the answer the check no longer holds.' },
+    reasons: ['premature-assertion'],
+    finding: { code: 'premature-assertion', location: location(9), message: 'The assertion on line 9 passed before the POST /api/cart response arrived and failed when Retest checked again.' },
   },
   {
     name: 'every check comes before the first action',
     record: { pageChecks: [pageCheck(6)], actions: [click] },
-    reasons: ['no-check'],
-    finding: { reason: 'no-check', place: place(10), words: 'Retest saw no Playwright check after the click at line 10.' },
+    reasons: ['missing-assertion'],
+    finding: { code: 'missing-assertion', location: location(10), message: 'Retest detected no Playwright checks after the click on line 10.' },
   },
   {
     name: 'the test answered its own save',
     record: { requests: [request({ answeredBy: 'test' })] },
-    reasons: ['no-check', 'faked-answer'],
-    finding: { reason: 'faked-answer', words: 'A test route supplied the POST response. Retest cannot tell whether the app handled the save.' },
+    reasons: ['missing-assertion', 'intercepted-response'],
+    finding: { code: 'intercepted-response', message: 'A test route supplied the POST response. Retest cannot confirm whether the application handled the request.' },
   },
   {
     name: 'one real passed check',
@@ -61,7 +61,7 @@ const rows: Row[] = [
   {
     name: 'a login assertion in a hook does not check the test body',
     record: { pageChecks: [pageCheck(5)], body: { from: 10, to: 18 }, valueChecks: [{ at: 20, ended: 21, name: 'toBe', passed: true }] },
-    reasons: ['no-check'],
+    reasons: ['missing-assertion'],
   },
   {
     name: 'a check and then a cleanup in an after hook',
@@ -88,10 +88,10 @@ test('judge names every rule that applies to a passed test, in order, and nothin
     await context.test(row.name, () => {
       const findings = judge(passedRecord(row.record));
 
-      assert.deepEqual(findings.map((finding) => finding.reason), row.reasons);
+      assert.deepEqual(findings.map((finding) => finding.code), row.reasons);
       if (row.finding) {
-        const reason = row.finding.reason;
-        assert.deepEqual(findings.find((finding) => finding.reason === reason), row.finding);
+        const code = row.finding.code;
+        assert.deepEqual(findings.find((finding) => finding.code === code), row.finding);
       }
     });
   }
@@ -114,13 +114,13 @@ function passedRecord(change: Partial<TestRecord>): TestRecord {
   };
 }
 
-function place(line: number): Place {
+function location(line: number): SourceLocation {
   return { file: 'tests/cart.spec.ts', line, column: 5 };
 }
 
 /** A passed check of the cart's count. Its line is also its time, so checks run in line order. */
 function pageCheck(line: number, change: Partial<PageCheck> = {}): PageCheck {
-  return { at: line, ended: line, expression: 'to.have.text', selector: '.count', negated: false, passed: true, place: place(line), ...change };
+  return { at: line, ended: line, expression: 'to.have.text', selector: '.count', negated: false, passed: true, location: location(line), ...change };
 }
 
 /** A save of the cart that the app answered. */

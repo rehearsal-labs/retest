@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import type { Reason, Result, Verdict } from '../src/types.ts';
+import type { FindingCode, VerificationResult, Verdict } from '../src/types.ts';
 import { verify } from '../src/verify.ts';
 
 const shop = fileURLToPath(new URL('fixtures/shop/', import.meta.url));
@@ -12,45 +12,45 @@ const projects = ['chromium', 'firefox', 'webkit'];
 
 interface Seen {
   verdict: Verdict;
-  reasons: Reason[];
-  /** Each break's kind and outcome. */
-  breaks: string[];
+  reasons: FindingCode[];
+  /** Each simulation's kind and outcome. */
+  simulations: string[];
 }
 
 const eight: Record<string, Seen> = {
-  A: { verdict: 'proves-nothing', reasons: ['no-check'], breaks: [] },
+  A: { verdict: 'needs-attention', reasons: ['missing-assertion'], simulations: [] },
   B: {
-    verdict: 'proves-nothing',
-    reasons: ['survived-failed-save', 'survived-skipped-action'],
-    breaks: ['failed-save survived', 'skipped-action survived'],
+    verdict: 'needs-attention',
+    reasons: ['undetected-request-failure', 'undetected-skipped-action'],
+    simulations: ['failed-request missed', 'skipped-action missed'],
   },
-  C: { verdict: 'proves-nothing', reasons: ['failed-check-ignored'], breaks: [] },
-  D: { verdict: 'proves-nothing', reasons: ['survived-skipped-action'], breaks: ['skipped-action survived'] },
-  F: { verdict: 'proves-nothing', reasons: ['checked-too-early'], breaks: [] },
+  C: { verdict: 'needs-attention', reasons: ['ignored-assertion-failure'], simulations: [] },
+  D: { verdict: 'needs-attention', reasons: ['undetected-skipped-action'], simulations: ['skipped-action missed'] },
+  F: { verdict: 'needs-attention', reasons: ['premature-assertion'], simulations: [] },
   G: {
-    verdict: 'proves-nothing',
-    reasons: ['survived-failed-save', 'survived-skipped-action'],
-    breaks: ['failed-save survived', 'skipped-action survived'],
+    verdict: 'needs-attention',
+    reasons: ['undetected-request-failure', 'undetected-skipped-action'],
+    simulations: ['failed-request missed', 'skipped-action missed'],
   },
-  H: { verdict: 'real-pass', reasons: [], breaks: ['failed-save caught', 'skipped-action caught'] },
-  I: { verdict: 'real-pass', reasons: [], breaks: ['failed-save caught', 'skipped-action caught'] },
+  H: { verdict: 'verified', reasons: [], simulations: ['failed-request detected', 'skipped-action detected'] },
+  I: { verdict: 'verified', reasons: [], simulations: ['failed-request detected', 'skipped-action detected'] },
 };
-// The sign-in is broken too, and the test that needs it still gets its own breaks.
+// The sign-in is broken too, and the test that needs it still gets its own simulations.
 const sharedLogin: Record<string, Seen> = {
-  'sign-in J': { verdict: 'real-pass', reasons: [], breaks: ['failed-save caught', 'skipped-action caught'] },
-  'signed-in K': { verdict: 'real-pass', reasons: [], breaks: ['failed-save caught', 'skipped-action caught'] },
-  'signed-in L': { verdict: 'passed', reasons: [], breaks: [] },
+  'sign-in J': { verdict: 'verified', reasons: [], simulations: ['failed-request detected', 'skipped-action detected'] },
+  'signed-in K': { verdict: 'verified', reasons: [], simulations: ['failed-request detected', 'skipped-action detected'] },
+  'signed-in L': { verdict: 'no-simulation', reasons: [], simulations: [] },
 };
-const killed: Seen = { verdict: 'incomplete', reasons: ['app-stopped'], breaks: [] };
+const killed: Seen = { verdict: 'inconclusive', reasons: ['application-unavailable'], simulations: [] };
 
 /** The result by project and the test's letter, so it compares whole against what each test should get. */
-function seen(result: Result): { error?: string; exitCode: number; tests: Record<string, Seen> } {
+function seen(result: VerificationResult): { error?: string; exitCode: number; tests: Record<string, Seen> } {
   const tests: Record<string, Seen> = {};
-  for (const { test: key, verdict, findings, breaks } of result.tests) {
+  for (const { test: key, verdict, findings, simulations } of result.tests) {
     tests[`${key.project} ${key.title.at(-1)?.[0] ?? ''}`] = {
       verdict,
-      reasons: findings.map(({ reason }) => reason),
-      breaks: breaks.map(({ break: plan, outcome }) => `${plan.kind} ${outcome}`),
+      reasons: findings.map(({ code }) => code),
+      simulations: simulations.map(({ simulation: plan, outcome }) => `${plan.kind} ${outcome}`),
     };
   }
   return { ...(result.error !== undefined && { error: result.error }), exitCode: result.exitCode, tests };
@@ -109,24 +109,24 @@ test('selector waits observe conditions and direct keyboard input can be skipped
     });
   `);
   const result = await verify({ cwd, args: ['--workers=1', `--output=${path.join(cwd, 'results')}`] });
-  assert.deepEqual(result.tests.map(({ verdict, breaks }) => {
-    const attempt = breaks[0];
-    const plan = attempt?.break;
+  assert.deepEqual(result.tests.map(({ verdict, simulations }) => {
+    const attempt = simulations[0];
+    const plan = attempt?.simulation;
     return plan?.kind === 'skipped-action' ? [verdict, plan.action, plan.occurrence, attempt?.outcome] : [verdict];
   }), [
-    ['passed'],
-    ['proves-nothing'],
-    ['incomplete'],
-    ['real-pass', 'keyboardType', 1, 'caught'],
-    ['proves-nothing', 'keyboardPress', 1, 'survived'],
-    ['real-pass', 'keyboardPress', 2, 'caught'],
-    ['incomplete', 'keyboardInsertText', 1, 'unsure'],
+    ['no-simulation'],
+    ['needs-attention'],
+    ['inconclusive'],
+    ['verified', 'keyboardType', 1, 'detected'],
+    ['needs-attention', 'keyboardPress', 1, 'missed'],
+    ['verified', 'keyboardPress', 2, 'detected'],
+    ['inconclusive', 'keyboardInsertText', 1, 'inconclusive'],
   ]);
   assert.equal(result.exitCode, 1);
   assert.doesNotMatch(JSON.stringify(result), /test input|Shift\+X|sample text/);
 });
 
-test('one test cannot catch another test’s break or a cleanup error', async (context) => {
+test('one test cannot catch another test’s simulation or a cleanup error', async (context) => {
   // Keep the project under the package so Playwright resolves the same local installation.
   const cwd = await mkdtemp(path.join(shop, '..', 'verification-'));
   context.after(() => rm(cwd, { recursive: true, force: true }));
@@ -157,10 +157,10 @@ test('one test cannot catch another test’s break or a cleanup error', async (c
   `);
   const output = `--output=${path.join(cwd, 'results')}`;
   const result = await verify({ cwd, args: [output, '--workers=1'] });
-  assert.deepEqual(result.tests.map(({ verdict, breaks }) => [verdict, breaks[0]?.outcome]), [
-    ['real-pass', 'caught'],
-    ['proves-nothing', 'survived'],
-    ['incomplete', 'unsure'],
+  assert.deepEqual(result.tests.map(({ verdict, simulations }) => [verdict, simulations[0]?.outcome]), [
+    ['verified', 'detected'],
+    ['needs-attention', 'missed'],
+    ['inconclusive', 'inconclusive'],
   ]);
   assert.equal(result.exitCode, 1);
 
@@ -233,7 +233,7 @@ test('verify separates a login from the body and withholds uncertain results', a
       await page.getByText('Items: 1').waitFor({ timeout: 2000 });
       assert.equal(await page.getByTestId('total').innerText(), '$47');
     });
-    test('F retries a failed save', async ({ page }) => {
+    test('F retries a failed request', async ({ page }) => {
       await page.goto('/shop');
       await page.evaluate(async () => {
         const add = () => fetch('/api/cart', { method: 'POST', body: 'desk' });
@@ -245,12 +245,12 @@ test('verify separates a login from the body and withholds uncertain results', a
   `);
   const result = await verify({ cwd, args: [`--output=${path.join(cwd, 'results')}`] });
   assert.deepEqual(seen(result), { exitCode: 1, tests: {
-    'checks A': { verdict: 'proves-nothing', reasons: ['no-check'], breaks: [] },
-    'checks B': { verdict: 'incomplete', reasons: ['no-check'], breaks: [] },
-    'checks C': { verdict: 'real-pass', reasons: [], breaks: ['skipped-action caught'] },
-    'checks D': { verdict: 'incomplete', reasons: ['faked-answer'], breaks: [] },
-    'checks E': { verdict: 'incomplete', reasons: [], breaks: ['failed-save unsure', 'skipped-action unsure'] },
-    'checks F': { verdict: 'incomplete', reasons: [], breaks: ['failed-save unsure'] },
+    'checks A': { verdict: 'needs-attention', reasons: ['missing-assertion'], simulations: [] },
+    'checks B': { verdict: 'inconclusive', reasons: ['missing-assertion'], simulations: [] },
+    'checks C': { verdict: 'verified', reasons: [], simulations: ['skipped-action detected'] },
+    'checks D': { verdict: 'inconclusive', reasons: ['intercepted-response'], simulations: [] },
+    'checks E': { verdict: 'inconclusive', reasons: [], simulations: ['failed-request inconclusive', 'skipped-action inconclusive'] },
+    'checks F': { verdict: 'inconclusive', reasons: [], simulations: ['failed-request inconclusive'] },
   } });
   assert.doesNotMatch(JSON.stringify(result), /api[/]cart|internal:role/);
 });

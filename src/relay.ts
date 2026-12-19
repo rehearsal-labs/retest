@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { urlSource } from './breaks.ts';
 import { testAt, type Observations, type SeenAction, type SeenCheck, type SeenRequest, type TestEntry } from './record.ts';
 import type { ReporterMessage } from './reporter.ts';
-import type { Break, Place } from './types.ts';
+import type { Simulation, SourceLocation } from './types.ts';
 
 const NETWORK = ['request', 'response', 'requestFinished', 'requestFailed'];
 const ACTIONS = new Set(['click', 'dblclick', 'fill', 'press', 'type', 'check', 'uncheck', 'selectOption', 'tap', 'keyboardPress', 'keyboardType', 'keyboardInsertText']);
@@ -25,7 +25,7 @@ interface Message {
   guid?: string;
   method?: string;
   params?: Params;
-  metadata?: { internal?: boolean; location?: Place };
+  metadata?: { internal?: boolean; location?: SourceLocation };
   result?: { value?: number };
   error?: { error?: { name?: string } };
 }
@@ -66,12 +66,12 @@ interface WireObject {
 interface Request extends SeenRequest {
   context: string;
   closed?: true;
-  /** The request a `failed-save` break answers with 500. */
+  /** The request a `failed-request` simulation answers with 500. */
   target?: { test: string; answered?: true };
 }
 type Call =
-  | { check: { at: number; guid: string; params: Params; place?: Place } }
-  | { wait: { at: number; selector: string; state: string; place?: Place } }
+  | { check: { at: number; guid: string; params: Params; location?: SourceLocation } }
+  | { wait: { at: number; selector: string; state: string; location?: SourceLocation } }
   | { fulfil: Request };
 /** A passed page check, the frame it ran in, and the test's own saves that were still open when it passed. */
 interface LastCheck {
@@ -109,14 +109,14 @@ export interface Relay {
   close(): Promise<void>;
 }
 
-/** Starts the relay between the tests' Playwright and Playwright's server at `upstream`, applying `breaks` by test id. */
-export async function startRelay(upstream: string, breaks: ReadonlyMap<string, Break>, cwd: string): Promise<Relay> {
+/** Starts the relay between the tests' Playwright and Playwright's server at `upstream`, applying `simulations` by test id. */
+export async function startRelay(upstream: string, simulations: ReadonlyMap<string, Simulation>, cwd: string): Promise<Relay> {
   const token = randomBytes(16).toString('hex');
   const seen: Observations = { tests: [], steps: [], actions: [], pageChecks: [], reads: [], requests: [], unreachable: [], applied: new Map() };
   const connections = new Set<Connection>();
   const probes: Array<Promise<void>> = [];
   const counts = new Map<string, number>();
-  const plans = [...breaks.values()];
+  const plans = [...simulations.values()];
   let waiters: Array<() => void> = [];
   let nextOwn = 0;
   let reporterCame = false;
@@ -142,7 +142,7 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
       const message = parse<ReporterMessage>(data);
       if (message?.kind === 'finished') seen.finished = message;
       if (message?.kind === 'test') {
-        // A test that begins again is a retry. Its steps, its break and the counts its break goes by start anew.
+        // A test that begins again is a retry. Its steps, its simulation and the counts its simulation goes by start anew.
         if (seen.tests.some((entry) => entry.id === message.id)) {
           seen.steps = seen.steps.filter((step) => step.test !== message.id);
           seen.applied.delete(message.id);
@@ -251,24 +251,24 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
       return { ...message, method: 'fulfill', params: SERVER_ERROR };
     }
     if (metadata?.internal || conn.worker === undefined || id === undefined) return undefined;
-    const place = metadata?.location && { place: metadata.location };
+    const location = metadata?.location && { location: metadata.location };
     const selector = params.selector ?? '';
-    if (method === 'expect') conn.calls.set(id, { check: { at, guid, params, ...place } });
+    if (method === 'expect') conn.calls.set(id, { check: { at, guid, params, ...location } });
     // Playwright also resolves a locator internally by waiting for a strict attached handle.
     if (method === 'waitForSelector' && !(params.strict && params.state === 'attached' && !params.omitReturnValue)) {
-      conn.calls.set(id, { wait: { at, selector, state: params.state ?? 'visible', ...place } });
+      conn.calls.set(id, { wait: { at, selector, state: params.state ?? 'visible', ...location } });
     }
-    if (READS.has(method)) seen.reads.push({ worker: conn.worker, at, kind: method, selector, ...place });
+    if (READS.has(method)) seen.reads.push({ worker: conn.worker, at, kind: method, selector, ...location });
     if (!ACTIONS.has(method)) return undefined;
-    const action: SeenAction = { worker: conn.worker, at, kind: method, selector, ...place };
+    const action: SeenAction = { worker: conn.worker, at, kind: method, selector, ...location };
     seen.actions.push(action);
     if (!plans.some((plan) => plan.kind === 'skipped-action')) return undefined;
     const test = await waitForTest(conn.worker, at);
-    const plan = test && breaks.get(test.id);
+    const plan = test && simulations.get(test.id);
     if (!test || plan?.kind !== 'skipped-action') return undefined;
-    // The place names the call. Its selector may hold a value the test makes anew in each run.
+    // The location names the call. Its selector may hold a value the test makes anew in each run.
     const { file, line, column } = metadata?.location ?? {};
-    const same = method === plan.action && (plan.place ? file !== undefined && path.relative(cwd, file) === plan.place.file && line === plan.place.line && column === plan.place.column : selector === plan.selector);
+    const same = method === plan.action && (plan.location ? file !== undefined && path.relative(cwd, file) === plan.location.file && line === plan.location.line && column === plan.location.column : selector === plan.selector);
     if (!same || count(`${test.id} action`) !== plan.occurrence) return undefined;
     action.skipped = true;
     seen.applied.set(test.id, at);
@@ -344,8 +344,8 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     const context: { patterns: unknown[]; ours?: unknown } = { patterns: [] };
     conn.contexts.set(guid, context);
     for (const event of NETWORK) void ask(conn, guid, 'updateSubscription', { event, enabled: true });
-    // Every save to break, not only this test's: several tests may share one context.
-    const urls = new Set(plans.flatMap((plan) => (plan.kind === 'failed-save' ? [urlSource(plan.url)] : [])));
+    // Several tests can share a context, so include every targeted write request.
+    const urls = new Set(plans.flatMap((plan) => (plan.kind === 'failed-request' ? [urlSource(plan.url)] : [])));
     if (conn.worker === undefined || urls.size === 0) return;
     context.ours = { regexSource: `^(?:${[...urls].join('|')})(?:[?#].*)?$`, regexFlags: '' };
     void ask(conn, guid, 'setNetworkInterceptionPatterns', { patterns: [context.ours] });
@@ -384,12 +384,12 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     seen.requests.push(request);
     conn.requests.set(guid, request);
     const test = testAt(seen.tests, worker, at);
-    const plan = test && breaks.get(test.id);
-    if (!own || !test || plan?.kind !== 'failed-save' || plan.method !== request.method || !new RegExp(`^${urlSource(plan.url)}$`).test(request.url)) return;
+    const plan = test && simulations.get(test.id);
+    if (!own || !test || plan?.kind !== 'failed-request' || plan.method !== request.method || !new RegExp(`^${urlSource(plan.url)}$`).test(request.url)) return;
     if (count(`${test.id} save`) === plan.occurrence) request.target = { test: test.id };
   }
 
-  // A failed save is applied once Retest's answer was taken, the page got the 500, and the request finished.
+  // Confirm the simulation only after the browser receives HTTP 500 and the request finishes.
   function checkApplied(request: Request): void {
     const { target } = request;
     if (!target?.answered || request.status !== 500 || request.ended === undefined || request.failed || seen.applied.has(target.test)) return;
@@ -405,11 +405,11 @@ export async function startRelay(upstream: string, breaks: ReadonlyMap<string, B
     }
   }
 
-  async function onCheck(conn: Connection, call: { at: number; guid: string; params: Params; place?: Place }, answer: Message, ended: number): Promise<void> {
+  async function onCheck(conn: Connection, call: { at: number; guid: string; params: Params; location?: SourceLocation }, answer: Message, ended: number): Promise<void> {
     if (conn.worker === undefined) return;
     const { params } = call;
     const check: SeenCheck = { worker: conn.worker, at: call.at, ended, expression: params.expression ?? '', selector: params.selector ?? '', negated: params.isNot === true, passed: answer.error === undefined };
-    if (call.place) check.place = call.place;
+    if (call.location) check.location = call.location;
     seen.pageChecks.push(check);
     const test = testAt(seen.tests, conn.worker, call.at);
     if (!check.passed || !test) return;

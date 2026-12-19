@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { render } from '../src/report.ts';
-import type { Break, Finding, Outcome, RunKind, Status, TestRecord, Verdict } from '../src/types.ts';
+import { render, renderHtml } from '../src/report.ts';
+import type { Simulation, Finding, SimulationOutcome, RunKind, PlaywrightStatus, TestRecord, Verdict } from '../src/types.ts';
 import { type Parts, verify } from '../src/verify.ts';
 
 interface Row {
@@ -12,50 +12,50 @@ interface Row {
   title: string;
   first: Partial<TestRecord>;
   findings?: Finding[];
-  plan?: Break;
-  /** The test's status in its break's run. Missing: the test did not run there. */
-  broken?: Status;
+  plan?: Simulation;
+  /** The test's status in its simulation's run. Missing: the test did not run there. */
+  broken?: PlaywrightStatus;
   verdict: Verdict;
   exitCode: 0 | 1 | 2;
   runs: RunKind[];
 }
 
-const save: Break = { kind: 'failed-save', method: 'POST', url: 'http://127.0.0.1:4411/api/cart', occurrence: 1 };
-const click: Break = { kind: 'skipped-action', occurrence: 1, action: 'click', selector: '#remove', place: { file: 'tests/shop.spec.ts', line: 5, column: 3 } };
+const save: Simulation = { kind: 'failed-request', method: 'POST', url: 'http://127.0.0.1:4411/api/cart', occurrence: 1 };
+const click: Simulation = { kind: 'skipped-action', occurrence: 1, action: 'click', selector: '#remove', location: { file: 'tests/shop.spec.ts', line: 5, column: 3 } };
 
 // One row for each verdict rule of the contract, in its order.
 const rows: Row[] = [
-  { name: 'the app stopped', title: 'checks out', first: { appUnreachable: '127.0.0.1:4411' }, verdict: 'incomplete', exitCode: 2, runs: ['first'] },
-  { name: 'the test failed', title: 'applies a coupon', first: { status: 'failed' }, verdict: 'failed', exitCode: 1, runs: ['first'] },
+  { name: 'the app stopped', title: 'checks out', first: { appUnreachable: '127.0.0.1:4411' }, verdict: 'inconclusive', exitCode: 2, runs: ['initial'] },
+  { name: 'the test failed', title: 'applies a coupon', first: { status: 'failed' }, verdict: 'failed', exitCode: 1, runs: ['initial'] },
   {
     name: 'a rule found something',
     title: 'shows the total',
     first: {},
-    findings: [{ reason: 'no-check', words: 'This test checks nothing.' }],
-    verdict: 'proves-nothing',
+    findings: [{ code: 'missing-assertion', message: 'Retest detected no Playwright checks in the test body.' }],
+    verdict: 'needs-attention',
     exitCode: 1,
-    runs: ['first'],
+    runs: ['initial'],
   },
-  { name: 'there is nothing to break', title: 'opens empty', first: {}, verdict: 'passed', exitCode: 0, runs: ['first'] },
-  { name: 'a break survived', title: 'adds an item', first: {}, plan: save, broken: 'passed', verdict: 'proves-nothing', exitCode: 1, runs: ['first', 'control', 'failed-save'] },
+  { name: 'there is no eligible simulation', title: 'opens empty', first: {}, verdict: 'no-simulation', exitCode: 0, runs: ['initial'] },
+  { name: 'a test missed a simulation', title: 'adds an item', first: {}, plan: save, broken: 'passed', verdict: 'needs-attention', exitCode: 1, runs: ['initial', 'comparison', 'failed-request'] },
   {
-    name: 'a break was caught',
+    name: 'a test detected a simulation',
     title: 'removes an item',
     first: {},
     plan: click,
     broken: 'failed',
-    verdict: 'real-pass',
+    verdict: 'verified',
     exitCode: 0,
-    runs: ['first', 'control', 'skipped-action'],
+    runs: ['initial', 'comparison', 'skipped-action'],
   },
-  { name: 'the break never came up', title: 'keeps the item after a reload', first: {}, plan: save, verdict: 'incomplete', exitCode: 2, runs: ['first', 'control', 'failed-save'] },
+  { name: 'the simulation never came up', title: 'keeps the item after a reload', first: {}, plan: save, verdict: 'inconclusive', exitCode: 2, runs: ['initial', 'comparison', 'failed-request'] },
 ];
 
-const outcomeWords: Record<Outcome, string> = {
-  'not-applied': 'The save POST /api/cart never came up in this run.',
-  survived: 'The test still passed when POST /api/cart answered 500.',
-  caught: 'The test failed when the click at line 5 was skipped.',
-  unsure: 'The test also failed without the break, so this run shows nothing.',
+const outcomeMessages: Record<SimulationOutcome, string> = {
+  'not-applied': 'Retest could not confirm the simulated failure for the POST request.',
+  missed: 'The test passed despite a simulated HTTP 500 response to the POST request.',
+  detected: 'The test failed when the click at line 5 was skipped.',
+  inconclusive: 'The test did not pass the comparison run.',
 };
 
 function record(row: Row, parts: Partial<TestRecord> = {}): TestRecord {
@@ -80,12 +80,12 @@ function fakes(chosen: Row[]): { parts: Partial<Parts>; runs: RunKind[] } {
   const runs: RunKind[] = [];
   const rowOf = ({ test }: TestRecord): Row | undefined => chosen.find((row) => row.title === test.id);
   const parts: Partial<Parts> = {
-    runTests: async ({ kind, breaks }) => {
+    runTests: async ({ kind, simulations }) => {
       runs.push(kind);
       const tests = chosen.flatMap((row) => {
-        if (kind === 'first') return [record(row, row.first)];
-        if (kind === 'control') return [record(row)];
-        return row.broken && breaks?.get(row.title) === row.plan ? [record(row, { status: row.broken })] : [];
+        if (kind === 'initial') return [record(row, row.first)];
+        if (kind === 'comparison') return [record(row)];
+        return row.broken && simulations?.get(row.title) === row.plan ? [record(row, { status: row.broken })] : [];
       });
       return { playwright: '1.66.0', tests };
     },
@@ -93,13 +93,13 @@ function fakes(chosen: Row[]): { parts: Partial<Parts>; runs: RunKind[] } {
       assert.equal(checked.status, 'passed');
       return rowOf(checked)?.findings ?? [];
     },
-    planBreaks: (planned) => {
+    planSimulations: (planned) => {
       const plan = rowOf(planned)?.plan;
       return plan ? [plan] : [];
     },
     outcomeOf: (plan, broken, control) => {
-      const outcome: Outcome = !broken ? 'not-applied' : broken.status === 'passed' ? 'survived' : control?.status === 'passed' ? 'caught' : 'unsure';
-      return { break: plan, outcome, words: outcomeWords[outcome] };
+      const outcome: SimulationOutcome = !broken ? 'not-applied' : broken.status === 'passed' ? 'missed' : control?.status === 'passed' ? 'detected' : 'inconclusive';
+      return { simulation: plan, outcome, message: outcomeMessages[outcome] };
     },
     note: () => {},
   };
@@ -115,28 +115,28 @@ for (const row of rows) {
   });
 }
 
-test('each test gets its own break with the other tests unchanged', async () => {
-  const row = (title: string): Row => ({ name: title, title, first: {}, plan: click, broken: 'failed', verdict: 'real-pass', exitCode: 0, runs: [] });
+test('each test gets its own simulation with the other tests unchanged', async () => {
+  const row = (title: string): Row => ({ name: title, title, first: {}, plan: click, broken: 'failed', verdict: 'verified', exitCode: 0, runs: [] });
   const chosen = [row('signs in'), row('adds an item')];
   const { parts } = fakes(chosen);
   const asked: string[][] = [];
   const runTests: Parts['runTests'] = async (options) => {
-    if (options.breaks) asked.push([...options.breaks.keys()]);
+    if (options.simulations) asked.push([...options.simulations.keys()]);
     const run = await parts.runTests!(options);
-    return options.breaks?.has('signs in') ? { ...run, tests: run.tests.filter((item) => item.test.id === 'signs in') } : run;
+    return options.simulations?.has('signs in') ? { ...run, tests: run.tests.filter((item) => item.test.id === 'signs in') } : run;
   };
   const result = await verify({ cwd: '/shop' }, { ...parts, runTests });
 
   assert.deepEqual(asked, [['signs in'], ['adds an item']]);
-  assert.deepEqual(result.tests.map(({ verdict }) => verdict), ['real-pass', 'real-pass']);
+  assert.deepEqual(result.tests.map(({ verdict }) => verdict), ['verified', 'verified']);
 });
 
-test('one caught break cannot hide another that was never applied', async () => {
-  const row: Row = { name: 'partial', title: 'partial', first: {}, plan: click, broken: 'failed', verdict: 'incomplete', exitCode: 2, runs: [] };
+test('one detected simulation cannot hide another that was never applied', async () => {
+  const row: Row = { name: 'partial', title: 'partial', first: {}, plan: click, broken: 'failed', verdict: 'inconclusive', exitCode: 2, runs: [] };
   const { parts } = fakes([row]);
-  const result = await verify({}, { ...parts, planBreaks: () => [save, click] });
-  assert.deepEqual(result.tests[0]?.breaks.map(({ outcome }) => outcome), ['not-applied', 'caught']);
-  assert.equal(result.tests[0]?.verdict, 'incomplete');
+  const result = await verify({}, { ...parts, planSimulations: () => [save, click] });
+  assert.deepEqual(result.tests[0]?.simulations.map(({ outcome }) => outcome), ['not-applied', 'detected']);
+  assert.equal(result.tests[0]?.verdict, 'inconclusive');
   assert.equal(result.exitCode, 2);
 });
 
@@ -148,28 +148,28 @@ test('the limit bounds simultaneous reruns and preserves serial results with a s
     let peak = 0;
     const runTests: Parts['runTests'] = async (options) => {
       const run = await parts.runTests!(options);
-      if (options.kind === 'first') return limit === undefined ? run : { ...run, concurrency: limit };
+      if (options.kind === 'initial') return limit === undefined ? run : { ...run, concurrency: limit };
       peak = Math.max(peak, ++active);
       await new Promise<void>((resolve) => setImmediate(resolve));
-      if (options.breaks?.has('adds an item')) await new Promise<void>((resolve) => setImmediate(resolve));
+      if (options.simulations?.has('adds an item')) await new Promise<void>((resolve) => setImmediate(resolve));
       active--;
       return run;
     };
     const result = await verify({}, { ...parts, runTests });
     assert.equal(peak, Math.min(limit ?? 1, 3));
-    assert.equal(runs.filter((kind) => kind === 'control').length, 1);
+    assert.equal(runs.filter((kind) => kind === 'comparison').length, 1);
     assert.deepEqual(result, expected);
   }
 });
 
-test('a runner error stops queued breaks and waits for active runs to settle', async () => {
+test('a runner error stops queued simulations and waits for active runs to settle', async () => {
   const { parts } = fakes(rows);
   let started = 0;
   let finished = 0;
   const runTests: Parts['runTests'] = async (options) => {
     const run = await parts.runTests!(options);
-    if (options.kind === 'first') return { ...run, concurrency: 2 };
-    if (options.breaks) {
+    if (options.kind === 'initial') return { ...run, concurrency: 2 };
+    if (options.simulations) {
       if (++started === 1) throw new Error('Runner stopped.');
       await new Promise<void>((resolve) => setImmediate(resolve));
       finished++;
@@ -203,20 +203,44 @@ test('the report has one line per test, what was found under it, and a summary',
   assert.equal(
     render(result, { color: false }),
     [
-      'Incomplete      tests/shop.spec.ts:3  cart › checks out (chromium)',
-      '                The app at 127.0.0.1:4411 stopped answering during the test.',
-      'Failed          tests/shop.spec.ts:13  cart › applies a coupon (chromium)',
-      'Proves nothing  tests/shop.spec.ts:23  cart › shows the total (chromium)',
-      '                This test checks nothing.',
-      'Passed          tests/shop.spec.ts:33  cart › opens empty (chromium)',
-      'Proves nothing  tests/shop.spec.ts:43  cart › adds an item (chromium)',
-      '                The test still passed when POST /api/cart answered 500.',
-      'Real pass       tests/shop.spec.ts:53  cart › removes an item (chromium)',
-      'Incomplete      tests/shop.spec.ts:63  cart › keeps the item after a reload (chromium)',
-      '                The save POST /api/cart never came up in this run.',
+      'Inconclusive     tests/shop.spec.ts:3  cart › checks out (chromium)',
+      '                 The application at 127.0.0.1:4411 was unavailable during verification.',
+      'Test failed      tests/shop.spec.ts:13  cart › applies a coupon (chromium)',
+      'Needs attention  tests/shop.spec.ts:23  cart › shows the total (chromium)',
+      '                 Retest detected no Playwright checks in the test body.',
+      'No simulation    tests/shop.spec.ts:33  cart › opens empty (chromium)',
+      'Needs attention  tests/shop.spec.ts:43  cart › adds an item (chromium)',
+      '                 The test passed despite a simulated HTTP 500 response to the POST request.',
+      'Verified         tests/shop.spec.ts:53  cart › removes an item (chromium)',
+      'Inconclusive     tests/shop.spec.ts:63  cart › keeps the item after a reload (chromium)',
+      '                 Retest could not confirm the simulated failure for the POST request.',
       '',
-      '7 tests: 1 real pass, 1 passed, 2 prove nothing, 2 incomplete, 1 failed.',
+      '7 tests evaluated: 1 verified, 1 without simulations, 2 need attention, 2 inconclusive, 1 test failed.',
       '',
     ].join('\n'),
   );
+});
+
+test('the HTML report puts problems first and only shows escaped, public evidence', async () => {
+  const result = await verify({}, fakes(rows).parts);
+  const failed = result.tests.find((item) => item.verdict === 'failed')!;
+  failed.test.title = ['</summary><script>bad()</script>'];
+  failed.test.project = 'A & B';
+  failed.findings.push({ code: 'missing-assertion', message: '<img src=x>', location: { file: '<file>', line: 4, column: 2 } });
+  const html = renderHtml(result);
+  assert.match(html, /<h1>7 tests evaluated<\/h1>/);
+  assert.match(html, /class="gray"><strong>1<\/strong>No simulation/);
+  assert.match(html, /Playwright · Passed/);
+  assert.equal(html.match(/<details /g)?.length, rows.length);
+  assert.ok(html.indexOf('&lt;script&gt;') < html.indexOf('shows the total'));
+  assert.ok(html.indexOf('shows the total') < html.indexOf('checks out'));
+  assert.ok(html.indexOf('checks out') < html.indexOf('opens empty'));
+  for (const text of ['A &amp; B', '&lt;img src=x&gt;', '&lt;file&gt;:4:2', 'Skipped action · Detected', 'tests/shop.spec.ts:5:3', 'Failed request · Missed']) {
+    assert.ok(html.includes(text), text);
+  }
+  assert.doesNotMatch(html, /<script|<img|#remove|127\.0\.0\.1:4411\/api/);
+  assert.equal(html.split(outcomeMessages.missed).length, 2);
+  const stopped = renderHtml({ playwright: '', tests: [], error: 'private runner details', exitCode: 2 });
+  assert.match(stopped, /Verification stopped/);
+  assert.doesNotMatch(stopped, /private runner details/);
 });

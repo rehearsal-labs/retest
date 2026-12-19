@@ -1,12 +1,12 @@
 // Retest's reporter. Playwright loads this file by its path, so it imports nothing else at runtime.
-import type { Place, Status } from './types.ts';
+import type { SourceLocation, PlaywrightStatus } from './types.ts';
 
 // The fields of Playwright's reporter objects this file reads. Playwright's own types need the DOM's.
 interface TestCase {
   id: string;
   /** `failed` for a test marked `test.fail()`. */
-  expectedStatus: Status;
-  location: Place;
+  expectedStatus: PlaywrightStatus;
+  location: SourceLocation;
   titlePath(): string[];
   parent: { project(): { name: string; dependencies: string[] } | undefined };
 }
@@ -17,13 +17,13 @@ interface Config {
 interface TestResult {
   workerIndex: number;
   startTime: Date;
-  status: Status;
-  errors: { location?: Place }[];
+  status: PlaywrightStatus;
+  errors: { location?: SourceLocation }[];
 }
 interface TestStep {
   category: string;
   title: string;
-  location?: Place;
+  location?: SourceLocation;
   startTime: Date;
   duration: number;
   error?: unknown;
@@ -34,10 +34,10 @@ interface TestStep {
 export type ReporterMessage =
   | { kind: 'test'; id: string; project: string; file: string; line: number; title: string[]; listed: string; dependencies: string[]; setup: boolean; worker: number; started: number }
   /** An `expect` step. `outer` holds the ids of the `expect` steps around it, innermost first. */
-  | { kind: 'step'; inHook: boolean; test: string; id: number; outer: number[]; title: string; place?: Place; started: number; ended: number; passed: boolean }
+  | { kind: 'step'; inHook: boolean; test: string; id: number; outer: number[]; title: string; location?: SourceLocation; started: number; ended: number; passed: boolean }
   /** The test's own code began (`from`) or ended (`to`). Its fixtures and hooks run outside this time. */
   | { kind: 'body'; test: string; from?: number; to?: number }
-  | { kind: 'end'; test: string; status: Status; ended: number; failure?: Place }
+  | { kind: 'end'; test: string; status: PlaywrightStatus; ended: number; failure?: SourceLocation }
   | { kind: 'finished'; status: 'passed' | 'failed' | 'timedout' | 'interrupted'; runnerError: boolean; concurrency: number | null };
 
 /** Tells Retest's relay which test runs on which worker, and how each check ended. Prints nothing. */
@@ -97,8 +97,8 @@ export default class RetestReporter {
       if (parent.category === 'hook' || parent.category === 'fixture') inHook = true;
     }
     const started = step.startTime.getTime();
-    const place = step.location && { file: step.location.file, line: step.location.line, column: step.location.column };
-    this.#send({ kind: 'step', inHook, test: test.id, id: this.#id(step), outer, title: step.title, ...(place && { place }), started, ended: started + step.duration, passed: step.error === undefined });
+    const location = step.location && { file: step.location.file, line: step.location.line, column: step.location.column };
+    this.#send({ kind: 'step', inHook, test: test.id, id: this.#id(step), outer, title: step.title, ...(location && { location }), started, ended: started + step.duration, passed: step.error === undefined });
   }
 
   onTestEnd(test: TestCase, result: TestResult): void {
@@ -136,7 +136,7 @@ export default class RetestReporter {
 }
 
 /** A test marked `test.fail()` that failed did what it was marked for, so Retest leaves it out like a skipped test. One that passed failed, as Playwright counts it. */
-function statusOf(test: TestCase, result: TestResult): Status {
+function statusOf(test: TestCase, result: TestResult): PlaywrightStatus {
   if (test.expectedStatus !== 'failed') return result.status;
   if (result.status === 'failed') return 'skipped';
   return result.status === 'passed' ? 'failed' : result.status;

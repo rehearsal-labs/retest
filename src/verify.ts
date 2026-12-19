@@ -1,35 +1,35 @@
-import { inBody, outcomeOf, planBreaks } from './breaks.ts';
+import { inBody, outcomeOf, planSimulations } from './breaks.ts';
 import type { Server } from './playwright.ts';
 import { judge } from './rules.ts';
 import { runTests } from './run.ts';
-import type { Break, BreakResult, Finding, Result, RunOptions, TestRecord, TestResult, Verdict, VerifyOptions } from './types.ts';
+import type { Simulation, SimulationResult, Finding, VerificationResult, RunOptions, TestRecord, TestResult, Verdict, VerifyOptions } from './types.ts';
 
 /** The parts `verify` puts together. The real ones by default; tests pass fakes. */
 export interface Parts {
   runTests: (options: RunOptions) => ReturnType<typeof runTests>;
   judge: typeof judge;
-  planBreaks: typeof planBreaks;
+  planSimulations: typeof planSimulations;
   outcomeOf: typeof outcomeOf;
   /** One line for the person watching, written before each run after the first. */
   note: (line: string) => void;
 }
 
-/** A test that passed with no finding and has breaks to try. */
+/** A test that passed with no finding and has simulations to try. */
 interface Pending {
   record: TestRecord;
-  plans: Break[];
-  results: BreakResult[];
+  plans: Simulation[];
+  results: SimulationResult[];
 }
 
-/** Runs the project's tests, judges every pass, breaks the app from outside and runs again. Never throws. */
-export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> = {}): Promise<Result> {
+/** Runs the project's tests, evaluates passing tests and simulates failures in the browser. Never throws. */
+export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> = {}): Promise<VerificationResult> {
   const controller = new AbortController();
   const session: { server?: Server; signal: AbortSignal } = { signal: controller.signal };
-  const interrupt = () => controller.abort(new Error('The run was stopped with Ctrl-C.'));
+  const interrupt = () => controller.abort(new Error('Verification interrupted. Check that it is safe to repeat the tests.'));
   const use: Parts = {
     runTests: (run) => runTests(run, session),
     judge,
-    planBreaks,
+    planSimulations,
     outcomeOf,
     note: (line) => process.stderr.write(`${line}\n`),
     ...parts,
@@ -39,17 +39,17 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
   let playwright = '';
   process.on('SIGINT', interrupt);
   try {
-    const first = await use.runTests({ cwd, args, kind: 'first' });
+    const first = await use.runTests({ cwd, args, kind: 'initial' });
     playwright = first.playwright;
     const looks = first.tests.filter((record) => record.status !== 'skipped').map((record) => firstLook(record, use));
-    if (looks.length === 0) return { playwright, tests: [], exitCode: 2, error: 'No test ran.' };
+    if (looks.length === 0) return { playwright, tests: [], exitCode: 2, error: 'No tests were executed. Check your filters with npx playwright test --list.' };
 
     const controls = new Map<string, Promise<TestRecord[]>>();
     const jobs = looks.flatMap((look) => 'record' in look
       ? look.plans.map(({ kind }, index) => ({ look, kind, index }))
       : []);
     const queue = jobs.values();
-    // Each worker waits for its comparison before applying a single break in a fresh run.
+    // Each worker waits for its comparison before applying a single simulation in a fresh run.
     async function worker(): Promise<void> {
       for (const { look, kind, index } of queue) {
         const { record } = look;
@@ -59,18 +59,18 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
         const key = JSON.stringify(selection.only ?? []);
         let unchanged = controls.get(key);
         if (!unchanged) {
-          use.note('Running the tests again with no break, to compare.');
-          unchanged = use.runTests({ cwd, args, kind: 'control', ...selection }).then((run) => run.tests);
+          use.note('Running comparison…');
+          unchanged = use.runTests({ cwd, args, kind: 'comparison', ...selection }).then((run) => run.tests);
           controls.set(key, unchanged);
         }
         const sameTest = (other: TestRecord) => other.test.id === record.test.id;
         const control = (await unchanged).find(sameTest);
         session.signal.throwIfAborted();
-        const plan = use.planBreaks(record, control).find((candidate) => candidate.kind === kind);
-        if (!plan) throw new Error('The comparison changed which breaks Retest could try.');
-        const breaks = new Map([[record.test.id, plan]]);
-        use.note(kind === 'failed-save' ? 'Running again with one failed save.' : 'Running again with one skipped action.');
-        const run = await use.runTests({ cwd, args, kind, breaks, ...selection });
+        const plan = use.planSimulations(record, control).find((candidate) => candidate.kind === kind);
+        if (!plan) throw new Error('Retest could not reproduce the same actions or requests in the comparison run. Reset the test data and check that the application URL stays the same.');
+        const simulations = new Map([[record.test.id, plan]]);
+        use.note(kind === 'failed-request' ? 'Simulating a failed request…' : 'Simulating a skipped action…');
+        const run = await use.runTests({ cwd, args, kind, simulations, ...selection });
         session.signal.throwIfAborted();
         look.results[index] = use.outcomeOf(plan, run.tests.find(sameTest), control, record);
       }
@@ -80,7 +80,7 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
     const count = Math.min(first.concurrency ?? 1, jobs.length);
     await Promise.all(Array.from({ length: count }, () => worker().catch((error: unknown) => controller.abort(error))));
     session.signal.throwIfAborted();
-    const tests = looks.map((look) => 'record' in look ? afterBreaks(look.record, look.results) : look);
+    const tests = looks.map((look) => 'record' in look ? afterSimulations(look.record, look.results) : look);
     return { playwright, tests, exitCode: exitCodeOf(tests) };
   } catch (error) {
     return { playwright, tests: [], exitCode: 2, error: error instanceof Error ? error.message : String(error) };
@@ -90,59 +90,59 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
   }
 }
 
-/** Verdicts 1 to 4, from the first run alone, or the breaks still to try. */
+/** Return a verdict from the initial run or schedule simulations. */
 function firstLook(record: TestRecord & { redirected?: true }, use: Parts): TestResult | Pending {
   if (record.appUnreachable !== undefined) {
-    const words = `The app at ${record.appUnreachable} stopped answering during the test.`;
-    return testResult(record, 'incomplete', [{ reason: 'app-stopped', words }]);
+    const message = `The application at ${record.appUnreachable} was unavailable during verification.`;
+    return testResult(record, 'inconclusive', [{ code: 'application-unavailable', message }]);
   }
   if (record.status !== 'passed') return testResult(record, 'failed');
   const findings = use.judge(record);
-  if (findings.length === 1 && findings[0]?.reason === 'no-check' &&
+  if (findings.length === 1 && findings[0]?.code === 'missing-assertion' &&
     ![...record.pageChecks, ...record.valueChecks].some((check) => inBody(record, check))) {
-    const plans = use.planBreaks(record);
+    const plans = use.planSimulations(record);
     if (plans.length > 0) return { record, plans, results: [] };
   }
   if (findings.length > 0) {
-    const uncertain = findings.every(({ reason }) => reason === 'faked-answer' ||
-      (reason === 'no-check' && record.reads.some((read) => inBody(record, read))));
-    return testResult(record, uncertain ? 'incomplete' : 'proves-nothing', findings);
+    const uncertain = findings.every(({ code }) => code === 'intercepted-response' ||
+      (code === 'missing-assertion' && record.reads.some((read) => inBody(record, read))));
+    return testResult(record, uncertain ? 'inconclusive' : 'needs-attention', findings);
   }
   const checks = record.pageChecks.filter((check) => inBody(record, check));
   if (record.redirected && checks.length && checks.every((check) => check.negated || check.expression === 'to.be.hidden')
     && !record.valueChecks.some((check) => inBody(record, check))) {
-    return testResult(record, 'incomplete', [{ reason: 'no-check', words: 'The page redirected. Retest saw no positive check of the destination.' }]);
+    return testResult(record, 'inconclusive', [{ code: 'missing-assertion', message: 'The page redirected. No check confirmed the destination.' }]);
   }
-  const plans = use.planBreaks(record);
-  if (plans.length === 0) return testResult(record, 'passed');
+  const plans = use.planSimulations(record);
+  if (plans.length === 0) return testResult(record, 'no-simulation');
   return { record, plans, results: [] };
 }
 
-/** Verdicts 5 to 7. */
-function afterBreaks(record: TestRecord, breaks: BreakResult[]): TestResult {
-  const survived = breaks.filter(({ outcome }) => outcome === 'survived');
-  if (survived.length > 0) return testResult(record, 'proves-nothing', survived.map(survivedFinding), breaks);
-  if (breaks.length > 0 && breaks.every(({ outcome }) => outcome === 'caught')) return testResult(record, 'real-pass', [], breaks);
-  return testResult(record, 'incomplete', [], breaks);
+/** A confirmed miss takes priority over inconclusive simulations. */
+function afterSimulations(record: TestRecord, simulations: SimulationResult[]): TestResult {
+  const missed = simulations.filter(({ outcome }) => outcome === 'missed');
+  if (missed.length > 0) return testResult(record, 'needs-attention', missed.map(missedFinding), simulations);
+  if (simulations.length > 0 && simulations.every(({ outcome }) => outcome === 'detected')) return testResult(record, 'verified', [], simulations);
+  return testResult(record, 'inconclusive', [], simulations);
 }
 
-function survivedFinding({ break: plan, words }: BreakResult): Finding {
-  const finding: Finding = { reason: `survived-${plan.kind}`, words };
-  if (plan.kind === 'skipped-action' && plan.place) finding.place = plan.place;
+function missedFinding({ simulation: plan, message }: SimulationResult): Finding {
+  const finding: Finding = { code: plan.kind === 'failed-request' ? 'undetected-request-failure' : 'undetected-skipped-action', message };
+  if (plan.kind === 'skipped-action' && plan.location) finding.location = plan.location;
   return finding;
 }
 
-function testResult(record: TestRecord, verdict: Verdict, findings: Finding[] = [], breaks: BreakResult[] = []): TestResult {
+function testResult(record: TestRecord, verdict: Verdict, findings: Finding[] = [], simulations: SimulationResult[] = []): TestResult {
   // Paths and selectors can carry account names or single-use links.
-  const safe = breaks.map((result): BreakResult => {
-    const plan = result.break;
-    return { ...result, break: plan.kind === 'failed-save' ? { ...plan, url: '[redacted]' } : { ...plan, selector: '[redacted]' } };
+  const safe = simulations.map((result): SimulationResult => {
+    const plan = result.simulation;
+    return { ...result, simulation: plan.kind === 'failed-request' ? { ...plan, url: '[redacted]' } : { ...plan, selector: '[redacted]' } };
   });
-  return { test: record.test, status: record.status, verdict, findings, breaks: safe };
+  return { test: record.test, status: record.status, verdict, findings, simulations: safe };
 }
 
 function exitCodeOf(tests: TestResult[]): 0 | 1 | 2 {
-  if (tests.some(({ verdict }) => verdict === 'failed' || verdict === 'proves-nothing')) return 1;
-  if (tests.some(({ verdict }) => verdict === 'incomplete')) return 2;
+  if (tests.some(({ verdict }) => verdict === 'failed' || verdict === 'needs-attention')) return 1;
+  if (tests.some(({ verdict }) => verdict === 'inconclusive')) return 2;
   return 0;
 }
