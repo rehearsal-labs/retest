@@ -1,8 +1,8 @@
-# Fix a test that proves nothing
+# Investigate verification findings
 
-Each section shows a test that Retest flags, the line Retest prints, and the fixed test. The examples test a small shop: a click on "Add Desk lamp to cart" sends `POST /api/cart`, and when the app answers, the page shows the new count and total.
+Use the finding and simulation evidence to decide which assertion needs attention. The examples test a small shop: a click on "Add Desk lamp to cart" sends `POST /api/cart`, and when the app answers, the page shows the new count and total.
 
-## The check at line N failed and the test still passed
+## Ignored assertion failure
 
 ```ts
 try {
@@ -18,7 +18,7 @@ await expect(page.getByTestId('total')).toHaveText('$53');
 
 If the check now fails, the page shows another total. Check the expected value against what the feature should do. Never change it to whatever the page shows.
 
-## Retest saw no Playwright check in the test body
+## Missing assertion
 
 ```ts
 await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
@@ -45,21 +45,21 @@ Replace the read with a check, so the test fails when the page is wrong:
 await expect(page.getByTestId('total')).toHaveText('$47');
 ```
 
-## The check passed before the app answered
+## Premature assertion
 
 ```ts
 await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
 await expect(page.getByTestId('count')).toHaveText('0');
 ```
 
-The count is still 0 while the app saves. Check what the answer changes, and Playwright waits for it:
+The count is still 0 while the app saves. Assert the count the user expects after the response arrives.
 
 ```ts
 await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
 await expect(page.getByTestId('count')).toHaveText('1');
 ```
 
-## The test answered the save itself
+## Intercepted response
 
 ```ts
 await page.route('**/api/cart', (route) =>
@@ -67,27 +67,28 @@ await page.route('**/api/cart', (route) =>
 );
 ```
 
-Remove the route, so the save reaches the app and the check tests what the app did. A route that answers a request to another host, such as a payment provider, is fine.
+Check whether the route mocks a response or forwards one with `route.fetch()`. If the test is meant to exercise a real write, let that request reach the application in a safe test environment. Keep intentional mocks for unrelated services.
 
-## The test still passed when a save answered 500, or an action was skipped
+## Undetected request failure or skipped action
 
 ```ts
 await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
 await expect(page.getByRole('heading', { name: 'Lamp shop' })).toBeVisible();
 ```
 
-The heading is there whatever the app does. Check what the save and the click change:
+The heading is visible even when the cart stays empty. Keep that assertion and check the resulting count and total.
 
 ```ts
 await page.getByRole('button', { name: 'Add Desk lamp to cart' }).click();
+await expect(page.getByRole('heading', { name: 'Lamp shop' })).toBeVisible();
 await expect(page.getByTestId('count')).toHaveText('1');
 await expect(page.getByTestId('total')).toHaveText('$47');
 ```
 
 A check that something is hidden passes every time when its locator is misspelt, such as `expect(page.getByTestId('cuont')).toBeHidden()`. Fix the locator, and check something the action makes appear.
 
-With the save answered with 500, the page cannot show a count of 1, and with the click skipped, the count stays 0. The test fails with both breaks and gets a real pass.
+In this shop the count stays at zero after a simulated HTTP 500 response or a skipped click. The count assertion detects both simulated failures. Retest reports **Verified**.
 
-## A break never came up, or the test also failed without it
+## Simulation not applied or inconclusive
 
-The test does something else from one run to the next. Look for data an earlier run left behind, such as an account with a fixed email address that already exists. Give each run its own data, such as a name with a random part, and run `npx retest verify` again.
+Check whether the test took a different path during the comparison or simulation run. Look for data an earlier run left behind, such as an account with a fixed email address that already exists. Give each run its own data, such as a name with a random part, and run `npx retest verify` again.

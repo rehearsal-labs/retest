@@ -69,7 +69,7 @@ export async function startServer(playwright: Playwright, cwd: string): Promise<
     return { endpoint, close };
   } catch {
     await close();
-    throw new Error("Playwright's browser server did not start.");
+    throw new Error("Playwright's browser server did not start. Check the installation and local server permissions.");
   } finally {
     clearTimeout(timer);
   }

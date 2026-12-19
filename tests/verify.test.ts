@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { render, renderHtml } from '../src/report.ts';
 import type { Simulation, Finding, SimulationOutcome, RunKind, PlaywrightStatus, TestRecord, Verdict } from '../src/types.ts';
@@ -243,4 +247,50 @@ test('the HTML report puts problems first and only shows escaped, public evidenc
   const stopped = renderHtml({ playwright: '', tests: [], error: 'private runner details', exitCode: 2 });
   assert.match(stopped, /Verification stopped/);
   assert.doesNotMatch(stopped, /private runner details/);
+});
+
+test('the CLI keeps setup interactive and suggests only real files after verification', (context) => {
+  const cli = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
+  const cwd = mkdtempSync(fileURLToPath(new URL('./fixtures/cli-', import.meta.url)));
+  context.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const command = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], {
+    cwd, encoding: 'utf8', env: { ...process.env, CI: '1' },
+  });
+  const help = command();
+  assert.equal(help.status, 0);
+  assert.equal(help.stdout, command('--help').stdout);
+  assert.match(help.stdout, /npx retest init/);
+  assert.match(help.stdout, /npx retest verify/);
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+  assert.equal(command('--version').stdout, version + '\n');
+  const init = command('init');
+  assert.equal(init.status, 2);
+  assert.match(init.stdout, /Next steps[\s\S]*npx retest verify/);
+  assert.doesNotMatch(init.stdout, /index\.html/);
+
+  writeFileSync(path.join(cwd, 'playwright.config.js'), "export default { outputDir: './results' };");
+  writeFileSync(path.join(cwd, 'cart test.spec.js'), `
+    import { test, expect } from '@playwright/test';
+    test('weak', async () => {});
+    test('strong', async () => { expect(1).toBe(1); });
+  `);
+  const weak = command('verify', '--grep', 'weak');
+  assert.equal(weak.status, 1, weak.stderr);
+  assert.match(weak.stdout, /Next steps\n  Add an assertion[^\n]*\n  npx retest verify 'cart test\.spec\.js:3'\n  Open retest-report\/index\.html\.\n$/);
+  assert.doesNotMatch(weak.stdout, /strong|Install Retest/);
+  const retry = command('verify', 'cart test.spec.js:3');
+  assert.equal(retry.status, 1);
+  assert.match(retry.stdout, /1 test evaluated: 1 needs attention/);
+
+  const report = path.join(cwd, 'retest-report');
+  rmSync(report, { recursive: true });
+  mkdirSync(path.join(report, 'index.html'), { recursive: true });
+  const passed = command('verify', '--grep', 'strong');
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.match(passed.stdout, /Next steps[\s\S]*npx retest verify 'cart test\.spec\.js:4'/);
+  assert.doesNotMatch(passed.stdout + passed.stderr, /retest-report\/index.html/);
+  const empty = command('verify', '--grep', 'no-match');
+  assert.equal(empty.status, 2);
+  assert.match(empty.stderr, /playwright test --list/);
+  assert.match(empty.stdout, /Next steps[\s\S]*npx retest verify/);
 });
