@@ -16,7 +16,7 @@
           Docs
         </h1>
         <p class="mt-3 text-lg leading-relaxed text-pretty text-muted-foreground">
-          Guides, trust rules and compatibility for Retest.
+          Verify your first test, understand the results, and run Retest in CI.
         </p>
       </header>
 
@@ -66,10 +66,6 @@
 
 <script setup lang="ts">
 import { ArrowRightIcon } from '@lucide/vue';
-
-definePageMeta({
-  middleware: [() => prefetchGithubStars()],
-});
 
 const manifest = useDocsManifest();
 
