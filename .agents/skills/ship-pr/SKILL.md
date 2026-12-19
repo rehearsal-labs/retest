@@ -33,10 +33,7 @@ Run the local checks in `AGENTS.md` (`npm run lint`, `npm run typecheck` through
    ```sh
    gh pr create --base main --head <branch> --fill
    ```
-5. Retest's `ci.yml` is dispatched manually rather than on push. It runs lint, typecheck, build and tests on Ubuntu. When CI verification is needed, run:
-   ```sh
-   gh workflow run ci.yml --ref main -f ref=<branch-or-sha>
-   ```
+5. Wait for **Retest CI** and **Docs build** on the latest pull request revision. Both run automatically on pull requests targeting `main` and pushes to `main`. Use `gh pr checks <number> --required --watch` to follow them.
 
 ## After merge
 

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the tested beta from main and create its GitHub prerelease
+        description: Publish the tested v2 beta as npm latest from main and create its GitHub prerelease
         type: boolean
         default: false
 
@@ -49,9 +49,9 @@ jobs:
           fi
           [[ "$VERSION" =~ ^2\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-beta\.(0|[1-9][0-9]*)$ ]]
           tar -xOf retest.tgz package/package.json | jq -e --arg v "$VERSION" '.name == "retest" and .version == $v'
-          npm publish ./retest.tgz --dry-run --ignore-scripts --tag beta --access public
+          npm publish ./retest.tgz --dry-run --ignore-scripts --tag latest --access public
           echo "integrity=sha512-$(openssl dgst -sha512 -binary retest.tgz | openssl base64 -A)" >> "$GITHUB_OUTPUT"
-          echo "Checked retest@$VERSION from $GITHUB_SHA for the beta tag." >> "$GITHUB_STEP_SUMMARY"
+          echo "Checked retest@$VERSION from $GITHUB_SHA for the latest tag." >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     if: inputs.publish && github.ref == 'refs/heads/main' && github.repository == 'rehearsal-labs/retest'
@@ -85,29 +85,32 @@ jobs:
           registry=https://registry.npmjs.org/retest
           curl -fsS --retry 3 "$registry" -o before.json
           latest="$(jq -er '."dist-tags".latest' before.json)"
-          beta="$(jq -r '."dist-tags".beta // empty' before.json)"
-          # Never move an existing channel back, even on a delayed rerun.
-          printf '%s\n%s\n' "$latest" "${VERSION%-beta.*}" | sort -V -C -u
-          if [[ -n "$beta" ]]; then
-            printf '%s\n%s\n' "$beta" "$VERSION" | sort -V -C
+          # A stable version outranks its own betas. A delayed run must never move latest back.
+          if [[ "$latest" != "$VERSION" ]]; then
+            if [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]; then
+              printf '%s\n%s\n' "$latest" "$VERSION" | sort -V -C -u
+            else
+              [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              printf '%s\n%s\n' "$latest" "${VERSION%-beta.*}" | sort -V -C -u
+            fi
           fi
           if jq -e --arg v "$VERSION" '.versions | has($v)' before.json >/dev/null; then
             jq -e --arg v "$VERSION" --arg h "$INTEGRITY" '.versions[$v].dist.integrity == $h' before.json
-            test "$beta" = "$VERSION"
-            echo "The exact beta is already on npm."
+            test "$latest" = "$VERSION"
+            echo "The exact beta is already latest on npm."
           else
-            npm publish ./retest.tgz --ignore-scripts --tag beta --access public --provenance
+            npm publish ./retest.tgz --ignore-scripts --tag latest --access public --provenance
           fi
           for attempt in {1..12}; do
-            if curl -fsS "$registry" | jq -e --arg v "$VERSION" --arg h "$INTEGRITY" --arg stable "$latest" '
-              ."dist-tags".beta == $v and ."dist-tags".latest == $stable and .versions[$v].dist.integrity == $h
+            if curl -fsS "$registry" | jq -e --arg v "$VERSION" --arg h "$INTEGRITY" '
+              ."dist-tags".latest == $v and .versions[$v].dist.integrity == $h
             ' >/dev/null; then
-              echo "Verified retest@$VERSION on beta. Latest remains $latest." >> "$GITHUB_STEP_SUMMARY"
+              echo "Verified retest@$VERSION as latest." >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 10
           done
-          echo "::error::Could not verify npm tags and package integrity. Check npm before retrying."
+          echo "::error::Could not verify the npm tag and package integrity. Check npm before retrying."
           exit 1
 
   prerelease:

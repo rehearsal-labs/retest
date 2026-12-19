@@ -27,7 +27,20 @@ npm test            # every tests/**/*.test.ts with Node's test runner
 npm run build       # writes dist/
 ```
 
-The shop listens on port 4411, so run one `npm test` at a time. The CI workflow runs the same four on Ubuntu with Node 24.12, after it installs the three browsers. It starts only by hand, from the Actions tab or with `gh workflow run ci.yml -f ref=<branch>`.
+The shop listens on port 4411, so run one `npm test` at a time.
+
+Pull requests targeting `main` and pushes to `main` run two checks on Ubuntu with Node 24.12.
+
+- **Retest CI** runs the four checks above in CI, including tests in Chromium, Firefox and WebKit. It also tests the npm package in a fresh project.
+- **Docs build** generates the site, checks types and links, and runs Wrangler in dry-run mode.
+
+Both checks must pass against the latest `main` before merging. Neither check publishes or deploys. To check another revision, run `gh workflow run ci.yml -f ref=<branch-or-sha>`.
+
+## Release the v2 beta
+
+Keep the prerelease version in `package.json`. The **Promote** workflow tests the tarball and simulates publishing it with `--tag latest` by default. Check the dry run before requesting release approval.
+
+After explicit approval, run **Promote** on `main` with `publish` enabled. It publishes the verified tarball as npm’s `latest`, checks its version and integrity, and creates a GitHub prerelease. Confirm `npm view retest@latest version` matches the package version before announcing `npx retest init`.
 
 ## Run Retest on the shop
 
@@ -39,15 +52,15 @@ cd tests/fixtures/shop
 node ../../../dist/cli.js verify --project=chromium --grep-invert "shop killed"
 ```
 
-A, B, C, D, F and G prove nothing, and H and I are real passes. Test E stops the shop, so it runs alone, with `--grep "shop killed"`, and gives incomplete. The shop listens on port 4411. Set `SHOP_PORT` to use another port.
+A, B, C, D, F and G get **Needs attention**. H and I get **Verified**. Test E stops the shop, so it runs alone, with `--grep "shop killed"`, and gets **Inconclusive**. The shop listens on port 4411. Set `SHOP_PORT` to use another port.
 
 ## How the tests are built
 
-- `tests/rules.test.ts` and `tests/breaks.test.ts` check the rules and the breaks on hand-made records.
+- `tests/rules.test.ts` and `tests/breaks.test.ts` check the rules and simulations on hand-made records.
 - `tests/verify.test.ts` runs `verify()` with fake parts, one row for each step of the verdict order, and checks the report.
 - `tests/shop.test.ts` runs `verify()` for real on the shop in Chromium, Firefox and WebKit. A change to the relay, the reporter or the records must keep it passing.
 
-Test what a person sees: a verdict, a finding's words, an exit code. Do not test private helpers or every branch of a pure function.
+Test what a person sees: a verdict, a finding's message, an exit code. Do not test private helpers or every branch of a pure function.
 
 ## Rules every change keeps
 

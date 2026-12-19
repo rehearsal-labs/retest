@@ -1,6 +1,6 @@
 ---
 name: verify-retest
-description: Verify changes in Retest locally with the gates and a real run on the shop fixture before reporting done. Use after changing the relay, reporter, records, rules, breaks, verdicts, report, CLI or CI.
+description: Verify changes in Retest locally with the gates and a real run on the shop fixture before reporting done. Use after changing the relay, reporter, records, rules, simulations, verdicts, report, CLI or CI.
 ---
 
 # Verify Retest locally
@@ -33,18 +33,20 @@ node ../../../dist/cli.js verify --project=chromium --grep "shop killed"
 
 In each of Chromium, Firefox and WebKit, the first command must give:
 
-| Test | Verdict | Finding |
+| Test | Verdict | Evidence |
 | --- | --- | --- |
-| A | Proves nothing | This test checks nothing. |
-| B | Proves nothing | The test still passed with the save answered with 500 and with the click skipped. |
-| C | Proves nothing | The check at line 8 failed and the test still passed. |
-| D | Proves nothing | This test checks nothing, with one read. |
-| F | Proves nothing | The check at line 6 passed before the app answered. |
-| G | Proves nothing | Both breaks survived. |
-| H | Real pass | Both breaks were caught. |
-| I | Real pass | Both breaks were caught. |
+| A | Needs attention | Missing assertion. |
+| B | Needs attention | The test missed the failed request and the skipped action. |
+| C | Needs attention | Ignored assertion failure. |
+| D | Needs attention | The test missed the skipped action. |
+| F | Needs attention | Premature assertion. |
+| G | Needs attention | The test missed the failed request and the skipped action. |
+| H | Verified | The test detected both simulated failures. |
+| I | Verified | The test detected both simulated failures. |
 
-J and K are real passes and L is passed, in Chromium only. The command exits with `1`. The second command runs E alone, because E stops the shop. E is incomplete because the app stopped answering, and the command exits with `2`. Run it with `--project=firefox` and `--project=webkit` too when the change touches those browsers.
+The first command also runs the shared-login projects in Chromium. J and K get **Verified** and L gets **No simulation**. The command exits with code `1`.
+
+The second command runs E alone. E stops the shop, so Retest reports **Inconclusive** with the finding **Application unavailable** and exits with code `2`. Run it with `--project=firefox` and `--project=webkit` too when the change touches those browsers.
 
 The shop listens on port 4411, so run one shop run at a time, or set `SHOP_PORT` to another port.
 
@@ -59,7 +61,7 @@ After each run, check that Retest left nothing behind: no `run-server`, no brows
 
 ## 4. Run CI when needed
 
-When the change touches CI or needs a clean Linux machine, dispatch [ci.yml](../../../.github/workflows/ci.yml):
+Check **Retest CI** and **Docs build** on the pull request. They also run on pushes to `main`. To check a separate revision on Linux, run [ci.yml](../../../.github/workflows/ci.yml) manually.
 
 ```sh
 gh workflow run ci.yml --ref main -f ref=<branch-or-sha>

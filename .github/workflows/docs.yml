@@ -2,6 +2,11 @@ name: Docs
 run-name: ${{ inputs.deploy && 'Deploy docs' || 'Preview docs' }} from ${{ github.sha }}
 
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       deploy:
@@ -13,8 +18,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: retest-docs
-  cancel-in-progress: false
+  group: retest-docs-${{ github.event_name }}-${{ inputs.deploy && 'production' || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -26,6 +31,7 @@ env:
 
 jobs:
   preview:
+    name: Docs build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -40,6 +46,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund --ignore-scripts
           npm run generate
+          npm run typecheck
           ./node_modules/.bin/wrangler deploy --dry-run --env production
       # Keep the preview available for diagnosing broken links.
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
@@ -89,7 +96,7 @@ jobs:
 
   deploy:
     needs: preview
-    if: inputs.deploy && github.ref == 'refs/heads/main' && github.repository == 'rehearsal-labs/retest'
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy && github.ref == 'refs/heads/main' && github.repository == 'rehearsal-labs/retest'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -113,7 +120,7 @@ jobs:
           set -euo pipefail
           head="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)"
           test "$head" = "$GITHUB_SHA"
-          test "$(npm view retest@beta version)" = "$(node -p "require('../package.json').version")"
+          test "$(npm view retest@latest version)" = "$(node -p "require('../package.json').version")"
       - name: Deploy the previewed assets
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
@@ -127,5 +134,5 @@ jobs:
       - name: Verify the live quick start
         run: |
           curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
-            https://retest.rehearsal.dev/docs/start.md -o "$RUNNER_TEMP/start.md"
-          cmp .output/public/docs/start.md "$RUNNER_TEMP/start.md"
+            https://retest.rehearsal.dev/docs/getting-started.md -o "$RUNNER_TEMP/getting-started.md"
+          cmp .output/public/docs/getting-started.md "$RUNNER_TEMP/getting-started.md"

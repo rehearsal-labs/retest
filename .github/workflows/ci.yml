@@ -1,8 +1,12 @@
 name: CI
-run-name: CI on ${{ inputs.ref }}
+run-name: CI on ${{ inputs.ref || github.ref_name }}
 
-# Started by hand only. No push, pull request, tag or schedule starts this workflow.
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+  push:
+    branches: [main]
   workflow_call:
     inputs:
       ref:
@@ -23,12 +27,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: retest-ci-${{ github.workflow }}-${{ inputs.ref }}
-  cancel-in-progress: true
+  group: retest-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
-    name: Lint, types, build, tests and package
+    # A manual run can check a different revision from the triggering commit.
+    name: ${{ inputs.ref && 'Check selected revision' || 'Retest CI' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -36,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ inputs.ref || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
         with:
@@ -59,7 +64,13 @@ jobs:
           echo '{"private":true}' > "$project/package.json"
           npm install --prefix "$project" --ignore-scripts --no-audit --no-fund ./retest.tgz @playwright/test@1.66.0
           cmp README.md "$project/node_modules/retest/README.md"
+          cmp skill/SKILL.md "$project/node_modules/retest/skill/SKILL.md"
+          cmp skill/references/fixes.md "$project/node_modules/retest/skill/references/fixes.md"
           cd "$project"
+          help="$(node_modules/.bin/retest)"
+          test "$help" = "$(node_modules/.bin/retest --help)"
+          grep -Fq "npx retest init" <<< "$help"
+          grep -Fq "npx retest verify" <<< "$help"
           test "$(node_modules/.bin/retest --version)" = "$version"
           node --input-type=module -e 'import { verify } from "retest"; if (typeof verify !== "function") process.exit(1)'
           echo "version=$version" >> "$GITHUB_OUTPUT"
