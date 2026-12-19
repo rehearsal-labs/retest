@@ -3,6 +3,14 @@ run-name: CI on ${{ inputs.ref }}
 
 # Started by hand only. No push, pull request, tag or schedule starts this workflow.
 on:
+  workflow_call:
+    inputs:
+      ref:
+        required: true
+        type: string
+    outputs:
+      version:
+        value: ${{ jobs.check.outputs.version }}
   workflow_dispatch:
     inputs:
       ref:
@@ -15,14 +23,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: retest-ci-${{ inputs.ref }}
+  group: retest-ci-${{ github.workflow }}-${{ inputs.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
-    name: Lint, types, build and tests
+    name: Lint, types, build, tests and package
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -37,3 +47,26 @@ jobs:
       - run: npm run build
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm test
+      - name: Test the npm tarball in a fresh project
+        id: pack
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          archive="$(npm pack --silent)"
+          test "$archive" = "retest-$version.tgz"
+          mv "$archive" retest.tgz
+          project="$(mktemp -d)"
+          echo '{"private":true}' > "$project/package.json"
+          npm install --prefix "$project" --ignore-scripts --no-audit --no-fund ./retest.tgz @playwright/test@1.66.0
+          cmp README.md "$project/node_modules/retest/README.md"
+          cd "$project"
+          test "$(node_modules/.bin/retest --version)" = "$version"
+          node --input-type=module -e 'import { verify } from "retest"; if (typeof verify !== "function") process.exit(1)'
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: retest-package
+          path: retest.tgz
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
