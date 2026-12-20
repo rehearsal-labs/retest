@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -253,4 +253,85 @@ test('verify separates a login from the body and withholds uncertain results', a
     'checks F': { verdict: 'inconclusive', reasons: [], simulations: ['failed-request inconclusive'] },
   } });
   assert.doesNotMatch(JSON.stringify(result), /api[/]cart|internal:role/);
+});
+
+test('initial failure evidence separates setup, body, cleanup and ambiguous failures', async (context) => {
+  const cwd = await mkdtemp(path.join(shop, '..', 'phases-'));
+  context.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(path.join(cwd, 'phases.spec.js'), `
+    import { test, expect } from '@playwright/test';
+    const blocked = test.extend({ account: async ({}, use) => { throw new Error('private'); } });
+    blocked('setup', async ({ account }) => {});
+    test('body token=sample-marker', async () => { expect(1).toBe(2); });
+    test.describe('cleanup', () => {
+      test.afterEach(() => { throw new Error('private'); });
+      test('after', () => { expect(true).toBe(true); });
+      test('both', () => { throw new Error('private'); });
+    });
+    test.describe('soft', () => {
+      test.beforeEach(() => { expect.soft(1).toBe(2); });
+      test('continued', () => { expect(true).toBe(true); });
+    });
+    test.fail('unexpected pass', () => {});
+    test.describe('skipped before cleanup', () => {
+      test.beforeEach(() => test.skip());
+      test.afterEach(() => { throw new Error('private'); });
+      test('skipped', () => {});
+    });
+    const boxed = test.extend({ value: [async ({}, use) => { expect.soft(1).toBe(2); await use(1); }, { box: true }] });
+    boxed('hidden setup steps', ({ value }) => {});
+  `);
+  const result = await verify({ cwd, args: ['--workers=1'] });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(result.tests.map((item) => [item.failurePhase, item.testBodyExecuted]), [
+    ['setup', false], ['body', true], ['teardown', true], ['unknown', true], ['setup', true], ['unknown', true],
+    ['unknown', false], ['setup', null],
+  ]);
+  assert.doesNotMatch(JSON.stringify(result), /sample-marker|private/);
+});
+
+test('reruns use the exact id, retain serial prerequisites and honor suite retries', async (context) => {
+  const cwd = await mkdtemp(path.join(shop, '..', 'reruns-'));
+  context.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(path.join(cwd, 'reruns.spec.js'), `
+    import { test, expect } from '@playwright/test';
+    import { appendFileSync } from 'node:fs';
+    let ready = false;
+    test('sibling', () => { appendFileSync('runs', 's'); expect(true).toBe(true); });
+    test('target › special', async ({ page }) => {
+      appendFileSync('runs', 't');
+      await page.setContent('<button onclick="this.textContent=1">0</button>');
+      await page.click('button');
+      expect(await page.innerText('button')).toBe('1');
+    });
+    test.describe.serial('ordered', () => {
+      test('prepare', () => { ready = true; expect(ready).toBe(true); });
+      test('use', async ({ page }) => {
+        expect(ready).toBe(true);
+        await page.setContent('<button onclick="this.textContent=1">0</button>');
+        await page.click('button');
+        expect(await page.innerText('button')).toBe('1');
+      });
+    });
+    test.describe('retry', () => {
+      test.describe.configure({ retries: 1 });
+      test('last attempt', ({}, info) => { expect(info.retry).toBe(1); });
+    });
+  `);
+  await writeFile(path.join(cwd, 'observer.cjs'), `
+    module.exports = class { onEnd() { require('node:fs').appendFileSync('reported', 'r'); } };
+  `);
+  const result = await verify({ cwd, args: ['--workers=1', '--add-reporter', './observer.cjs'] });
+  assert.equal(await readFile(path.join(cwd, 'reported'), 'utf8'), 'r');
+  assert.deepEqual(result.tests.map((item) => item.verdict), ['no-simulation', 'verified', 'no-simulation', 'verified', 'no-simulation']);
+  assert.equal(result.tests.at(-1)?.failurePhase, null);
+  // Initial, isolated target comparison and simulation, then both full serial runs.
+  assert.equal(await readFile(path.join(cwd, 'runs'), 'utf8'), 'stttstst');
+
+  await writeFile(path.join(cwd, 'playwright.config.js'), 'export default { fullyParallel: true, shard: { current: 2, total: 2 } };');
+  await writeFile(path.join(cwd, 'runs'), '');
+  const shard = await verify({ cwd, args: ['--grep', 'sibling|special', '--add-reporter=./observer.cjs'] });
+  assert.deepEqual(shard.tests.map((item) => item.verdict), ['verified']);
+  assert.equal(await readFile(path.join(cwd, 'runs'), 'utf8'), 'ttt');
+  assert.equal(await readFile(path.join(cwd, 'reported'), 'utf8'), 'rr');
 });

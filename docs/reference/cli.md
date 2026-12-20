@@ -55,7 +55,7 @@ Retest · 2 tests found
   1. [chromium] › cart.spec.js › adds a lamp to the cart
   2. [chromium] › cart.spec.js › shows the shop heading
 Select tests to verify by number, separated by commas [all] 1
-Add Retest as a development dependency (npm install -D retest@2.0.0-beta.0)? [y/N]
+Add Retest as a development dependency (npm install -D retest@2.0.0-beta.1)? [y/N]
 Project skill folders · .agents/skills/retest, .claude/skills/retest
 Install the Retest skill for your coding agents? [y/N]
 Add a GitHub Actions workflow to verify all tests on pull requests and upload the HTML report? [y/N]
@@ -84,11 +84,11 @@ npx retest verify --project=chromium
 npx retest verify --grep="checkout"
 ```
 
-`verify` asks no questions, so use it in CI, from coding agents and for reruns. It runs your tests with Playwright, then the later runs: a comparison run for each affected project and file, and one run for each simulated failure. See [How it works](../how-it-works.md).
+`verify` asks no questions, so use it in CI, from coding agents and for reruns. It runs your tests with Playwright, then the later runs: a comparison run for each selected test or group, and one run for each simulated failure. See [How it works](../how-it-works.md).
 
 ### Playwright arguments
 
-Everything after `verify` goes to `playwright test` unchanged, in every run, so file filters, `--project`, `--grep` and `--workers` work as usual. A later run selects the affected project and file and keeps your filters, so other matching tests in that file run too.
+Retest forwards Playwright arguments with the overrides below. File filters, `--project`, `--grep` and `--workers` work as usual. Later runs target individual tests when possible. [Test selection](configuration.md#playwright-settings-retest-changes) explains when other tests can run again.
 
 ### Arguments Retest sets
 
@@ -97,9 +97,10 @@ Retest adds its own arguments after yours, so its values win.
 | Argument | Under Retest |
 | --- | --- |
 | `--retries` | Always `0`. Retries set with `test.describe.configure()` still apply. |
-| `--reporter` | Initial run only. Later runs print nothing. |
-| `--output` | Initial run only. Later runs use a temporary folder. |
-| `--shard`, `--test-list` | Initial run only. Later runs select the affected project and file. |
+| `--reporter` | Configured reporters run on the first run. Retest suppresses Playwright terminal output throughout. |
+| `--output`, `--trace` | All runs use temporary output and request tracing off. |
+| `--shard`, `--test-list` | An explicit shard or list keeps its selection on later runs. |
+| `--last-failed` | Retest stops with exit code `2`. Its temporary folder has no previous run to select from. |
 | `--list`, `--help` | Retest stops with exit code `2`, because Playwright starts no test. |
 
 [Configuration](configuration.md#playwright-settings-retest-changes) lists the other Playwright settings Retest changes.
@@ -108,15 +109,10 @@ Retest adds its own arguments after yours, so its values win.
 
 ```text
 Running Playwright tests…
-Running 2 tests using 1 worker
-
-  ✓  1 [chromium] › tests/cart.spec.js:3:1 › adds a lamp to the cart (920ms)
-  ✓  2 [chromium] › tests/cart.spec.js:10:1 › shows the shop heading (884ms)
-
-  2 passed (2.2s)
 Running comparison…
 Simulating a failed request…
 Simulating a skipped action…
+Running comparison…
 Simulating a failed request…
 Simulating a skipped action…
 Verified         tests/cart.spec.js:3  adds a lamp to the cart (chromium)

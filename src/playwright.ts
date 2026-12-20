@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+/** Only messages written by Retest may reach the public result. */
+export class VerificationError extends Error {}
+
 /** The project's own `@playwright/test`. */
 export interface Playwright {
   version: string;
@@ -17,11 +20,12 @@ export function findPlaywright(cwd: string): Playwright {
   try {
     file = createRequire(path.join(cwd, 'package.json')).resolve('@playwright/test/package.json');
   } catch {
-    throw new Error(`Retest could not find @playwright/test from ${cwd}. Install it in the project first.`);
+    throw new VerificationError('Retest could not find @playwright/test. Install it in the project first.');
   }
   const { version } = JSON.parse(readFileSync(file, 'utf8')) as { version: string };
+  if (!/^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(version)) throw new VerificationError('Check the installed Playwright version.');
   const [major = 0, minor = 0] = version.split('.').map(Number);
-  if (major < 1 || (major === 1 && minor < 66)) throw new Error(`Retest needs @playwright/test 1.66.0 or newer. This project has ${version}.`);
+  if (major < 1 || (major === 1 && minor < 66)) throw new VerificationError('Retest needs @playwright/test 1.66.0 or newer.');
   return { version, cli: path.join(path.dirname(file), 'cli.js') };
 }
 
@@ -69,7 +73,7 @@ export async function startServer(playwright: Playwright, cwd: string): Promise<
     return { endpoint, close };
   } catch {
     await close();
-    throw new Error("Playwright's browser server did not start. Check the installation and local server permissions.");
+    throw new VerificationError("Playwright's browser server did not start. Check the installation and local server permissions.");
   } finally {
     clearTimeout(timer);
   }

@@ -1,12 +1,12 @@
-import { inBody, outcomeOf, planSimulations } from './breaks.ts';
-import type { Server } from './playwright.ts';
+import { publicMethod, inBody, outcomeOf, planSimulations } from './breaks.ts';
+import { VerificationError, type Server } from './playwright.ts';
 import { judge } from './rules.ts';
 import { runTests } from './run.ts';
 import type { Simulation, SimulationResult, Finding, VerificationResult, RunOptions, TestRecord, TestResult, Verdict, VerifyOptions } from './types.ts';
 
 /** The parts `verify` puts together. The real ones by default; tests pass fakes. */
 export interface Parts {
-  runTests: (options: RunOptions) => ReturnType<typeof runTests>;
+  runTests: (options: RunOptions & { target?: string }) => ReturnType<typeof runTests>;
   judge: typeof judge;
   planSimulations: typeof planSimulations;
   outcomeOf: typeof outcomeOf;
@@ -25,7 +25,7 @@ interface Pending {
 export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> = {}): Promise<VerificationResult> {
   const controller = new AbortController();
   const session: { server?: Server; signal: AbortSignal } = { signal: controller.signal };
-  const interrupt = () => controller.abort(new Error('Verification interrupted. Check that it is safe to repeat the tests.'));
+  const interrupt = () => controller.abort(new VerificationError('Verification interrupted. Check that it is safe to repeat the tests.'));
   const use: Parts = {
     runTests: (run) => runTests(run, session),
     judge,
@@ -45,6 +45,16 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
     if (looks.length === 0) return { playwright, tests: [], exitCode: 2, error: 'No tests were executed. Check your filters with npx playwright test --list.' };
 
     const controls = new Map<string, Promise<TestRecord[]>>();
+    function comparison(selection: { only?: string[]; target?: string }): Promise<TestRecord[]> {
+      const key = JSON.stringify(selection);
+      let unchanged = controls.get(key);
+      if (!unchanged) {
+        use.note('Running comparison…');
+        unchanged = use.runTests({ cwd, args, kind: 'comparison', ...selection }).then((run) => run.tests);
+        controls.set(key, unchanged);
+      }
+      return unchanged;
+    }
     const jobs = looks.flatMap((look) => 'record' in look
       ? look.plans.map(({ kind }, index) => ({ look, kind, index }))
       : []);
@@ -55,19 +65,23 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
         const { record } = look;
         // Select setup through its dependents even when the user's filter excludes setup itself.
         const dependents = first.dependents?.get(record.test.project);
-        const selection = record.setup && !dependents ? {} : { only: dependents ?? [record.listed] };
-        const key = JSON.stringify(selection.only ?? []);
-        let unchanged = controls.get(key);
-        if (!unchanged) {
-          use.note('Running comparison…');
-          unchanged = use.runTests({ cwd, args, kind: 'comparison', ...selection }).then((run) => run.tests);
-          controls.set(key, unchanged);
-        }
+        // Never broaden an explicit test list or repartition a shard.
+        const filtered = first.sharded || args.some((arg) => /^--test-list(?:=|$)/.test(arg));
+        const group = filtered || (record.setup && !dependents) ? {} : { only: dependents ?? [record.listed] };
         const sameTest = (other: TestRecord) => other.test.id === record.test.id;
-        const control = (await unchanged).find(sameTest);
+        const narrow = !filtered && first.isolated?.has(record.test.id) &&
+          first.tests.some((other) => other.listed === record.listed && !sameTest(other));
+        let selection = narrow ? { ...group, target: record.test.id } : group;
+        let control = (await comparison(selection)).find(sameTest);
+        // A passing sibling may have prepared state without declaring a serial suite.
+        if (narrow && control?.status === 'failed' && !control.appUnreachable) {
+          session.signal.throwIfAborted();
+          selection = group;
+          control = (await comparison(selection)).find(sameTest);
+        }
         session.signal.throwIfAborted();
         const plan = use.planSimulations(record, control).find((candidate) => candidate.kind === kind);
-        if (!plan) throw new Error('Retest could not reproduce the same actions or requests in the comparison run. Reset the test data and check that the application URL stays the same.');
+        if (!plan) throw new VerificationError('Retest could not reproduce the same actions or requests in the comparison run. Reset the test data and check that the application URL stays the same.');
         const simulations = new Map([[record.test.id, plan]]);
         use.note(kind === 'failed-request' ? 'Simulating a failed request…' : 'Simulating a skipped action…');
         const run = await use.runTests({ cwd, args, kind, simulations, ...selection });
@@ -83,7 +97,7 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
     const tests = looks.map((look) => 'record' in look ? afterSimulations(look.record, look.results) : look);
     return { playwright, tests, exitCode: exitCodeOf(tests) };
   } catch (error) {
-    return { playwright, tests: [], exitCode: 2, error: error instanceof Error ? error.message : String(error) };
+    return { playwright, tests: [], exitCode: 2, error: error instanceof VerificationError ? error.message : 'Verification stopped. Check the project setup and file permissions.' };
   } finally {
     process.off('SIGINT', interrupt);
     await session.server?.close();
@@ -93,7 +107,7 @@ export async function verify(options: VerifyOptions = {}, parts: Partial<Parts> 
 /** Return a verdict from the initial run or schedule simulations. */
 function firstLook(record: TestRecord & { redirected?: true }, use: Parts): TestResult | Pending {
   if (record.appUnreachable !== undefined) {
-    const message = `The application at ${record.appUnreachable} was unavailable during verification.`;
+    const message = 'The application was unavailable during verification.';
     return testResult(record, 'inconclusive', [{ code: 'application-unavailable', message }]);
   }
   if (record.status !== 'passed') return testResult(record, 'failed');
@@ -136,9 +150,29 @@ function testResult(record: TestRecord, verdict: Verdict, findings: Finding[] = 
   // Paths and selectors can carry account names or single-use links.
   const safe = simulations.map((result): SimulationResult => {
     const plan = result.simulation;
-    return { ...result, simulation: plan.kind === 'failed-request' ? { ...plan, url: '[redacted]' } : { ...plan, selector: '[redacted]' } };
+    return { ...result, simulation: plan.kind === 'failed-request' ? { ...plan, method: publicMethod(plan.method), url: '[redacted]' } : { ...publicLocation(plan), selector: '[redacted]' } };
   });
-  return { test: record.test, status: record.status, verdict, findings, simulations: safe };
+  const test = {
+    ...record.test,
+    project: publicLabel(record.test.project),
+    file: publicLabel(record.test.file),
+    title: record.test.title.map(publicLabel),
+  };
+  const passed = record.status === 'passed';
+  const failurePhase = passed ? null : record.failurePhase ?? 'unknown';
+  const testBodyExecuted = passed ? true : record.testBodyExecuted ?? null;
+  return { test, status: record.status, failurePhase, testBodyExecuted, verdict,
+    findings: findings.map(publicLocation), simulations: safe };
+}
+
+function publicLocation<T extends { location?: { file: string } }>(item: T): T {
+  return item.location ? { ...item, location: { ...item.location, file: publicLabel(item.location.file) } } : item;
+}
+
+/** Labels come from project code. Withhold likely credentials, links and opaque identifiers. */
+export function publicLabel(text: string): string {
+  if (/[\p{C}@?#]|:\/\/|\d{6}|[\da-z_-]{24,}|\bbearer\s+\S|(?:password|passcode|secret|token|authorization|cookie|otp|code|session|api[_-]?key)\s*[:=]\s*\S/iu.test(text)) return '[redacted]';
+  return text;
 }
 
 function exitCodeOf(tests: TestResult[]): 0 | 1 | 2 {

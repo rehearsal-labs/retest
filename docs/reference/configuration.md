@@ -54,8 +54,8 @@ Set metadata.retest.concurrency in your Playwright config to a positive whole nu
 ## Playwright settings Retest changes
 
 - **Retries.** Retest sets `--retries=0`. Retries set with `test.describe.configure()` still apply.
-- **Reporters.** Yours run in the initial run only.
-- **Output.** Later runs ignore `outputDir` and use a temporary folder that Retest deletes.
-- **Test selection.** Later runs repeat only files with a test to verify, and ignore `--shard`.
+- **Reporters.** Yours run in the initial run only. Retest suppresses runner output in the terminal.
+- **Output.** Every run requests tracing off and overrides `outputDir` with a private temporary folder. Retest removes it after the run, including automatic screenshots, videos and error context. Tests and reporters can still save their own files elsewhere.
+- **Test selection.** Later runs target a test by Playwright ID where possible. Serial suites, suite retries, setup dependencies and explicit shards or test lists can require broader runs.
 - **HTML report.** Never opens on its own. Use `npx playwright show-report`.
 - **Browser.** A test that sets `connectOptions` or launches its own browser bypasses Retest.

@@ -159,6 +159,8 @@ export async function startRelay(upstream: string, simulations: ReadonlyMap<stri
         const test = seen.tests.findLast((entry) => entry.id === message.test);
         if (test) {
           test.status = message.status;
+          test.failurePhase = message.failurePhase;
+          test.testBodyExecuted = message.testBodyExecuted;
           if (message.failure) test.failure = message.failure;
           test.ended = message.ended;
         }

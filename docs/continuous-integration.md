@@ -87,10 +87,10 @@ jobs:
 
 ## Reports
 
-Retest preserves your original Playwright reports and stores verification runs separately.
+Retest uses a temporary Playwright output folder for each run and removes it afterward.
 
 - **Retest's report**, `retest-report/index.html`, is one offline HTML file with every verdict and its evidence. Each run replaces it.
-- **Playwright's reports** come from the initial run. Later runs write to a temporary folder that Retest deletes.
+- **Playwright's reports** can still be saved by your own reporters outside that folder on the initial run.
 
 To upload Playwright's report too, add its folder to the artifact.
 

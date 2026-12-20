@@ -104,9 +104,14 @@ function detectedByCheck({ first, control, broken, failure, applied }: {
   return checks(first).some(same) && checks(control).some(same);
 }
 
+// A page can choose an arbitrary string as a request method.
+export function publicMethod(method: string): string {
+  return ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ? method : '[redacted]';
+}
+
 function phrases(plan: Simulation) {
   if (plan.kind === 'failed-request') {
-    const request = `the ${plan.method} request`;
+    const request = `the ${publicMethod(plan.method)} request`;
     return {
       unconfirmed: `Retest could not confirm the simulated failure for ${request}.`,
       missed: `The test passed despite a simulated HTTP 500 response to ${request}.`,
