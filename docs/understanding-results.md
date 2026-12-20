@@ -4,7 +4,7 @@ Playwright reports whether the test passed. Retest reports what the test detecte
 
 ## Reading the report
 
-After Playwright's output, Retest prints one line per test, with what it found under each test that needs attention. This run has one test per verdict.
+Retest prints one line per test, with what it found under each test that needs attention. This run has one test per verdict.
 
 ```sh
 npx retest verify tests/cart.spec.ts --project=chromium
@@ -19,6 +19,7 @@ Needs attention  tests/cart.spec.ts:15  shows the shop after adding a lamp (chro
 Inconclusive     tests/cart.spec.ts:21  adds a lamp with a mocked cart (chromium)
                  A test route supplied the POST response. Retest cannot confirm whether the application handled the request.
 Test failed      tests/cart.spec.ts:29  totals a lamp and a bulb (chromium)
+                 Failure phase: test body. Test body executed: yes.
 
 5 tests evaluated: 1 verified, 1 without simulations, 1 needs attention, 1 inconclusive, 1 test failed.
 
@@ -134,17 +135,9 @@ test('totals a lamp and a bulb', async ({ page }) => {
 });
 ```
 
-Retest simulates failures only for tests that pass. Playwright's error above the report says what went wrong.
+Retest simulates failures only for tests that pass. The terminal and HTML report show whether setup, the test body or teardown failed and whether the body ran. Either answer can be unknown. A setup failure alone does not explain why a sign-in failed. For the original error, run the affected test directly in Playwright when safe.
 
-```text
-Error: expect(locator).toHaveText(expected) failed
-
-Locator:  getByTestId('total')
-Expected: "$53"
-Received: "$12"
-```
-
-Here the assertion exposed a pricing error in the shop. A `test.fail()` test that passes also gets this verdict.
+A `test.fail()` test that passes also gets this verdict.
 
 **What to do.** Investigate the initial Playwright failure before changing the test. Preserve correct assertions and fix the underlying issue.
 
@@ -177,8 +170,6 @@ npx retest verify --grep "checkout"
 ```
 
 ```text
-Error: No tests found
-
 No tests were executed. Check your project and filters with npx playwright test --list.
 
 Next steps
@@ -186,4 +177,4 @@ Next steps
   Open retest-report/index.html.
 ```
 
-The first line is Playwright's own message. A run also stops on an error outside a test, a [skipped setup project](authentication.md#when-setup-fails), an invalid [`concurrency`](reference/configuration.md#concurrency), Ctrl-C, or a project without `@playwright/test` 1.66.0 or later. A difference in steps between runs does not by itself stop verification. If Retest cannot confirm a simulation, its outcome is **Not applied**.
+A run also stops on an error outside a test, a [skipped setup project](authentication.md#when-setup-fails), an invalid [`concurrency`](reference/configuration.md#concurrency), Ctrl-C, or a project without `@playwright/test` 1.66.0 or later. A difference in steps between runs does not by itself stop verification. If Retest cannot confirm a simulation, its outcome is **Not applied**.

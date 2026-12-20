@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
-import { findPlaywright } from './playwright.ts';
+import { VerificationError, findPlaywright } from './playwright.ts';
 import { render, renderHtml } from './report.ts';
 import type { VerificationResult, TestResult } from './types.ts';
-import { verify } from './verify.ts';
+import { publicLabel, verify } from './verify.ts';
 
 const usage = `Verify the effectiveness of your Playwright tests.
 
@@ -42,7 +42,7 @@ function rerun(target?: TestResult): string {
   const command = 'npx retest verify';
   if (!target) return command;
   const { file, project, line } = target.test;
-  if (/\p{C}/u.test(file + project)) return 'Choose the affected test with npx retest init.';
+  if (file === '[redacted]' || project === '[redacted]') return 'Choose the affected test with npx retest init.';
   // Playwright reads file filters as regular expressions. Keep test titles and raw user arguments out of shell commands.
   const filter = file.replaceAll('\\', '/').replace(/[+?^$(){}|[\]*]/g, '\\$&');
   const location = quote(`${file.startsWith('-') ? './' : ''}${filter}:${line}`);
@@ -123,7 +123,7 @@ function ask(prompt: string): Promise<string> {
 }
 
 async function choose<T>(items: T[], label: (item: T) => string, prompt: string): Promise<T[]> {
-  items.forEach((item, index) => print(`  ${index + 1}. ${stripVTControlCharacters(label(item)).replace(/\p{C}/gu, ' ')}`));
+  items.forEach((item, index) => print(`  ${index + 1}. ${stripVTControlCharacters(publicLabel(label(item))).replace(/\p{C}/gu, ' ')}`));
   while (true) {
     const answer = await ask(prompt);
     if (answer === 'cancel') throw cancelled;
@@ -177,13 +177,13 @@ function describe({ project, names }: Listed): string {
 
 function selection(folder: string, tests: Listed[], chosen: Listed[]): string[] {
   if (chosen.length === tests.length) return [];
-  // Retest narrows comparisons to a file with --test-list. Keep its unselected siblings excluded on every run.
+  // Keep unselected siblings excluded on every run.
   const included = new Set(chosen);
   const skipped = tests.filter((test) => !included.has(test));
   const lines = tests.map(describe);
   if (new Set(lines).size !== lines.length ||
     tests.some(({ project, names }) => [project, ...names].some((part) => /[\r\n›]/.test(part) || part.trim() !== part))) {
-    throw new Error('Playwright cannot distinguish these test names in a test list. Use retest verify with a Playwright filter.');
+    throw new VerificationError('Playwright cannot distinguish these test names in a test list. Use retest verify with a Playwright filter.');
   }
   const keep = path.join(folder, 'selected.txt');
   const omit = path.join(folder, 'excluded.txt');
@@ -196,7 +196,7 @@ async function interactive(): Promise<number> {
   const folder = mkdtempSync(path.join(tmpdir(), 'retest-select-'));
   try {
     const tests = discover();
-    if (!tests.length) throw new Error('Playwright found no tests in this project. Check your configuration with npx playwright test --list.');
+    if (!tests.length) throw new VerificationError('Playwright found no tests in this project. Check your configuration with npx playwright test --list.');
     const projects = [...new Set(tests.map((test) => test.project))];
     print(`Retest · ${tests.length} ${tests.length === 1 ? 'test' : 'tests'} found`);
     const selected = projects.length === 1 ? projects :
@@ -219,7 +219,7 @@ async function interactive(): Promise<number> {
 
 function directory(folder: string): void {
   if (!lstatSync(folder, { throwIfNoEntry: false })) mkdirSync(folder);
-  if (!lstatSync(folder).isDirectory()) throw new Error('Expected a project directory. Check the project folders and write permissions.');
+  if (!lstatSync(folder).isDirectory()) throw new VerificationError('Expected a project directory. Check the project folders and write permissions.');
 }
 
 const locks = {
@@ -322,7 +322,7 @@ async function setup(): Promise<void> {
     const args = [manager === 'npm' ? 'install' : 'add', manager === 'bun' ? '-d' : '-D', `retest@${version}`];
     if (await approved(`Add Retest as a development dependency (${manager} ${args.join(' ')})?`)) {
       installed = spawnSync(manager, args, { stdio: 'inherit', shell: process.platform === 'win32' }).status === 0;
-      if (!installed) throw new Error(`Installation failed. Check ${manager} and your project dependencies.`);
+      if (!installed) throw new VerificationError(`Installation failed. Check ${manager} and your project dependencies.`);
     }
   }
   const roots = agentTargets();
@@ -358,7 +358,7 @@ async function main([command, ...rest]: string[]): Promise<number> {
     return 0;
   }
   if (command !== 'init') {
-    warn(`Unknown command "${command}".\n\n${usage}`);
+    warn('Unknown command.\n\n' + usage);
     return 2;
   }
   if (rest.length || !process.stdin.isTTY || !process.stdout.isTTY || process.env['CI']) {
@@ -374,7 +374,7 @@ async function main([command, ...rest]: string[]): Promise<number> {
       nextSteps('When it is safe to repeat the tests, run npx retest init.');
       return 0;
     }
-    const message = error instanceof Error ? error.message : 'Could not start Retest.';
+    const message = error instanceof VerificationError ? error.message : 'Could not start Retest.';
     warn(message);
     nextSteps('npx retest init');
     return 2;

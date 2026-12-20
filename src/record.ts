@@ -3,7 +3,7 @@ import type { ReporterMessage } from './reporter.ts';
 import type { Action, AppRequest, Simulation, PageCheck, SourceLocation, Read, PlaywrightStatus, TestRecord, ValueCheck } from './types.ts';
 
 /** A test as the reporter announced it, with its end once the reporter told it. Places and files are absolute. */
-export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { status?: PlaywrightStatus; ended?: number; from?: number; to?: number; failure?: SourceLocation };
+export type TestEntry = Omit<Extract<ReporterMessage, { kind: 'test' }>, 'kind'> & { failurePhase?: TestRecord['failurePhase']; testBodyExecuted?: boolean | null; status?: PlaywrightStatus; ended?: number; from?: number; to?: number; failure?: SourceLocation };
 type StepEntry = Omit<Extract<ReporterMessage, { kind: 'step' }>, 'kind'>;
 
 /** Something the relay saw on the wire of one Playwright worker. */
@@ -86,6 +86,8 @@ export function buildRecords(seen: Observations, cwd: string, simulations: Reado
       ...(test.setup && { setup: true }),
       ...(mine.requests.some((item) => item.mainFrame && item.status && [301, 302, 303, 307, 308].includes(item.status)) && { redirected: true as const }),
       status: test.status ?? 'interrupted',
+      failurePhase: test.failurePhase ?? null,
+      testBodyExecuted: test.testBodyExecuted ?? null,
       ...(test.failure && { failure: { ...test.failure, file: path.relative(cwd, test.failure.file) } }),
       started: test.started,
       ended: test.ended ?? test.started,

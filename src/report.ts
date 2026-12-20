@@ -38,16 +38,24 @@ function countLabel(verdict: Verdict, count: number): string {
   return labels[verdict].toLowerCase();
 }
 
+function phase({ failurePhase, testBodyExecuted }: TestResult): string {
+  const where = failurePhase === 'body' ? 'test body' : failurePhase;
+  const ran = testBodyExecuted === null ? 'unknown' : testBodyExecuted ? 'yes' : 'no';
+  return 'Failure phase: ' + where + '. Test body executed: ' + ran + '.';
+}
+
 const width = Math.max(...Object.values(labels).map((label) => label.length)) + 2;
 
 /** The result as text for a terminal: one line per test, what was found under it, and a summary line. */
 export function render(result: VerificationResult, options: { color: boolean }): string {
   const lines: string[] = [];
-  for (const { test, verdict, findings, simulations } of result.tests.toSorted(byPlace)) {
+  for (const item of result.tests.toSorted(byPlace)) {
+    const { test, verdict, findings, simulations } = item;
     const label = labels[verdict];
     const shown = options.color ? styleText(colors[verdict], label, { validateStream: false }) : label;
     const project = test.project ? ` (${test.project})` : '';
     lines.push(`${shown}${' '.repeat(width - label.length)}${test.file}:${test.line}  ${test.title.join(' › ')}${project}`);
+    if (item.failurePhase) lines.push(' '.repeat(width) + phase(item));
     if (verdict === 'verified' || verdict === 'no-simulation') continue;
     for (const message of new Set([...findings, ...simulations].map((found) => found.message))) lines.push(' '.repeat(width) + message);
   }
@@ -72,7 +80,8 @@ function escapeText(text: string): string {
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-function evidence({ test, verdict, status, findings, simulations }: TestResult): string {
+function evidence(item: TestResult): string {
+  const { test, verdict, status, findings, simulations } = item;
   const formatLocation = (location?: { file: string; line: number; column: number }) =>
     location ? `<code>${escapeText(location.file)}:${location.line}:${location.column}</code>` : '';
   // A missed simulation is also a finding. Show its evidence once.
@@ -83,6 +92,7 @@ function evidence({ test, verdict, status, findings, simulations }: TestResult):
     notes.push(`<p><b>${save ? 'Failed request' : 'Skipped action'} · ${outcomes[outcome]}</b>
       ${escapeText(message)}${save ? '' : formatLocation(plan.location)}</p>`);
   }
+  if (item.failurePhase) notes.unshift('<p>' + phase(item) + '</p>');
   if (!notes.length) notes.push(verdict === 'failed'
     ? '<p>Check the initial Playwright run for the failure.</p>'
     : '<p>The test passed. Retest found no eligible action or write request.</p>');

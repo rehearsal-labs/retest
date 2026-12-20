@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -181,7 +181,7 @@ test('a runner error stops queued simulations and waits for active runs to settl
     return run;
   };
   const result = await verify({}, { ...parts, runTests });
-  assert.deepEqual([result.exitCode, result.error, result.tests, started, finished], [2, 'Runner stopped.', [], 2, 1]);
+  assert.deepEqual([result.exitCode, result.error, result.tests, started, finished], [2, 'Verification stopped. Check the project setup and file permissions.', [], 2, 1]);
 });
 
 test('the public result omits save addresses and selectors', async () => {
@@ -191,13 +191,13 @@ test('the public result omits save addresses and selectors', async () => {
   assert.equal(output.includes(click.selector), false);
 });
 
-test('a run that rejects gives the error and exit code 2', async () => {
+test('a run that rejects keeps private runner details out of the error and exits with code 2', async () => {
   const runTests = async (): Promise<never> => {
-    throw new Error('Retest needs @playwright/test 1.66.0 or later.');
+    throw new Error('Private runner details.');
   };
   const result = await verify({ cwd: '/shop' }, { runTests, note: () => {} });
 
-  assert.deepEqual(result, { playwright: '', tests: [], exitCode: 2, error: 'Retest needs @playwright/test 1.66.0 or later.' });
+  assert.deepEqual(result, { playwright: '', tests: [], exitCode: 2, error: 'Verification stopped. Check the project setup and file permissions.' });
 });
 
 test('the report has one line per test, what was found under it, and a summary', async () => {
@@ -208,8 +208,9 @@ test('the report has one line per test, what was found under it, and a summary',
     render(result, { color: false }),
     [
       'Inconclusive     tests/shop.spec.ts:3  cart › checks out (chromium)',
-      '                 The application at 127.0.0.1:4411 was unavailable during verification.',
+      '                 The application was unavailable during verification.',
       'Test failed      tests/shop.spec.ts:13  cart › applies a coupon (chromium)',
+      '                 Failure phase: unknown. Test body executed: unknown.',
       'Needs attention  tests/shop.spec.ts:23  cart › shows the total (chromium)',
       '                 Retest detected no Playwright checks in the test body.',
       'No simulation    tests/shop.spec.ts:33  cart › opens empty (chromium)',
@@ -283,6 +284,24 @@ test('the CLI keeps setup interactive and suggests only real files after verific
   assert.match(retry.stdout, /1 test evaluated: 1 needs attention/);
 
   const report = path.join(cwd, 'retest-report');
+  writeFileSync(path.join(cwd, 'private.spec.js'), `
+    import { test } from '@playwright/test';
+    test.use({ trace: 'on', screenshot: 'on', video: 'on' });
+    test('private token=sample-marker', async ({ page }, info) => {
+      await page.setContent('<input value="sample-marker">');
+      console.error('sample-marker');
+      await info.attach('private', { body: 'sample-marker' });
+      throw new Error('sample-marker');
+    });
+  `);
+  const failed = command('verify', 'private.spec.js', '--trace=on', '--output=private-results');
+  const html = readFileSync(path.join(report, 'index.html'), 'utf8');
+  assert.equal(failed.status, 1, failed.stderr);
+  for (const output of [failed.stdout, html]) assert.match(output, /Failure phase: test body. Test body executed: yes/);
+  assert.doesNotMatch(failed.stdout + failed.stderr + html, /sample-marker/);
+  assert.equal(existsSync(path.join(cwd, 'private-results')), false);
+  assert.equal(existsSync(path.join(cwd, 'results')), false);
+
   rmSync(report, { recursive: true });
   mkdirSync(path.join(report, 'index.html'), { recursive: true });
   const passed = command('verify', '--grep', 'strong');

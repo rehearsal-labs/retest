@@ -1,6 +1,6 @@
 {
   "name": "retest",
-  "version": "2.0.0-beta.0",
+  "version": "2.0.0-beta.1",
   "description": "The test verification engine for AI coding agents. Verify the effectiveness of your existing Playwright tests.",
   "keywords": [
     "testing",

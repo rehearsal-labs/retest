@@ -146,7 +146,7 @@ Setup projects differ in a few ways, which [Authentication](authentication.md) e
 
 This example takes four runs. Retest starts with the initial run, then performs one comparison run and two simulation runs.
 
-Later runs repeat the whole project and file of each eligible test, and tests in the same project and file share one comparison run. Two eligible tests in one file with two simulated failures each take six runs. Retest runs them one at a time unless you [raise the concurrency](reference/configuration.md#concurrency).
+Later runs select the eligible test by Playwright ID and keep required setup projects. Serial groups and tests with suite retries can repeat the file. If an isolated comparison fails, Retest can repeat the file to check for shared state. Runs with the same selection share a comparison. Retest runs them one at a time unless you [raise the concurrency](reference/configuration.md#concurrency).
 
 > [!WARNING]
 > Each run repeats real actions, including sign-ins and writes. Use a test environment with data you can reset.
@@ -182,4 +182,4 @@ Retest doesn't observe:
 
 During verification, `download.path()` and `video.path()` are unavailable. Use `saveAs()` instead. Retest also changes a few [Playwright settings](reference/configuration.md#playwright-settings-retest-changes).
 
-Retest's results redact request addresses and selectors and never show typed text. Playwright's own test names, errors, traces and attachments can still contain private data, so restrict access to them.
+Retest hides request addresses and selectors, filters likely secrets in names and suppresses Playwright terminal output. Keep private data out of names. Filtering can miss it. Protect raw traces, attachments and reports saved by your tests and reporters. Retest cannot sanitize those files.

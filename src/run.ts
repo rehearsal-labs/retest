@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { exitOf, findPlaywright, startServer, type Server } from './playwright.ts';
+import { VerificationError, exitOf, findPlaywright, startServer, type Server } from './playwright.ts';
 import { buildRecords } from './record.ts';
 import { startRelay, type Relay } from './relay.ts';
 import type { Run, RunOptions } from './types.ts';
@@ -13,7 +13,7 @@ const here = fileURLToPath(import.meta.url);
 const reporter = path.join(path.dirname(here), `reporter${path.extname(here)}`);
 
 /** Runs the project's Playwright tests once, with Retest between the tests and the browser. */
-export async function runTests(options: RunOptions, session: { server?: Server; signal: AbortSignal }): Promise<Run & { dependents?: Map<string, string[]>; concurrency?: number }> {
+export async function runTests(options: RunOptions & { target?: string }, session: { server?: Server; signal: AbortSignal }): Promise<Run & { sharded?: boolean; isolated?: Set<string>; dependents?: Map<string, string[]>; concurrency?: number }> {
   const playwright = findPlaywright(options.cwd);
   const simulations = options.simulations ?? new Map();
   const quiet = options.kind !== 'initial';
@@ -25,27 +25,38 @@ export async function runTests(options: RunOptions, session: { server?: Server; 
     // Only the launcher is shared. Each worker connection still launches a fresh browser.
     session.server ??= await startServer(playwright, options.cwd);
     relay = await startRelay(session.server.endpoint, simulations, options.cwd);
-    if (quiet) output = await mkdtemp(path.join(tmpdir(), 'retest-'));
-    // The quiet runs report only to Retest and write to a folder of their own, so the first run's results stay.
+    output = await mkdtemp(path.join(tmpdir(), 'retest-'));
+    // Keep automatic screenshots, videos, traces and error context private, even on the first run.
     // Playwright's HTML reporter would otherwise serve its report after a failure and wait for Ctrl-C.
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       PW_TEST_CONNECT_WS_ENDPOINT: relay.endpoint,
       RETEST_RELAY: relay.reporterEndpoint,
-      PW_TEST_REPORTER: output ? undefined : reporter,
+      RETEST_TARGET: options.target,
+      PW_TEST_REPORTER: quiet ? undefined : reporter,
       PLAYWRIGHT_HTML_OPEN: 'never',
     };
-    const args = ['test', ...options.args, '--retries=0'];
-    // Playwright empties its output folder, so it gets one inside.
-    if (output) args.push(`--reporter=${reporter}`, `--output=${path.join(output, 'results')}`);
-    if (output && options.only) {
-      // The first run already took its shard, so the files it ran are not split again.
+    const separator = options.args.indexOf('--');
+    const args = ['test', ...(separator < 0 ? options.args : options.args.slice(0, separator))];
+    // The default last-run file lives in outputDir. A fresh folder would silently select every test.
+    if (args.includes('--last-failed')) throw new VerificationError('Choose the affected tests explicitly. Retest uses a fresh output folder for each run.');
+    args.push('--retries=0', '--trace=off', '--output=' + path.join(output, 'results'));
+    if (quiet) {
+      // Playwright appends these even when --reporter overrides the configured reporters.
+      for (let i = args.length - 1; i > 0; i--) {
+        if (args[i] === '--add-reporter') args.splice(i, 2);
+        else if (args[i]?.startsWith('--add-reporter=')) args.splice(i, 1);
+      }
+      args.push('--reporter=' + reporter);
+    }
+    if (quiet && options.only) {
       const list = path.join(output, 'retest-files.txt');
       await writeFile(list, options.only.join('\n'));
-      args.push(`--test-list=${list}`, '--shard=1/1');
+      args.push(`--test-list=${list}`);
     }
+    if (separator >= 0) args.push(...options.args.slice(separator));
     signal.throwIfAborted();
-    const test = spawn(process.execPath, [playwright.cli, ...args], { cwd: options.cwd, env, stdio: quiet ? 'ignore' : 'inherit' });
+    const test = spawn(process.execPath, [playwright.cli, ...args], { cwd: options.cwd, env, stdio: 'ignore' });
     const interrupt = () => test.kill('SIGINT');
     signal.addEventListener('abort', interrupt);
     try {
@@ -56,18 +67,18 @@ export async function runTests(options: RunOptions, session: { server?: Server; 
     signal.throwIfAborted();
     await relay.settled();
     const tests = buildRecords(relay.seen, options.cwd, simulations);
-    if (tests.length === 0) throw new Error('No tests were executed. Check your project and filters with npx playwright test --list.');
+    if (tests.length === 0) throw new VerificationError('No tests were executed. Check your project and filters with npx playwright test --list.');
     const { finished } = relay.seen;
     // Mutation runs normally exit 1. Only an observed test failure can explain that exit.
     const failed = tests.some(({ status }) => status === 'failed' || status === 'timedOut');
     const expected = failed ? 1 : 0;
     if (!finished || finished.runnerError || finished.status !== (failed ? 'failed' : 'passed') || test.exitCode !== expected) {
-      throw new Error('Playwright did not finish cleanly. Check Playwright setup, teardown and runner errors.');
+      throw new VerificationError('Playwright did not finish cleanly. Check Playwright setup, teardown and runner errors.');
     }
     const skipped = new Set(tests.filter((record) => record.setup && record.status === 'skipped').map((record) => record.test.project));
     for (const record of tests) if (record.status === 'passed') skipped.delete(record.test.project);
     if (relay.seen.tests.some((entry) => entry.status === 'passed' && entry.dependencies.some((name) => skipped.has(name)))) {
-      throw new Error('A required setup project was skipped. Retest cannot verify the tests that depend on it.');
+      throw new VerificationError('A required setup project was skipped. Retest cannot verify the tests that depend on it.');
     }
     const dependents = new Map<string, string[]>();
     for (const entry of relay.seen.tests) {
@@ -77,10 +88,14 @@ export async function runTests(options: RunOptions, session: { server?: Server; 
         dependents.set(dependency, files);
       }
     }
-    if (finished.concurrency === null) throw new Error('Set metadata.retest.concurrency in your Playwright config to a positive whole number.');
-    return { playwright: playwright.version, tests, dependents, concurrency: finished.concurrency };
+    if (finished.concurrency === null) throw new VerificationError('Set metadata.retest.concurrency in your Playwright config to a positive whole number.');
+    const isolated = new Set(relay.seen.tests.filter((test) => test.isolated && !test.setup).map((test) => test.id));
+    return { playwright: playwright.version, tests, sharded: finished.sharded, isolated, dependents, concurrency: finished.concurrency };
   } finally {
-    await relay?.close();
-    if (output) await rm(output, { recursive: true, force: true });
+    try {
+      await relay?.close();
+    } finally {
+      if (output) await rm(output, { recursive: true, force: true });
+    }
   }
 }

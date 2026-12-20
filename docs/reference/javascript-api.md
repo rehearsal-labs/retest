@@ -41,7 +41,7 @@ for (const { test, verdict, findings } of result.tests) {
 process.exitCode = result.exitCode;
 ```
 
-With two cart tests, it prints this after Playwright's output:
+With two cart tests, it prints this after the progress messages:
 
 ```text
 verified tests/cart.spec.js:3 adds a lamp to the cart
@@ -88,6 +88,8 @@ interface VerificationResult {
 interface TestResult {
   test: TestIdentity;
   status: PlaywrightStatus;
+  failurePhase: 'setup' | 'body' | 'teardown' | 'unknown' | null;
+  testBodyExecuted: boolean | null;
   verdict: Verdict;
   findings: Finding[];
   simulations: SimulationResult[];
@@ -97,6 +99,8 @@ interface TestResult {
 | Field | Description |
 | --- | --- |
 | `status` | Playwright's status for the test's last attempt in the initial run. |
+| `failurePhase` | Where the initial run's last attempt failed. A pass gives `null`. Ambiguous evidence gives `unknown`. |
+| `testBodyExecuted` | Whether the body ran on that attempt. A value of `null` means Playwright didn't establish this. |
 | `findings` | What the rules and simulated failures found. Empty for **Verified**, **No simulation** and **Test failed**. |
 | `simulations` | The simulated failures Retest planned, at most one of each kind. |
 
@@ -112,6 +116,8 @@ The second test, as `verify()` returns it:
     "title": ["shows the shop heading"]
   },
   "status": "passed",
+  "failurePhase": null,
+  "testBodyExecuted": true,
   "verdict": "needs-attention",
   "findings": [
     {
@@ -157,7 +163,7 @@ interface TestIdentity {
 }
 ```
 
-`id` is Playwright's test id, the same in every run. `project` is empty without named projects. `file` is relative to `cwd`. `title` lists the `describe` titles and the test title, outermost first.
+`id` is Playwright's test id, the same in every run. `project` is empty without named projects. `file` is relative to `cwd`. `title` lists the `describe` titles and the test title, outermost first. Retest can replace a sensitive title, project or file name with `[redacted]`.
 
 ## `PlaywrightStatus`
 

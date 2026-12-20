@@ -1,4 +1,4 @@
-import { inBody } from './breaks.ts';
+import { inBody, publicMethod } from './breaks.ts';
 import type { Finding, SourceLocation, FindingCode, TestRecord } from './types.ts';
 
 /** What one run of a test that passed shows by itself, before anything is broken: the finding of every rule that applies, in the rules' order. */
@@ -24,12 +24,12 @@ export function judge(record: TestRecord): Finding[] {
 
   const last = passed.toSorted((first, second) => first.ended - second.ended).at(-1);
   if (last?.early?.holdsAfter === false) {
-    findings.push(finding('premature-assertion', last.location, `${theCheck(last.location)} passed before the ${last.early.save} response arrived and failed when Retest checked again.`));
+    findings.push(finding('premature-assertion', last.location, `${theCheck(last.location)} passed before the ${publicMethod(last.early.save)} response arrived and failed when Retest checked again.`));
   }
 
   const faked = record.requests.find((request) => inBody(record, request) && request.own && request.save && request.answeredBy === 'test');
   if (faked) {
-    findings.push(finding('intercepted-response', undefined, `A test route supplied the ${faked.method} response. Retest cannot confirm whether the application handled the request.`));
+    findings.push(finding('intercepted-response', undefined, `A test route supplied the ${publicMethod(faked.method)} response. Retest cannot confirm whether the application handled the request.`));
   }
 
   return findings;

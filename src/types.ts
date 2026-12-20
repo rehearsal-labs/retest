@@ -97,6 +97,8 @@ export interface TestRecord {
   /** The test prepares or cleans up for others: its project is a dependency or the teardown of another project. */
   setup?: true;
   status: PlaywrightStatus;
+  failurePhase?: TestResult['failurePhase'];
+  testBodyExecuted?: boolean | null;
   started: number;
   ended: number;
   /** When the test's own code ran: after its fixtures and `before` hooks, and before its `after` hooks. */
@@ -182,6 +184,10 @@ export type Verdict =
 export interface TestResult {
   test: TestIdentity;
   status: PlaywrightStatus;
+  /** Evidence from the initial run's last attempt. Null for a pass, unknown when the failure cannot be placed. */
+  failurePhase: 'setup' | 'body' | 'teardown' | 'unknown' | null;
+  /** Null when Playwright did not establish whether the body ran. */
+  testBodyExecuted: boolean | null;
   verdict: Verdict;
   findings: Finding[];
   simulations: SimulationResult[];

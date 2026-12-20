@@ -34,7 +34,7 @@ const rows: Row[] = [
     name: 'the last check passed too early',
     record: { pageChecks: [pageCheck(9, { early })] },
     reasons: ['premature-assertion'],
-    finding: { code: 'premature-assertion', location: location(9), message: 'The assertion on line 9 passed before the POST /api/cart response arrived and failed when Retest checked again.' },
+    finding: { code: 'premature-assertion', location: location(9), message: 'The assertion on line 9 passed before the [redacted] response arrived and failed when Retest checked again.' },
   },
   {
     name: 'every check comes before the first action',
