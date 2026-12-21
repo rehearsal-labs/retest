@@ -34,7 +34,7 @@
               text-violet-700 dark:text-violet-300"
             :class="[EASE, simulating ? '' : 'translate-x-1 opacity-0']"
           >
-            <RehearsalLogo class="size-4 shrink-0" />
+            <RetestLogo class="size-4 shrink-0" />
             <span class="truncate">Simulating failed save</span>
           </span>
         </div>

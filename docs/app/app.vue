@@ -25,5 +25,12 @@ useSeoMeta({
   ogType: 'website',
   ogLocale: 'en_US',
   ogUrl: canonical,
+  // The shared picture for every page: Retest's lockup and the opening's
+  // heading, 2:1 at twice the 1280 by 640 that link previews draw.
+  ogImage: `${SITE_ORIGIN}/og.png`,
+  ogImageWidth: 2560,
+  ogImageHeight: 1280,
+  ogImageAlt: 'Retest: the test verification engine for AI coding agents',
+  twitterCard: 'summary_large_image',
 });
 </script>

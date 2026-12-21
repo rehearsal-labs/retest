@@ -5,8 +5,9 @@
        frame, 404 units tall at the same height, so the name stands on the
        wordmark's baseline wherever the browser rounds its text. Each link
        wraps its own drawing so each gets the page's focus ring. The top bar
-       shows the mark and Retest's name, the name as far from the mark as the
-       wordmark is in the lockup; the footer shows the whole lockup. -->
+       shows Retest's own mark and name, the name as far from the mark as
+       Rehearsal's wordmark is in its lockup; the footer shows Rehearsal's
+       whole lockup, the chevron and Retest's name. -->
   <div :class="cn('flex items-start', props.class)">
     <NuxtLink
       v-if="!props.nameOnly"
@@ -41,7 +42,7 @@
       class="flex shrink-0 items-start rounded-sm text-foreground transition-opacity hover:opacity-70"
       to="/"
     >
-      <RehearsalLogo
+      <RetestLogo
         v-if="props.nameOnly"
         aria-hidden="true"
         class="h-7 w-auto"

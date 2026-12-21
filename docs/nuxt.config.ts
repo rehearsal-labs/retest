@@ -45,9 +45,9 @@ export default defineNuxtConfig({
     head: {
       htmlAttrs: { lang: 'en' },
       link: [
-        // Rehearsal's icons, as rehearsal.dev serves them: a browser fetches the
-        // one nearest the size it draws, a 1 to 3 KB file for a tab.
-        // favicon.ico stays for clients that ask for it by name.
+        // Retest's mark at the sizes rehearsal.dev serves its own: a browser
+        // fetches the one nearest the size it draws, a 1 to 3 KB file for a
+        // tab. favicon.ico stays for clients that ask for it by name.
         { rel: 'icon', type: 'image/png', href: '/favicon-16.png', sizes: '16x16' },
         { rel: 'icon', type: 'image/png', href: '/favicon-32.png', sizes: '32x32' },
         { rel: 'icon', type: 'image/png', href: '/favicon-48.png', sizes: '48x48' },
