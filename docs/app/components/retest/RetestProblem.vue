@@ -95,7 +95,7 @@
               class="problem-pill absolute bottom-full left-0 mb-2 inline-flex h-7 -translate-x-1/2 items-center gap-1.5
                 rounded-full pr-3 pl-1.5 text-13 font-medium whitespace-nowrap text-foreground"
             >
-              <RehearsalLogo class="size-4.5" />
+              <RetestLogo class="size-4.5" />
               Retest
             </span>
           </div>
