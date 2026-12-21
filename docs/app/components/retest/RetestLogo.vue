@@ -39,33 +39,66 @@
         stroke-width="1.25"
         vector-effect="non-scaling-stroke"
       />
-      <path
-        :d="RING_PATH"
-        stroke="#ffffff"
-        stroke-linecap="round"
-        :stroke-opacity="RING_OPACITY"
-        :stroke-width="RING_WIDTH"
-      />
-      <path
-        :d="ARROW"
-        :fill="`url(#${id}-cursor)`"
-        paint-order="stroke"
-        :stroke="MARK_PLATE_COLOR"
-        stroke-linejoin="round"
-        :stroke-width="(ARROW_CUT * 2) / CURSOR_SCALE"
-        :transform="CURSOR_TRANSFORM"
-      />
+      <g :opacity="ARROWS_OPACITY">
+        <path
+          v-for="arc in ARROW_ARCS"
+          :key="arc"
+          :d="arc"
+          fill="none"
+          stroke="#ffffff"
+          stroke-linecap="round"
+          :stroke-width="ARROWS_WIDTH"
+        />
+        <path
+          v-for="head in ARROW_HEADS"
+          :key="head"
+          :d="head"
+          fill="#ffffff"
+          stroke="#ffffff"
+          stroke-linejoin="round"
+          :stroke-width="HEAD_ROUNDING"
+        />
+      </g>
+      <g :transform="INNER_TRANSFORM">
+        <rect
+          fill="#ffffff"
+          :fill-opacity="TRAIL_A.alpha"
+          :height="TRAIL_A.h"
+          :rx="TRAIL_A.rx"
+          :transform="`rotate(${TRAIL_A.deg} ${TRAIL_A.x} ${TRAIL_A.y})`"
+          :width="TRAIL_A.w"
+          :x="TRAIL_A.x"
+          :y="TRAIL_A.y"
+        />
+        <rect
+          fill="#ffffff"
+          :fill-opacity="TRAIL_B.alpha"
+          :height="TRAIL_B.h"
+          :rx="TRAIL_B.rx"
+          :transform="`matrix(${TRAIL_B.m.join(' ')})`"
+          :width="TRAIL_B.w"
+        />
+        <path
+          :d="ARROW"
+          :fill="`url(#${id}-cursor)`"
+          paint-order="stroke"
+          :stroke="MARK_PLATE_COLOR"
+          stroke-linejoin="round"
+          :stroke-width="ARROW_CUT * 2"
+        />
+      </g>
     </svg>
   </span>
 </template>
 
 <script setup lang="ts">
 import { useId } from 'vue';
-import { ARROW, ARROW_CUT, FLAT_CURSOR_STOPS, MARK_PLATE_COLOR, MARK_UNITS, SQUIRCLE } from '~/lib/rehearsal-mark';
-import { CURSOR_SCALE, CURSOR_TRANSFORM, RING_OPACITY, RING_PATH, RING_WIDTH } from '~/lib/retest-mark';
+import { ARROW, ARROW_CUT, FLAT_CURSOR_STOPS, MARK_PLATE_COLOR, MARK_UNITS, SQUIRCLE, TRAIL_A, TRAIL_B } from '~/lib/rehearsal-mark';
+import { ARROW_ARCS, ARROW_HEADS, ARROWS_OPACITY, ARROWS_WIDTH, HEAD_ROUNDING, INNER_TRANSFORM } from '~/lib/retest-mark';
 
-// Rehearsal's plate and its flat white cursor, as RehearsalLogo draws them,
-// with the cursor on a ring. One root element, and no root-level comments: a
-// fragment would drop the caller's classes.
+// Rehearsal's plate, two arrows going round, and Rehearsal's own mark, trail
+// bars and cursor as RehearsalLogo draws them, shrunk into the middle. One root
+// element, and no root-level comments: a fragment would drop the caller's
+// classes.
 const id = useId();
 </script>
